@@ -14,7 +14,6 @@ pyo3.workspace = true
 blanket-codec-common.workspace = true
 blanket-codec-image.workspace = true
 image = { version = "0.25", default-features = false, features = ["webp"] }
-webpx = { version = "0.4", default-features = false, features = ["animation", "decode", "encode", "std"] }
 libwebp-sys = { version = "0.14", default-features = false, features = ["std", "parallel"] }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
