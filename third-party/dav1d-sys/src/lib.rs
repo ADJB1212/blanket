@@ -537,13 +537,13 @@ pub struct Dav1dPicture {
     pub content_light: *mut Dav1dContentLightLevel,
     pub mastering_display: *mut Dav1dMasteringDisplay,
     pub itut_t35: *mut Dav1dITUTT35,
+    pub n_itut_t35: usize,
     pub reserved: [usize; 4usize],
     pub frame_hdr_ref: *mut Dav1dRef,
     pub seq_hdr_ref: *mut Dav1dRef,
     pub content_light_ref: *mut Dav1dRef,
     pub mastering_display_ref: *mut Dav1dRef,
     pub itut_t35_ref: *mut Dav1dRef,
-    pub n_itut_t34: usize,
     pub reserved_ref: [usize; 4usize],
     pub ref_: *mut Dav1dRef,
     pub allocator_data: *mut c_void,
@@ -677,6 +677,12 @@ mod tests {
         assert_size!(Dav1dSequenceHeader, 808);
         assert_size!(Dav1dSequenceHeaderOperatingPoint, 10);
         assert_size!(Dav1dSequenceHeaderOperatingParameterInfo, 12);
+
+        // Dav1dPicture is ABI critical too; on 64-bit targets the value
+        // matches dav1d's include/dav1d/picture.h (n_itut_t35 sits between
+        // itut_t35 and reserved).
+        #[cfg(target_pointer_width = "64")]
+        assert_size!(Dav1dPicture, 272);
     }
 
     #[test]

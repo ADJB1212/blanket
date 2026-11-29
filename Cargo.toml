@@ -46,6 +46,18 @@ members = [
     "crates/draw",
     "crates/blanket",
 ]
+exclude = [
+    "third-party/dav1d-sys",
+    "third-party/flo_curves",
+    "third-party/jpegxl-rs",
+    "third-party/jpegxl-src",
+    "third-party/jpegxl-sys",
+    "third-party/lcms2",
+    "third-party/lcms2-sys",
+    "third-party/libheif-sys",
+    "third-party/png",
+    "third-party/turbojpeg",
+]
 resolver = "3"
 
 [workspace.package]
