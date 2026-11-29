@@ -49,9 +49,6 @@ members = [
 exclude = [
     "third-party/dav1d-sys",
     "third-party/flo_curves",
-    "third-party/jpegxl-rs",
-    "third-party/jpegxl-src",
-    "third-party/jpegxl-sys",
     "third-party/lcms2",
     "third-party/lcms2-sys",
     "third-party/libheif-sys",
@@ -127,9 +124,6 @@ lcms2-sys = { path = "third-party/lcms2-sys" }
 lcms2 = { path = "third-party/lcms2" }
 dav1d-sys = { path = "third-party/dav1d-sys" }
 libheif-sys = { path = "third-party/libheif-sys" }
-jpegxl-sys = { path = "third-party/jpegxl-sys" }
-jpegxl-rs = { path = "third-party/jpegxl-rs" }
-jpegxl-src = { path = "third-party/jpegxl-src" }
 turbojpeg = { path = "third-party/turbojpeg" }
 png = { path = "third-party/png" }
 flo_curves = { path = "third-party/flo_curves" }

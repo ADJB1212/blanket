@@ -13,8 +13,8 @@ blanket-convert-kernels.workspace = true
 blanket-core.workspace = true
 pyo3.workspace = true
 blanket-codec-common.workspace = true
-jpegxl-rs = { version = "0.16", default-features = false }
-jpegxl-sys = { version = "0.13", default-features = false }
+jpegxl-rs = { version = "0.17", default-features = false }
+jpegxl-sys = { version = "0.14", default-features = false }
 rayon.workspace = true
 zerocopy.workspace = true
 
