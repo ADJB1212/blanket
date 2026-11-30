@@ -16,7 +16,7 @@ blanket-codec-common.workspace = true
 turbojpeg.workspace = true
 rayon.workspace = true
 memchr.workspace = true
-libjpeg-turbo-rs = { version = "0.9", default-features = false, features = ["std", "simd"] }
+libjpeg-turbo-rs = { version = "0.10", default-features = false, features = ["std", "simd"] }
 
 [lib]
 doctest = false
