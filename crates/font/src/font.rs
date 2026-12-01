@@ -31,8 +31,24 @@ struct ShapeKey {
     language: Option<String>,
 }
 
+impl ShapeKey {
+    fn parse(
+        text: &str, direction: Option<&str>, features: Vec<String>, language: Option<&str>,
+    ) -> PyResult<(Self, Vec<Feature>, Option<rustybuzz::Language>)> {
+        if !matches!(direction, None | Some("ltr" | "rtl" | "ttb")) {
+            return Err(PyValueError::new_err("direction must be ltr, rtl, or ttb"));
+        }
+        let parsed_features: Vec<Feature> =
+            features.iter().map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid OpenType feature"))).collect::<PyResult<_>>()?;
+        let parsed_language = language.map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid language tag"))).transpose()?;
+        let key = Self { text: text.to_owned(), direction: direction.map(str::to_owned), features, language: language.map(str::to_owned) };
+        Ok((key, parsed_features, parsed_language))
+    }
+}
+
 struct ShapedGlyph {
     id: GlyphId,
+    cluster: usize,
     position: rustybuzz::GlyphPosition,
 }
 
@@ -43,11 +59,17 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyclass(module = "blanket._blanket", frozen)]
-struct NativeFont {
+pub struct NativeFont {
     font: FontVec,
     index: u32,
     outlines: Mutex<ByteLru<GlyphId, Arc<Option<Outline>>>>,
     shapes: Mutex<ByteLru<ShapeKey, Arc<Vec<ShapedGlyph>>>>,
+}
+
+impl std::fmt::Debug for NativeFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeFont").field("index", &self.index).finish_non_exhaustive()
+    }
 }
 
 #[pymethods]
@@ -84,16 +106,10 @@ impl NativeFont {
         start: (f32, f32), advance_only: bool,
     ) -> PyResult<MaskResult> {
         self.validate_size(size)?;
-        if !matches!(direction, None | Some("ltr" | "rtl" | "ttb")) {
-            return Err(PyValueError::new_err("direction must be ltr, rtl, or ttb"));
-        }
         if !start.0.is_finite() || !start.1.is_finite() || start.0.abs() > 1.0 || start.1.abs() > 1.0 {
             return Err(PyValueError::new_err("start must contain fractional pixel offsets"));
         }
-        let parsed_features: Vec<Feature> =
-            features.iter().map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid OpenType feature"))).collect::<PyResult<_>>()?;
-        let parsed_language = language.map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid language tag"))).transpose()?;
-        let key = ShapeKey { text: text.to_owned(), direction: direction.map(str::to_owned), features, language: language.map(str::to_owned) };
+        let (key, parsed_features, parsed_language) = ShapeKey::parse(text, direction, features, language)?;
         let (advance, bounds, data) = py.detach(|| {
             let units_per_em = self.font.units_per_em().unwrap();
             let factor = size / units_per_em;
@@ -165,6 +181,53 @@ impl NativeFont {
 }
 
 impl NativeFont {
+    /// Shape horizontal text and collect visible outlines using a transform at each cluster's advance midpoint.
+    pub fn outline_on_path(
+        &self, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, clip: kurbo::Rect,
+        mut place: impl FnMut(f64) -> Option<kurbo::Affine>,
+    ) -> PyResult<kurbo::BezPath> {
+        use kurbo::{Affine, BezPath, Rect, Vec2};
+
+        self.validate_size(size)?;
+        if direction == Some("ttb") {
+            return Err(PyValueError::new_err("text on a path requires horizontal shaping"));
+        }
+        let (key, features, language) = ShapeKey::parse(text, direction, features, language)?;
+        let shaped = self.shape(key, &features, language);
+        let face = rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap();
+        let factor = f64::from(size) / f64::from(self.font.units_per_em().unwrap());
+        let scale = Affine::scale_non_uniform(factor, -factor);
+        let mut path = BezPath::new();
+        let mut pen = Vec2::ZERO;
+        for cluster in shaped.chunk_by(|a, b| a.cluster == b.cluster) {
+            let advance = cluster.iter().map(|glyph| f64::from(glyph.position.x_advance) * factor).sum::<f64>();
+            let midpoint = pen.x + advance * 0.5;
+            let placement = place(midpoint);
+            for glyph in cluster {
+                let position = glyph.position;
+                if let Some(placement) = placement {
+                    let origin = Vec2::new(pen.x - midpoint + f64::from(position.x_offset) * factor, pen.y - f64::from(position.y_offset) * factor);
+                    let transform = placement * Affine::translate(origin) * scale;
+                    let start = path.elements().len();
+                    let bounds = face.outline_glyph(rustybuzz::ttf_parser::GlyphId(glyph.id.0), &mut GlyphPath { path: &mut path, transform });
+                    let visible = bounds.is_some_and(|bounds| {
+                        let rect = Rect::new(bounds.x_min.into(), bounds.y_min.into(), bounds.x_max.into(), bounds.y_max.into());
+                        !transform.transform_rect_bbox(rect).intersect(clip).is_zero_area()
+                    });
+                    if !visible {
+                        path.truncate(start);
+                    }
+                }
+                pen.x += f64::from(position.x_advance) * factor;
+                pen.y -= f64::from(position.y_advance) * factor;
+            }
+            if pen.x.abs().max(pen.y.abs()) > f64::from(MAX_OUTLINE_COORDINATE) {
+                return Err(PyValueError::new_err("text layout is too large"));
+            }
+        }
+        Ok(path)
+    }
+
     fn outline(&self, id: GlyphId) -> Arc<Option<Outline>> {
         let cached = self.outlines.lock().unwrap_or_else(|error| error.into_inner()).get(&id).cloned();
         if let Some(outline) = cached {
@@ -210,6 +273,7 @@ impl NativeFont {
         let mut buffer = UnicodeBuffer::new();
         let mut glyphs = Vec::new();
         for (range, direction) in segments {
+            let start = range.start;
             buffer.push_str(&key.text[range]);
             buffer.set_direction(direction);
             if let Some(language) = language.clone() {
@@ -217,13 +281,11 @@ impl NativeFont {
             }
             buffer.guess_segment_properties();
             let shaped = rustybuzz::shape(&face, features, buffer);
-            glyphs.extend(
-                shaped
-                    .glyph_infos()
-                    .iter()
-                    .zip(shaped.glyph_positions())
-                    .map(|(info, position)| ShapedGlyph { id: GlyphId(info.glyph_id as u16), position: *position }),
-            );
+            glyphs.extend(shaped.glyph_infos().iter().zip(shaped.glyph_positions()).map(|(info, position)| ShapedGlyph {
+                id: GlyphId(info.glyph_id as u16),
+                cluster: start + info.cluster as usize,
+                position: *position,
+            }));
             buffer = shaped.clear();
         }
         let bytes = size_of::<ShapeKey>()
@@ -244,6 +306,39 @@ impl NativeFont {
             return Err(PyValueError::new_err("font size must be finite, positive, and at most 1000000"));
         }
         Ok(())
+    }
+}
+
+struct GlyphPath<'a> {
+    path: &'a mut kurbo::BezPath,
+    transform: kurbo::Affine,
+}
+
+impl GlyphPath<'_> {
+    fn point(&self, x: f32, y: f32) -> kurbo::Point {
+        self.transform * kurbo::Point::new(f64::from(x), f64::from(y))
+    }
+}
+
+impl rustybuzz::ttf_parser::OutlineBuilder for GlyphPath<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to(self.point(x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to(self.point(x, y));
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.path.quad_to(self.point(x1, y1), self.point(x, y));
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.path.curve_to(self.point(x1, y1), self.point(x2, y2), self.point(x, y));
+    }
+
+    fn close(&mut self) {
+        self.path.close_path();
     }
 }
 

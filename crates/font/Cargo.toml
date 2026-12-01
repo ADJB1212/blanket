@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 blanket-kernels.workspace = true
+kurbo = "0.13"
 pyo3.workspace = true
 rustc-hash.workspace = true
 ab_glyph = { version = "0.2", default-features = false, features = ["std"]}

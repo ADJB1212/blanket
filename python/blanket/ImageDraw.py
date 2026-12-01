@@ -35,11 +35,12 @@ from ._blanket import (
     draw_regular_vertices,
     draw_rounded_points,
     draw_rounded_rectangle,
+    draw_text_on_path,
     draw_text_positions,
 )
 from ._color import color_pixel
 from ._draw_font import BitmapFont, PublicDomainFont
-from .ImageFont import load_default
+from .ImageFont import TrueTypeFont, _text, load_default
 from .ImageText import Text
 
 if TYPE_CHECKING:
@@ -848,6 +849,51 @@ class ImageDraw:
         self._text_options(direction, features, language, embedded_color)
         options = self._font_options(direction, features, language)
         self._draw_text_line(xy, text, fill, font, anchor, stroke_width, stroke_fill, options, self.fontmode)
+
+    def text_on_path(
+        self, path: BezierPath, text: str | bytes, fill: Color = None, font: TrueTypeFont | None = None, *, start_offset: float = 0, side: str = "left", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
+    ) -> None:
+        """Draw a single shaped line with its baseline along a Bézier path.
+
+        Each glyph cluster rotates to the path tangent at the midpoint of its
+        advance. Clusters whose midpoints fall outside the path are skipped.
+        The path's contours contribute to its length without connecting gaps.
+        Set `fontmode` to `"1"` to use binary coverage.
+
+        Args:
+            path: Baseline geometry built with :class:`BezierPath`.
+            text: Single-line string or UTF-8 bytes.
+            fill: Text ink. `None` uses the context's default ink.
+            font: Font from :func:`ImageFont.truetype`. Defaults to the context font.
+            start_offset: Signed distance in pixels along the selected direction.
+            side: `"left"` follows the path from its start. `"right"` follows it
+                in reverse from its end and turns the text to face the other side.
+            direction: Horizontal shaping direction, `"ltr"` or `"rtl"`.
+                The default infers direction from the text.
+            features: OpenType features passed to the shaper.
+            language: Language tag passed to the shaper.
+
+        Raises:
+            TypeError: If the font is missing or is incompatible.
+            ValueError: If the text is multiline or the offset, side, direction,
+                shaping options, or drawing mode is invalid.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw, ImageFont
+
+            image = Image.new("RGB", (240, 120), "white")
+            font = ImageFont.truetype("font.ttf", 24)
+            path = ImageDraw.BezierPath()
+            path.move_to(20, 90)
+            path.quadratic_to(120, 10, 220, 90)
+            ImageDraw.Draw(image).text_on_path(path, "Blanket", fill="navy", font=font, start_offset=30)
+            ```
+        """
+        selected_font = self.font if font is None else font
+        if not isinstance(selected_font, TrueTypeFont):
+            raise TypeError("text_on_path requires a font loaded by ImageFont.truetype")
+        draw_text_on_path(self.im._native, path, selected_font._native, _text(text), selected_font.size, self._ink(fill), start_offset, side, direction, [] if features is None else list(features), language, bool(self.blend), self.fontmode != "1")
 
     def _draw_text_line(self, xy: tuple[float, float], text: str, fill: Color, font: _Font, anchor: str | None, stroke_width: float, stroke_fill: Color, options: _FontOptions, mode: str) -> None:
         if not isfinite(stroke_width) or stroke_width < 0:

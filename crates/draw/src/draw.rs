@@ -18,6 +18,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::rounded::register(module)?;
     crate::pillow::register(module)?;
     crate::path::register(module)?;
+    crate::text_path::register(module)?;
     module.add_function(wrap_pyfunction!(draw_points, module)?)?;
     module.add_function(wrap_pyfunction!(draw_rectangle, module)?)?;
     module.add_function(wrap_pyfunction!(draw_path, module)?)?;

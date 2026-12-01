@@ -16,11 +16,15 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 /// Mutable geometry for ImageDraw.path().
 #[pyclass(module = "blanket.ImageDraw")]
 #[derive(Debug, Default)]
-struct BezierPath {
+pub(crate) struct BezierPath {
     builder: PathBuilder,
 }
 
 impl BezierPath {
+    pub(crate) fn finish(&self) -> Option<Path> {
+        self.builder.clone().finish()
+    }
+
     fn check_segment(&self, coordinates: &[f32]) -> PyResult<()> {
         if self.builder.is_empty() {
             return Err(PyValueError::new_err("start the path with move_to()"));
@@ -99,29 +103,36 @@ fn stroke_style((width, join, cap, miter_limit): (f32, &str, &str, f32)) -> PyRe
     Ok(Stroke { width, line_join, line_cap, miter_limit, dash: None })
 }
 
-fn dash_path(path: &Path, lengths: &[f64], offset: f64) -> PyResult<Option<Path>> {
-    const MAX_DASH_ELEMENTS: usize = 1_000_000;
+pub(crate) fn path_elements(path: &Path) -> impl Iterator<Item = PathEl> + '_ {
     let point = |p: Point| kurbo::Point::new(f64::from(p.x), f64::from(p.y));
-    let elements = path.segments().map(|segment| match segment {
+    path.segments().map(move |segment| match segment {
         PathSegment::MoveTo(p) => PathEl::MoveTo(point(p)),
         PathSegment::LineTo(p) => PathEl::LineTo(point(p)),
         PathSegment::QuadTo(a, p) => PathEl::QuadTo(point(a), point(p)),
         PathSegment::CubicTo(a, b, p) => PathEl::CurveTo(point(a), point(b), point(p)),
         PathSegment::Close => PathEl::ClosePath,
-    });
+    })
+}
+
+pub(crate) fn push_element(builder: &mut PathBuilder, element: PathEl) {
+    match element {
+        PathEl::MoveTo(p) => builder.move_to(p.x as f32, p.y as f32),
+        PathEl::LineTo(p) => builder.line_to(p.x as f32, p.y as f32),
+        PathEl::QuadTo(a, p) => builder.quad_to(a.x as f32, a.y as f32, p.x as f32, p.y as f32),
+        PathEl::CurveTo(a, b, p) => builder.cubic_to(a.x as f32, a.y as f32, b.x as f32, b.y as f32, p.x as f32, p.y as f32),
+        PathEl::ClosePath => builder.close(),
+    }
+}
+
+fn dash_path(path: &Path, lengths: &[f64], offset: f64) -> PyResult<Option<Path>> {
+    const MAX_DASH_ELEMENTS: usize = 1_000_000;
     let mut builder = PathBuilder::new();
     // Preserve a closed join when one dash covers the whole contour.
-    for (index, element) in kurbo::dash(elements, offset, lengths).enumerate() {
+    for (index, element) in kurbo::dash(path_elements(path), offset, lengths).enumerate() {
         if index >= MAX_DASH_ELEMENTS {
             return Err(PyValueError::new_err("dashed path contains too many segments"));
         }
-        match element {
-            PathEl::MoveTo(p) => builder.move_to(p.x as f32, p.y as f32),
-            PathEl::LineTo(p) => builder.line_to(p.x as f32, p.y as f32),
-            PathEl::QuadTo(a, p) => builder.quad_to(a.x as f32, a.y as f32, p.x as f32, p.y as f32),
-            PathEl::CurveTo(a, b, p) => builder.cubic_to(a.x as f32, a.y as f32, b.x as f32, b.y as f32, p.x as f32, p.y as f32),
-            PathEl::ClosePath => builder.close(),
-        }
+        push_element(&mut builder, element);
     }
     Ok(builder.finish())
 }
@@ -158,7 +169,7 @@ fn draw_bezier_path(
         check_coverage(image)?;
     }
     let py = path.py();
-    let path = path.builder.clone().finish();
+    let path = path.finish();
     image.ensure_owned()?;
     py.detach(|| {
         let Some(path) = path else {
@@ -179,7 +190,7 @@ fn draw_bezier_path(
     })
 }
 
-fn rasterize(image: &mut Image, path: &Path, rule: FillRule, ink: &[u8], blend: bool, antialias: bool) -> PyResult<()> {
+pub(crate) fn rasterize(image: &mut Image, path: &Path, rule: FillRule, ink: &[u8], blend: bool, antialias: bool) -> PyResult<()> {
     const TILE: u32 = 512;
     let bounds = path.bounds();
     // The rasterizer samples at half-integers. Blanket pixel centers are integers.

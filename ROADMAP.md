@@ -532,8 +532,8 @@ with new processing semantics exposed explicitly.
 - [ ] **OpenType feature selection** — `liga`, `kern`, `calt`, stylistic sets,
       and character variants on the current shaper, with metrics that match
       the glyphs that are drawn
-- [ ] **Text on a path** — draw a shaped run along a quadratic or cubic curve,
-      with start offset and side, once Bézier paths exist
+- [x] **Text on a path** — draw a shaped run along a quadratic or cubic curve,
+      with start offset and side (`ImageDraw.text_on_path`)
 - [ ] **Embedded bitmap strikes** — prefer a matching bitmap strike in an
       OpenType or CFF collection when the requested size has one
 

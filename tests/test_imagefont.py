@@ -3,7 +3,7 @@ from __future__ import annotations
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from math import ceil, floor
+from math import asinh, ceil, floor, sqrt
 from typing import TYPE_CHECKING
 
 import pytest
@@ -85,6 +85,134 @@ def font_data() -> bytes:
 @pytest.fixture
 def font(font_data: bytes) -> ImageFont.TrueTypeFont:
     return ImageFont.truetype(BytesIO(font_data), 20)
+
+
+@pytest.mark.parametrize("curve", ["quadratic", "cubic"])
+def test_text_on_path_measures_arc_length(font: ImageFont.TrueTypeFont, curve: str) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(10, 40)
+    if curve == "quadratic":
+        path.quadratic_to(10, 40, 130, 40)
+    else:
+        path.cubic_to(10, 40, 10, 40, 130, 40)
+
+    line = ImageDraw.BezierPath()
+    line.move_to(30, 40)
+    line.line_to(130, 40)
+    image = Image.new("L", (140, 60))
+    expected = image.copy()
+    ImageDraw.Draw(image).text_on_path(path, b"AV fi", fill=255, font=font, start_offset=20.25)
+    ImageDraw.Draw(expected).text_on_path(line, "AV fi", fill=255, font=font, start_offset=0.25)
+
+    assert image.getbbox() is not None
+    assert image.tobytes() == expected.tobytes()
+    assert any(0 < pixel < 255 for pixel in image.tobytes())
+
+
+def test_text_on_cubic_path_reverses_side_and_tangent(font: ImageFont.TrueTypeFont) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(25, 30)
+    path.cubic_to(70, 30, 70, 100, 25, 100)
+    reversed_path = ImageDraw.BezierPath()
+    reversed_path.move_to(25, 100)
+    reversed_path.cubic_to(70, 100, 70, 30, 25, 30)
+
+    image = Image.new("L", (100, 130))
+    expected = image.copy()
+    opposite = image.copy()
+    draw = ImageDraw.Draw(image)
+    draw.font = font
+    draw.text_on_path(path, "A", fill=255, start_offset=40, side="right")
+    ImageDraw.Draw(expected).text_on_path(reversed_path, "A", fill=255, font=font, start_offset=40)
+    ImageDraw.Draw(opposite).text_on_path(path, "A", fill=255, font=font, start_offset=40)
+
+    assert image.tobytes() == expected.tobytes()
+    right = image.getbbox()
+    left = opposite.getbbox()
+    assert right is not None and left is not None
+    assert right[2] < left[2]
+    assert right[3] - right[1] < right[2] - right[0]
+
+
+def test_text_on_quadratic_path_uses_the_tangent_at_the_advance_midpoint(font: ImageFont.TrueTypeFont) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(20.25, 60.25)
+    path.quadratic_to(60.25, 20.25, 100.25, 60.25)
+    half_length = 20 * (sqrt(2) + asinh(1))
+    half_advance = font.getlength("A") / 2
+    line = ImageDraw.BezierPath()
+    line.move_to(60.25 - half_advance, 40.25)
+    line.line_to(100.25, 40.25)
+
+    image = Image.new("L", (120, 80))
+    expected = image.copy()
+    ImageDraw.Draw(image).text_on_path(path, "A", fill=255, font=font, start_offset=half_length - half_advance)
+    ImageDraw.Draw(expected).text_on_path(line, "A", fill=255, font=font)
+
+    assert image.getbbox() is not None
+    assert image.tobytes() == expected.tobytes()
+
+
+def test_text_on_path_keeps_ligatures_and_clips_clusters(font: ImageFont.TrueTypeFont) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(10, 30)
+    path.line_to(19, 30)
+    image = Image.new("L", (50, 50))
+    split = image.copy()
+    draw = ImageDraw.Draw(image)
+    draw.text_on_path(path, "fi", fill=255, font=font, start_offset=1)
+    ImageDraw.Draw(split).text_on_path(path, "fi", fill=255, font=font, start_offset=1, features=["-liga"])
+
+    box = image.getbbox()
+    split_box = split.getbbox()
+    assert box is not None and split_box is not None
+    assert box[2] > split_box[2]
+    before = image.tobytes()
+    draw.text_on_path(path, "AV", fill=255, font=font, start_offset=-100)
+    draw.text_on_path(path, "AV", fill=255, font=font, start_offset=100)
+    draw.text_on_path(ImageDraw.BezierPath(), "AV", fill=255, font=font)
+    assert image.tobytes() == before
+
+
+def test_text_on_path_places_rtl_text_across_disconnected_contours(font: ImageFont.TrueTypeFont) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(10, 30)
+    path.line_to(22, 30)
+    path.move_to(50, 30)
+    path.line_to(80, 30)
+
+    image = Image.new("L", (90, 40))
+    expected = image.copy()
+    ImageDraw.Draw(image).text_on_path(path, "אב", fill=255, font=font, direction="rtl")
+    draw = ImageDraw.Draw(expected)
+    draw.text_on_path(path, "ב", fill=255, font=font)
+    draw.text_on_path(path, "א", fill=255, font=font, start_offset=12)
+
+    assert image.tobytes() == expected.tobytes()
+    assert image.getpixel((52, 20)) == 255
+    assert image.getpixel((30, 20)) == 0
+
+
+def test_text_on_path_validates_inputs_and_supports_binary_ink(font: ImageFont.TrueTypeFont) -> None:
+    path = ImageDraw.BezierPath()
+    path.move_to(-3, 30)
+    path.line_to(40, 30)
+    image = Image.new("1", (40, 40))
+    draw = ImageDraw.Draw(image)
+    with pytest.raises(TypeError, match=r"ImageFont\.truetype"):
+        draw.text_on_path(path, "A")
+    with pytest.raises(ValueError, match="single line"):
+        draw.text_on_path(path, "A\nV", font=font)
+    with pytest.raises(ValueError, match="start_offset"):
+        draw.text_on_path(path, "A", font=font, start_offset=float("inf"))
+    with pytest.raises(ValueError, match="side"):
+        draw.text_on_path(path, "A", font=font, side="top")
+    with pytest.raises(ValueError, match="horizontal"):
+        draw.text_on_path(path, "A", font=font, direction="ttb")
+    assert image.getbbox() is None
+    draw.text_on_path(path, "AV", fill=1, font=font)
+    assert image.getbbox() is not None
+    assert image.getpixel((0, 20)) != 0
 
 
 def test_imagetext_metrics_and_drawing(font: ImageFont.TrueTypeFont) -> None:
