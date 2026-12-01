@@ -40,6 +40,7 @@ from ._blanket import (
 from ._color import color_pixel
 from ._draw_font import BitmapFont, PublicDomainFont
 from .ImageFont import load_default
+from .ImageText import Text
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -87,6 +88,7 @@ if TYPE_CHECKING:
         ) -> tuple[_Mask, tuple[float, float]]: ...
 
     _Font = _MaskFont | _OffsetFont
+    type _Text = str | bytes | Text[str] | Text[bytes]
 
 __all__ = ["BezierPath", "Draw", "ImageDraw", "Outline", "floodfill"]
 
@@ -763,7 +765,7 @@ class ImageDraw:
     def text(
         self,
         xy: tuple[float, float],
-        text: str,
+        text: _Text,
         fill: Color = None,
         font: _Font | None = None,
         anchor: str | None = None,
@@ -784,10 +786,11 @@ class ImageDraw:
         Font objects must provide `getlength`, `getbbox`, and `getmask2` or
         `getmask`. Coverage masks require 8-bit non-indexed images; use
         `fontmode="1"` for binary masks on other supported drawing modes.
+        An `ImageText.Text` object supplies its own font and styling.
 
         Args:
             xy: Text anchor position in image coordinates.
-            text: String to draw.
+            text: String, UTF-8 bytes, or styled `ImageText.Text` object.
             fill: Text ink. `None` uses the context's default ink.
             font: Explicit font object. Otherwise use `self.font`, then the
                 built-in fixed-width bitmap fallback.
@@ -795,7 +798,8 @@ class ImageDraw:
                 `None` uses the font's default. Supported anchors depend on
                 the supplied font.
             spacing: Additional pixels between lines when text contains newlines.
-            align: Multiline alignment: `"left"`, `"center"`, or `"right"`.
+            align: Multiline alignment. Use `"left"`, `"center"`, or
+                `"right"`. Styled text also supports `"justify"`.
             direction: Text direction passed to the font when specified.
             features: OpenType feature names passed to the font when specified.
             language: Language tag passed to the font when specified.
@@ -827,15 +831,28 @@ class ImageDraw:
             draw.text((8, 8), "Blanket", fill="blue", font_size=14)
             ```
         """
+        if isinstance(text, Text):
+            options = self._font_options(text.direction, text.features, text.language)
+            mode = "1" if self.mode in ("I", "F") else self.fontmode
+            for position, line, line_anchor in text._layout(xy, anchor, align):
+                if isinstance(line, bytes):
+                    line = line.decode("utf-8")
+                self._draw_text_line(position, line, fill, text.font, line_anchor, text.stroke_width, text.stroke_fill, options, mode)
+            return
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
         if "\n" in text:
-            return self.multiline_text(xy, text, fill, font, anchor, spacing, align, direction, features, language, stroke_width, stroke_fill, embedded_color, font_size)
+            self.multiline_text(xy, text, fill, font, anchor, spacing, align, direction, features, language, stroke_width, stroke_fill, embedded_color, font_size)
+            return
         font = self._font(font, font_size)
         self._text_options(direction, features, language, embedded_color)
+        options = self._font_options(direction, features, language)
+        self._draw_text_line(xy, text, fill, font, anchor, stroke_width, stroke_fill, options, self.fontmode)
+
+    def _draw_text_line(self, xy: tuple[float, float], text: str, fill: Color, font: _Font, anchor: str | None, stroke_width: float, stroke_fill: Color, options: _FontOptions, mode: str) -> None:
         if not isfinite(stroke_width) or stroke_width < 0:
             raise ValueError("stroke_width must be finite and nonnegative")
         stroke = ceil(stroke_width)
-        options = self._font_options(direction, features, language)
-        mode = self.fontmode
 
         def render(ink: Color, outline: int) -> None:
             """Render one text or stroke mask at the requested anchor position."""
@@ -856,12 +873,11 @@ class ImageDraw:
             render(stroke_fill, stroke)
         if not stroke or self._ink(fill) != self._ink(stroke_fill):
             render(fill, 0)
-        return None
 
     def multiline_text(
         self,
         xy: tuple[float, float],
-        text: str,
+        text: _Text,
         fill: Color = None,
         font: _Font | None = None,
         anchor: str | None = None,
@@ -879,19 +895,22 @@ class ImageDraw:
 
         Each line uses the selected font's advance length for alignment.
         Line spacing includes the font's `A` bounding height and stroke width.
+        An `ImageText.Text` object supplies its own font and styling.
 
         Args:
             xy: Position of the multiline text anchor.
-            text: String whose lines are separated by `\n`.
+            text: Newline-separated string, UTF-8 bytes, or styled
+                `ImageText.Text` object.
             fill: Text ink. `None` uses the context's default ink.
             font: Explicit font object; otherwise use `self.font` or the
                 built-in bitmap fallback.
             anchor: Two-character anchor. Horizontal codes are `l`, `m`, and
                 `r`; vertical codes are `a`, `m`, `s`, and `d`. Defaults to `"la"`.
             spacing: Finite additional spacing between lines in pixels.
-            align: Line alignment: `"left"`, `"center"`, or `"right"`.
-            direction: Direction passed to the font. Vertical `"ttb"` layout
-                is unsupported for multiline text.
+            align: Line alignment. Use `"left"`, `"center"`, or `"right"`.
+                Styled text also supports `"justify"`.
+            direction: Direction passed to the font for plain text. For
+                multiline vertical layout, set `direction="ttb"` on a styled object.
             features: OpenType feature names passed to the font when specified.
             language: Language tag passed to the font when specified.
             stroke_width: Finite, nonnegative stroke thickness, rounded up
@@ -907,6 +926,11 @@ class ImageDraw:
                 is invalid, or drawing in the image mode is unsupported.
             NotImplementedError: If `embedded_color` is true.
         """
+        if isinstance(text, Text):
+            self.text(xy, text, fill, anchor=anchor, align=align)
+            return
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
         font = self._font(font, font_size)
         self._text_options(direction, features, language, embedded_color)
         lines = self._text_layout(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width)
@@ -959,14 +983,15 @@ class ImageDraw:
         positions = draw_text_positions(xy, widths, height, stroke_width, spacing, anchor, align)
         return list(zip(positions, lines, strict=True))
 
-    def textlength(self, text: str, font: _Font | None = None, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None, embedded_color: bool = False, font_size: float | None = None) -> float:
+    def textlength(self, text: _Text, font: _Font | None = None, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None, embedded_color: bool = False, font_size: float | None = None) -> float:
         """Return the single-line advance length in pixels.
 
         Font kerning is included when provided by the font. The advance
         describes the next text position; glyph bounds may extend beyond it.
+        An `ImageText.Text` object supplies its own font and shaping options.
 
         Args:
-            text: Single-line string to measure. Newlines are unsupported.
+            text: Single-line string, UTF-8 bytes, or styled `ImageText.Text` object.
             font: Explicit font object; otherwise use `self.font` or the
                 built-in bitmap fallback.
             direction: Direction passed to the font when specified.
@@ -984,6 +1009,10 @@ class ImageDraw:
             ValueError: If text contains newlines or the fallback size is invalid.
             NotImplementedError: If `embedded_color` is true.
         """
+        if isinstance(text, Text):
+            return text.get_length()
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
         if "\n" in text:
             raise ValueError("textlength does not support multiline text")
         self._text_options(direction, features, language, embedded_color)
@@ -992,7 +1021,7 @@ class ImageDraw:
     def textbbox(
         self,
         xy: tuple[float, float],
-        text: str,
+        text: _Text,
         font: _Font | None = None,
         anchor: str | None = None,
         spacing: float = 4,
@@ -1008,16 +1037,18 @@ class ImageDraw:
 
         Strings containing newlines are measured with
         :meth:`multiline_textbbox`. Measurement does not modify the image.
+        An `ImageText.Text` object supplies its own font and styling.
 
         Args:
             xy: Text anchor position in image coordinates.
-            text: String to measure.
+            text: String, UTF-8 bytes, or styled `ImageText.Text` object.
             font: Explicit font object; otherwise use `self.font` or the
                 built-in bitmap fallback.
             anchor: Font anchor, such as `"la"` or `"mm"`. `None` uses the
                 font's default. Supported anchors depend on the font.
             spacing: Additional spacing in pixels for newline-separated text.
-            align: Multiline alignment: `"left"`, `"center"`, or `"right"`.
+            align: Multiline alignment. Use `"left"`, `"center"`, or
+                `"right"`. Styled text also supports `"justify"`.
             direction: Direction passed to the font when specified.
             features: OpenType feature names passed to the font when specified.
             language: Language tag passed to the font when specified.
@@ -1037,6 +1068,10 @@ class ImageDraw:
                 layout options are invalid.
             NotImplementedError: If `embedded_color` is true.
         """
+        if isinstance(text, Text):
+            return text.get_bbox(xy, anchor, align)
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
         if "\n" in text:
             return self.multiline_textbbox(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width, embedded_color, font_size)
         self._text_options(direction, features, language, embedded_color)
@@ -1048,7 +1083,7 @@ class ImageDraw:
     def multiline_textbbox(
         self,
         xy: tuple[float, float],
-        text: str,
+        text: _Text,
         font: _Font | None = None,
         anchor: str | None = None,
         spacing: float = 4,
@@ -1064,18 +1099,21 @@ class ImageDraw:
 
         Uses the same line positions as :meth:`multiline_text` and does not
         modify the image. Font margins and stroke expansion are included.
+        An `ImageText.Text` object supplies its own font and styling.
 
         Args:
             xy: Position of the multiline text anchor.
-            text: String whose lines are separated by `\n`.
+            text: Newline-separated string, UTF-8 bytes, or styled
+                `ImageText.Text` object.
             font: Explicit font object; otherwise use `self.font` or the
                 built-in bitmap fallback.
             anchor: Two-character anchor using horizontal `l`, `m`, or `r`
                 and vertical `a`, `m`, `s`, or `d`. Defaults to `"la"`.
             spacing: Finite additional spacing between lines in pixels.
-            align: Line alignment: `"left"`, `"center"`, or `"right"`.
-            direction: Direction passed to the font. Vertical `"ttb"` layout
-                is unsupported for multiline text.
+            align: Line alignment. Use `"left"`, `"center"`, or `"right"`.
+                Styled text also supports `"justify"`.
+            direction: Direction passed to the font for plain text. For
+                multiline vertical layout, set `direction="ttb"` on a styled object.
             features: OpenType feature names passed to the font when specified.
             language: Language tag passed to the font when specified.
             stroke_width: Finite, nonnegative expansion passed to the font's
@@ -1094,6 +1132,10 @@ class ImageDraw:
                 or fallback size is invalid.
             NotImplementedError: If `embedded_color` is true.
         """
+        if isinstance(text, Text):
+            return text.get_bbox(xy, anchor, align)
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
         font = self._font(font, font_size)
         self._text_options(direction, features, language, embedded_color)
         boxes = [

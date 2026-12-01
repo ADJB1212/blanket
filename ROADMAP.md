@@ -113,6 +113,7 @@ multiline alignment. See the ImageFont reference for layout limitations.
 - [x] Bitmap font support (`ImageFont.load`)
 - [x] Unicode and multi-script rendering
 - [x] Text anchors and alignment
+- [x] `ImageText.Text` — reusable styling, measurement, and wrapping for `ImageDraw`
 
 ---
 

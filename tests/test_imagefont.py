@@ -11,7 +11,7 @@ from helpers import assert_raises
 from PIL import Image as PILImage, ImageFont as PILFont
 from PIL.FontFile import FontFile
 
-from blanket import Image, ImageDraw, ImageFont, ImageSequence
+from blanket import Image, ImageDraw, ImageFont, ImageSequence, ImageText
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -85,6 +85,96 @@ def font_data() -> bytes:
 @pytest.fixture
 def font(font_data: bytes) -> ImageFont.TrueTypeFont:
     return ImageFont.truetype(BytesIO(font_data), 20)
+
+
+def test_imagetext_metrics_and_drawing(font: ImageFont.TrueTypeFont) -> None:
+    text = ImageText.Text(b"AV\nfi", font, spacing=7, features=["-kern"])
+    text.stroke(2, "blue")
+    xy = (40, 12)
+    actual = Image.new("RGB", (80, 70))
+    expected = actual.copy()
+    draw = ImageDraw.Draw(actual)
+    reference = ImageDraw.Draw(expected)
+
+    box = reference.textbbox(xy, "AV\nfi", font, anchor="ma", spacing=7, features=["-kern"], stroke_width=2)
+    assert text.get_bbox(xy, "ma") == box
+    assert draw.textbbox(xy, text, anchor="ma") == box
+    assert draw.multiline_textbbox(xy, text, anchor="ma") == box
+    with pytest.raises(ValueError, match="multiline"):
+        draw.textlength(text)
+
+    text.embed_color()
+    draw.multiline_text(xy, text, "red", anchor="ma")
+    reference.text(xy, "AV\nfi", "red", font, anchor="ma", spacing=7, features=["-kern"], stroke_width=2, stroke_fill="blue")
+    assert actual.tobytes() == expected.tobytes()
+
+    text.text = b"AV"
+    assert draw.textlength(text) == font.getlength("AV", features=["-kern"])
+    with pytest.raises(ValueError, match="RGB and RGBA"):
+        ImageText.Text("A", mode="L").embed_color()
+
+
+def test_imagetext_justify_and_vertical_layout(font: ImageFont.TrueTypeFont) -> None:
+    text = ImageText.Text("A V\nAV AV", font)
+    xy = (90, 15)
+    assert text.get_bbox(xy, anchor="ra", align="justify") == text.get_bbox(xy, anchor="ra")
+    actual = Image.new("L", (100, 80))
+    expected = actual.copy()
+    ImageDraw.Draw(actual).text(xy, text, 255, anchor="ra", align="justify")
+    draw = ImageDraw.Draw(expected)
+    draw.text((xy[0] - font.getlength("AV AV"), xy[1]), "A", 255, font)
+    draw.text(xy, "V", 255, font, anchor="ra")
+    draw.text((xy[0], xy[1] + font.getbbox("A")[3] + text.spacing), "AV AV", 255, font, anchor="ra")
+    assert actual.tobytes() == expected.tobytes()
+
+    vertical = ImageText.Text("A\nV", font, direction="ttb")
+    a = font.getbbox("A", direction="ttb")
+    v = font.getbbox("V", direction="ttb")
+    step = font.getbbox("A")[3] + vertical.spacing
+    assert vertical.get_bbox() == (min(a[0], v[0] + step), min(a[1], v[1]), max(a[2], v[2] + step), max(a[3], v[3]))
+
+
+@pytest.mark.parametrize("mode", ["1", "P", "I", "F"])
+def test_imagetext_uses_binary_masks_in_noncoverage_modes(font: ImageFont.TrueTypeFont, mode: str) -> None:
+    image = Image.new(mode, (40, 40))
+    ImageDraw.Draw(image).text((3.5, 2.25), ImageText.Text("AV", font, mode=mode), 1)
+    assert image.getbbox() is not None
+
+
+def test_imagetext_wrap_preserves_style_and_overflow() -> None:
+    text = ImageText.Text(b"alpha beta gamma", spacing=2)
+    text.stroke(1, "blue")
+    remainder = text.wrap(42, 21)
+    assert text.text == b"alpha\nbeta"
+    assert remainder is not None
+    assert remainder.text == b" gamma"
+    assert (remainder.font, remainder.spacing, remainder.stroke_width, remainder.stroke_fill) == (text.font, 2, 1, "blue")
+
+    text = ImageText.Text(" A\n\n B  C")
+    assert text.wrap(60) is None
+    assert text.text == " A\n\n B  C"
+    with pytest.raises(ValueError, match="Word does not fit"):
+        ImageText.Text("alpha").wrap(39)
+
+
+def test_imagetext_wrap_scales_outline_fonts(font: ImageFont.TrueTypeFont) -> None:
+    text = ImageText.Text("AV", font)
+    with pytest.raises(ValueError, match="could not be scaled"):
+        text.wrap(13, 50, ("shrink", 19))
+    assert text.text == "AV"
+    assert text.font is font
+
+    assert text.wrap(13, 50, "shrink") is None
+    small_font = text.font
+    assert isinstance(small_font, ImageFont.TrueTypeFont)
+    assert small_font.size < font.size
+    assert text.get_bbox()[2] <= 13
+
+    assert text.wrap(25, 50, "grow") is None
+    assert isinstance(text.font, ImageFont.TrueTypeFont)
+    assert text.font.size > small_font.size
+    assert text.get_bbox()[2] <= 25
+    assert text.font.font_variant(size=text.font.size + 1).getbbox("AV")[2] > 25
 
 
 def test_truetype_paths_streams_metrics_and_variants(font_data: bytes, tmp_path: Path) -> None:
