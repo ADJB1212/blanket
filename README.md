@@ -78,7 +78,8 @@ runtime is missing. See setup and diagnostics in the
   `ImageHash.group_hashes` to group hashes connected by matches.
 - **Set up the edit once.** Give `ImageBatch.Pipeline` a stack of images or file
   paths. It can run transforms in parallel and stream results in input order,
-  with a cap on pending work.
+  with a cap on pending work. For training batches, compose random resized crop,
+  affine, color jitter, and erase with an optional seed.
 - **Interop.** Array imports (including float16), fused NumPy/PyTorch exports,
   binary streams, perceptual hashes, a shared Pillow bridge, native capsules,
   and explicit Metal/CUDA pipelines.
@@ -117,6 +118,7 @@ starting Python. Blanket works through pixel partitions and compression
 candidates in serial order. `ImageBatch.Pipeline` takes sources one
 at a time in input order, even when given a larger `max_workers`. Each call to
 `image.effect_spread()` or `ImagePalette.random()` starts from the same seed.
+Built-in batch augmentations use a repeatable seed when one is omitted.
 
 ```sh
 BLANKET_DETERMINISTIC=1 python process_images.py

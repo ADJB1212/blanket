@@ -6,7 +6,7 @@ __lazy_modules__ = {"os", "collections", "collections.abc", "concurrent.futures"
 
 import os
 from collections import deque
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from operator import index
 
 from . import Image
+from ._augmentation import ColorJitter, RandomAffine, RandomErase, RandomResizedCrop, _Augmentation, _random
 from ._blanket import _deterministic_seed
 
 type Source = Image.Image | str | os.PathLike[str]
@@ -37,15 +38,21 @@ class Pipeline:
     tuple; callable state must be safe for concurrent use. Native Blanket pixel
     operations release the GIL; pure Python steps remain subject to the GIL
     on GIL-enabled interpreters.
+
+    An explicit seed makes built-in augmentations repeatable by input position,
+    regardless of worker count. Each call starts a fresh batch, and a single
+    source call uses the same random stream as the first item of a batch.
     """
 
     steps: tuple[Step, ...]
+    seed: int | None
 
-    def __init__(self, steps: Iterable[Step] = ()) -> None:
+    def __init__(self, steps: Iterable[Step] = (), *, seed: int | None = None) -> None:
         """Capture the transforms, rejecting non-callable steps.
 
         Args:
             steps: Callables that each accept an image and return an image.
+            seed: Optional integer seed for built-in augmentations.
 
         Raises:
             TypeError: A step is not callable.
@@ -55,19 +62,29 @@ class Pipeline:
             if not callable(step):
                 raise TypeError(f"pipeline step {position} must be callable")
         object.__setattr__(self, "steps", configured)
+        object.__setattr__(self, "seed", None if seed is None else index(seed))
 
     def __call__(self, source: Source) -> Image.Image:
         """Process one image or path synchronously, preserving the source image."""
-        return self._run(_prepare(source))
+        return self._run(_prepare(source), next(self._seeds()))
 
-    def _run(self, source: Source) -> Image.Image:
+    def _seeds(self) -> Iterator[int | None]:
+        if any(isinstance(step, _Augmentation) for step in self.steps):
+            generator = _random(self.seed)
+            while True:
+                yield generator.getrandbits(128)
+        while True:
+            yield None
+
+    def _run(self, source: Source, seed: int | None) -> Image.Image:
         if isinstance(source, Image.Image):
             image = source
         else:
             with closing(Image.open(source)) as opened:
                 image = deepcopy(opened)
+        rng = None if seed is None else _random(seed)
         for position, step in enumerate(self.steps):
-            image = step(image)
+            image = step._apply(image, rng) if isinstance(step, _Augmentation) and rng is not None else step(image)
             if not isinstance(image, Image.Image):
                 raise TypeError(f"pipeline step {position} must return an image, got {type(image).__name__}")
         return image
@@ -127,30 +144,30 @@ class Pipeline:
         return self._iterate(sources, workers)
 
     def _iterate(self, sources: Iterable[Source], workers: int) -> Generator[Image.Image, None, None]:
+        inputs = zip(sources, self._seeds(), strict=False)
         if _deterministic_seed() is not None:
-            for source in sources:
-                yield self(source)
+            for source, seed in inputs:
+                yield self._run(_prepare(source), seed)
             return
-        inputs = iter(sources)
         pending: deque[Future[Image.Image]] = deque()
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blanket-batch") as executor:
             try:
                 for _ in range(workers):
                     try:
-                        source = next(inputs)
+                        source, seed = next(inputs)
                     except StopIteration:
                         break
-                    pending.append(executor.submit(self._run, _prepare(source)))
+                    pending.append(executor.submit(self._run, _prepare(source), seed))
                 while pending:
                     yield pending.popleft().result()
                     try:
-                        source = next(inputs)
+                        source, seed = next(inputs)
                     except StopIteration:
                         continue
-                    pending.append(executor.submit(self._run, _prepare(source)))
+                    pending.append(executor.submit(self._run, _prepare(source), seed))
             finally:
                 for future in pending:
                     future.cancel()
 
 
-__all__ = ["Pipeline"]
+__all__ = ["ColorJitter", "Pipeline", "RandomAffine", "RandomErase", "RandomResizedCrop"]

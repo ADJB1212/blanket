@@ -385,9 +385,9 @@ with new processing semantics exposed explicitly.
 
 #### Machine Learning and Pipeline Acceleration
 
-- [ ] **Batched data augmentation** — thread-safe, composable geometric and
-      photometric augmentation primitives (random resized crop, affine,
-      color jitter, erase) optimized for training workers
+- [x] **Batched data augmentation** — `ImageBatch.Pipeline` composes random resized
+      crop, affine, color jitter, and erase with native pixel operations and
+      reproducible per-input randomness across training workers
 
 #### Codec Controls and Inspection
 

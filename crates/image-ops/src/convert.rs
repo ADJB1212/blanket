@@ -781,6 +781,31 @@ fn hsv_to_rgb_bytes(source: &[u8]) -> Vec<u8> {
     map_pixels::<3, 3>(source, |p| hsv_to_rgb(p[0], p[1], p[2]))
 }
 
+#[pyfunction(signature = (image, shift, key))]
+pub fn _shift_hue(py: Python<'_>, image: &Image, shift: u8, key: Option<[u8; 3]>) -> PyResult<(Image, Option<[u8; 3]>)> {
+    let mode = image.pixel_mode();
+    if !matches!(mode, PixelMode::Rgb | PixelMode::Rgba) {
+        return Err(PyValueError::new_err("hue jitter requires 8-bit RGB or RGBA"));
+    }
+    let source = image.pixel_data()?;
+    let channels = mode.channels();
+    let mut pixels = alloc_pixels(source.len())?;
+    let shift_rgb = |[r, g, b]: [u8; 3]| {
+        let [h, s, v] = rgb_to_hsv(r, g, b);
+        hsv_to_rgb(h.wrapping_add(shift), s, v)
+    };
+    let chunk_bytes = blanket_kernels::parallel::CHUNK_PIXELS * channels;
+    py.detach(|| {
+        blanket_kernels::parallel::chunks_mut(&mut pixels, chunk_bytes, |chunk, output| {
+            for (src, dst) in source[chunk * chunk_bytes..].chunks_exact(channels).zip(output.chunks_exact_mut(channels)) {
+                dst[..3].copy_from_slice(&shift_rgb([src[0], src[1], src[2]]));
+                dst[3..].copy_from_slice(&src[3..]);
+            }
+        });
+    });
+    Ok((Image::from_pixels(image.width(), image.height(), mode, pixels, None)?, key.map(shift_rgb)))
+}
+
 fn hsv_to_rgb(h: u8, s: u8, v: u8) -> [u8; 3] {
     if s == 0 {
         return [v, v, v];

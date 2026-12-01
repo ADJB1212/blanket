@@ -47,12 +47,18 @@ def test_deterministic_execution_across_processes() -> None:
         assert [frame.getpixel((0, 0)) for frame in results] == [0, 1, 2]
         assert events == [(event, i) for i in range(3) for event in ("source", "step")]
 
+        pipeline = ImageBatch.Pipeline([ImageBatch.RandomResizedCrop((48, 48)), ImageBatch.ColorJitter(hue=0.25)])
+        augmented = [frame.tobytes() for frame in pipeline.map([image, image], max_workers=4)]
+        assert augmented[0] != augmented[1]
+        assert pipeline(image).tobytes() == augmented[0]
+        assert getstate() == state
+
         compressed = image.encode("PNG", compressor=LosslessImageCompressor(effort=7))
         tiff = image.encode("TIFF", compression="tiff_lzw")
         for encoded in (compressed, tiff):
             with Image.open(BytesIO(encoded)) as reopened:
                 assert reopened.convert("RGB").tobytes() == pixels
-        for data in (spread, palette, compressed, tiff):
+        for data in (spread, palette, compressed, tiff, *augmented):
             print(sha256(data).hexdigest())
         """)
     outputs = []
