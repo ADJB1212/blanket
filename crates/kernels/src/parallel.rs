@@ -71,6 +71,12 @@ pub fn try_candidates<T: Sync, E: Send>(
 pub fn best_candidate<T: Sync, E: Send>(
     jobs: &[T], work_bytes: usize, limit: usize, encode: impl Fn(&T, &CandidateLimit) -> Result<Option<Vec<u8>>, E> + Sync,
 ) -> Result<Option<Vec<u8>>, E> {
+    best_candidate_indexed(jobs, work_bytes, limit, |_, job, bound| encode(job, bound)).map(|best| best.map(|(_, bytes)| bytes))
+}
+
+pub fn best_candidate_indexed<T: Sync, E: Send>(
+    jobs: &[T], work_bytes: usize, limit: usize, encode: impl Fn(usize, &T, &CandidateLimit) -> Result<Option<Vec<u8>>, E> + Sync,
+) -> Result<Option<(usize, Vec<u8>)>, E> {
     let workers = candidate_workers(work_bytes, jobs.len());
     let next = AtomicUsize::new(0);
     let bound = CandidateLimit::new(limit);
@@ -79,7 +85,7 @@ pub fn best_candidate<T: Sync, E: Send>(
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
             let Some(job) = jobs.get(index) else { break };
-            match encode(job, &bound) {
+            match encode(index, job, &bound) {
                 Ok(Some(candidate)) if candidate.len() < limit => {
                     bound.tighten(candidate.len() + 1);
                     result.keep(index, candidate);
@@ -112,7 +118,7 @@ pub fn best_candidate<T: Sync, E: Send>(
     };
     match result.error {
         Some((_, error)) => Err(error),
-        None => Ok(result.best.map(|(_, bytes)| bytes)),
+        None => Ok(result.best),
     }
 }
 

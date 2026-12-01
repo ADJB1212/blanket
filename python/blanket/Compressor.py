@@ -7,9 +7,9 @@ __lazy_modules__ = {"math", "re"}
 import math
 import re
 
-from ._blanket import _LosslessImageCompressor, _LossyImageCompressor
+from ._blanket import CompressionCandidate, CompressionReport, _LosslessImageCompressor, _LossyImageCompressor
 
-__all__ = ["LosslessImageCompressor", "LossyImageCompressor"]
+__all__ = ["CompressionCandidate", "CompressionReport", "LosslessImageCompressor", "LossyImageCompressor"]
 
 
 def _validate_target_size(target_size: int | str | None) -> int | None:
@@ -64,7 +64,7 @@ class LossyImageCompressor:
     guarantee that unsearched settings could not meet the budget.
     """
 
-    def __init__(self, *, max_rmse: float = 2.0, effort: int = 7, target_size: int | str | None = None, metric: str | None = None, min_score: float | None = None, show_progress: bool = False) -> None:
+    def __init__(self, *, max_rmse: float = 2.0, effort: int = 7, target_size: int | str | None = None, metric: str | None = None, min_score: float | None = None, show_progress: bool = False, return_report: bool = False) -> None:
         """Configure LossyImageCompressor.
 
         Args:
@@ -74,6 +74,7 @@ class LossyImageCompressor:
             metric: Optional perceptual metric name: "ssim", "ms_ssim", or "ssimulacra2".
             min_score: Minimum acceptable perceptual score; required together with metric.
             show_progress: Show compression checkpoints when tqdm is installed.
+            return_report: Include a compression report in the result of save() or encode().
 
         Raises:
             TypeError: An argument has the wrong type.
@@ -120,7 +121,10 @@ class LossyImageCompressor:
                 raise ValueError("min_score must be finite and within the metric's score range")
         if not isinstance(show_progress, bool):
             raise TypeError("show_progress must be a boolean")
+        if not isinstance(return_report, bool):
+            raise TypeError("return_report must be a bool")
         self._show_progress = show_progress
+        self._return_report = return_report
         self._target_size = _validate_target_size(target_size)
         self._native = _LossyImageCompressor(max_rmse=float(max_rmse), effort=effort, metric=metric, min_score=min_score)
 
@@ -150,6 +154,11 @@ class LossyImageCompressor:
             The maximum encoded size in bytes, or None when no budget is set.
         """
         return self._target_size
+
+    @property
+    def return_report(self) -> bool:
+        """Whether save() and encode() include a compression report."""
+        return self._return_report
 
     @property
     def max_rmse(self) -> float:
@@ -202,6 +211,7 @@ class LosslessImageCompressor:
             Controls PNG filter search, JPEG scan coding, JXL effort search,
             WebP method search, and HEIF/HEIC encoder preset search. Higher settings can be slow.
         show_progress: Show compression checkpoints when tqdm is installed.
+        return_report: Include a compression report in the result of save() or encode().
 
     Eight-bit PNG saves try grayscale and opaque-alpha reductions and multiple
     row filters, including minimum-entropy filtering. Exact palettes use packed
@@ -237,13 +247,14 @@ class LosslessImageCompressor:
 
     """
 
-    def __init__(self, *, effort: int = 7, target_size: int | str | None = None, show_progress: bool = False) -> None:
+    def __init__(self, *, effort: int = 7, target_size: int | str | None = None, show_progress: bool = False, return_report: bool = False) -> None:
         """Configure LosslessImageCompressor.
 
         Args:
             effort: Integer search effort from 1 (fastest) through 10 (most thorough); booleans are rejected.
             target_size: Positive byte budget as an integer or size string (such as "50kb" or "10MiB"), or None for no budget. Metadata is stripped.
             show_progress: Show compression checkpoints when tqdm is installed.
+            return_report: Include a compression report in the result of save() or encode().
 
         Raises:
             TypeError: An argument has the wrong type.
@@ -269,9 +280,17 @@ class LosslessImageCompressor:
             raise ValueError("effort must be between 1 and 10")
         if not isinstance(show_progress, bool):
             raise TypeError("show_progress must be a boolean")
+        if not isinstance(return_report, bool):
+            raise TypeError("return_report must be a bool")
         self._show_progress = show_progress
+        self._return_report = return_report
         self._target_size = _validate_target_size(target_size)
         self._native = _LosslessImageCompressor(effort=effort)
+
+    @property
+    def return_report(self) -> bool:
+        """Whether save() and encode() include a compression report."""
+        return self._return_report
 
     @property
     def target_size(self) -> int | None:

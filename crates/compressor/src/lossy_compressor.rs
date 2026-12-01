@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::compressor::LosslessImageCompressor;
+use crate::report::{CompressionCandidate, Measurement, Search};
 
 #[pyclass(name = "_LossyImageCompressor", module = "blanket._blanket", frozen, from_py_object)]
 #[derive(Clone, Debug)]
@@ -18,7 +19,7 @@ pub struct LossyImageCompressor {
     #[pyo3(get)]
     effort: u8,
     #[pyo3(get)]
-    metric: Option<String>,
+    pub(crate) metric: Option<String>,
     #[pyo3(get)]
     min_score: Option<f64>,
 }
@@ -55,17 +56,18 @@ impl LossyImageCompressor {
 
 impl LossyImageCompressor {
     pub fn encode(&self, image: &Image, format: ImageFormat, options: SaveOptions) -> PyResult<Vec<u8>> {
-        self.encode_with_progress(image, format, options, &Progress::default())
+        self.encode_with_search(image, format, options, &mut Search::new(&Progress::default(), None))
     }
 
-    pub(crate) fn encode_with_progress(&self, image: &Image, format: ImageFormat, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
+    pub(crate) fn encode_with_search(&self, image: &Image, format: ImageFormat, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         let lossless = LosslessImageCompressor { effort: self.effort };
         let mut output = if format == ImageFormat::Jpeg && self.max_rmse > 0.0 && !options.lossless {
             let baseline = codecs::encode(image, format, options)?;
-            progress.checkpoint()?;
+            search.baseline(format, options, baseline.len());
+            search.progress.checkpoint()?;
             baseline
         } else {
-            lossless.encode_with_progress(image, format, options, progress)?
+            lossless.encode_with_search(image, format, options, search)?
         };
         if self.max_rmse == 0.0 || options.lossless {
             return Ok(output);
@@ -75,13 +77,15 @@ impl LossyImageCompressor {
             return Ok(output);
         }
         if png {
-            return self.optimize_png(image, options, output, progress);
+            return self.optimize_png(image, options, output, search);
         }
         let reference = codecs::decode(&output, format).map_err(|error| error.into_pyerr(Some(format.as_str())))?;
-        self.within_perceptual_error(&reference, &reference)?;
+        let (_, reference_score) = self.perceptual_error(&reference, &reference)?;
+        let reference_measurement = Measurement { rmse: Some(0.0), score: reference_score };
+        search.set_measurement(search.selected, reference_measurement);
         let mut lower = 1;
         let mut upper = options.quality.saturating_sub(1);
-        let mut winner_quality = None;
+        let mut winner = (options.quality, reference_measurement);
         let mut smallest = usize::MAX;
         let mut drop = 1_u8;
         let mut bracketed = false;
@@ -90,36 +94,45 @@ impl LossyImageCompressor {
                 break;
             }
             let quality = if bracketed { lower + (upper - lower) / 2 } else { options.quality.saturating_sub(drop).max(1) };
-            let candidate = codecs::encode(image, format, SaveOptions { quality, ..options })?;
+            let trial = SaveOptions { quality, ..options };
+            let candidate = codecs::encode(image, format, trial)?;
             let decoded = codecs::decode(&candidate, format).map_err(|error| error.into_pyerr(Some(format.as_str())))?;
-            if within_error(&decoded, &reference, self.max_rmse)? && self.within_perceptual_error(&decoded, &reference)? {
+            let (within_rmse, rmse) = compare_error(&decoded, &reference, self.max_rmse, search.enabled())?;
+            let (eligible, score) = if within_rmse { self.perceptual_error(&decoded, &reference)? } else { (false, None) };
+            let measurement = Measurement { rmse, score };
+            let index = search.trial(|| CompressionCandidate::new("quality", format, trial), candidate.len(), Some(eligible), Some(measurement));
+            if eligible {
                 upper = quality - 1;
                 drop = drop.saturating_mul(2);
                 if candidate.len() < smallest {
                     smallest = candidate.len();
-                    winner_quality = Some(quality);
+                    winner = (quality, measurement);
                 }
                 if candidate.len() < output.len() {
                     output = candidate;
+                    search.selected = index;
                 }
             } else {
                 lower = quality + 1;
                 bracketed = true;
             }
-            progress.checkpoint()?;
+            search.progress.checkpoint()?;
         }
         if matches!(format, ImageFormat::Jpeg | ImageFormat::Webp) {
-            let quality = winner_quality.unwrap_or(options.quality);
-            let optimized = lossless.encode_with_progress(image, format, SaveOptions { quality, ..options }, progress)?;
+            let (quality, measurement) = winner;
+            let mut child = search.child(measurement, None);
+            let optimized = lossless.encode_with_search(image, format, SaveOptions { quality, ..options }, &mut child)?;
             if optimized.len() < output.len() {
                 output = optimized;
+                search.selected = child.selected;
             }
         }
         Ok(output)
     }
 
-    fn optimize_png(&self, image: &Image, options: SaveOptions, mut output: Vec<u8>, progress: &Progress) -> PyResult<Vec<u8>> {
-        self.within_perceptual_error(image, image)?;
+    fn optimize_png(&self, image: &Image, options: SaveOptions, mut output: Vec<u8>, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
+        let (_, score) = self.perceptual_error(image, image)?;
+        search.set_measurement(search.selected, Measurement { rmse: Some(0.0), score });
         let channels = image.pixel_mode().channels();
         let pixels = image.raw_data()?;
         let histogram = png_rounding_histogram(pixels, channels);
@@ -132,8 +145,12 @@ impl LossyImageCompressor {
         'steps: for step in (2..=256).rev() {
             let uniform =
                 std::array::from_fn(|sample| if histogram[sample] == 0 { sample as u8 } else { ((sample + step / 2) / step * step).min(255) as u8 });
-            for color_table in [uniform, png_centroid_table(&histogram, step)] {
-                if tried.contains(&color_table) || !png_rounding_within_error(&histogram, &color_table, channels, limit) {
+            for (method, color_table) in [("uniform", uniform), ("centroid", png_centroid_table(&histogram, step))] {
+                if tried.contains(&color_table) {
+                    continue;
+                }
+                let error = png_rounding_error(&histogram, &color_table, channels);
+                if error > limit {
                     continue;
                 }
                 if trials == self.effort {
@@ -155,35 +172,50 @@ impl LossyImageCompressor {
                 let rounded = rounded.as_mut().expect("initialized PNG rounding scratch");
                 let destination = rounded.pixels_mut()?;
                 round_png_pixels(pixels, destination, channels, &color_table);
-                if !self.within_perceptual_error(rounded, image)? {
-                    progress.checkpoint()?;
+                let (eligible, score) = self.perceptual_error(rounded, image)?;
+                let samples = f64::from(image.width()) * f64::from(image.height()) * 3.0;
+                let measurement = Measurement { rmse: search.enabled().then(|| (error / samples.max(1.0)).sqrt()), score };
+                let index = search.record(|| CompressionCandidate {
+                    png_quantization: Some(method),
+                    png_bin_width: Some(step),
+                    ..CompressionCandidate::new("png_quantization", ImageFormat::Png, options)
+                });
+                search.progress.checkpoint()?;
+                if !eligible {
+                    search.complete(index, None, Some(false), Some(measurement));
                     continue;
                 }
-                progress.checkpoint()?;
                 let candidate = codecs::encode(rounded, ImageFormat::Png, options)?;
+                search.complete(index, Some(candidate.len()), Some(true), Some(measurement));
                 if candidate.len() < smallest {
                     smallest = candidate.len();
-                    winner = Some(color_table);
+                    winner = Some((color_table, measurement, (method, step)));
                     if candidate.len() < output.len() {
                         output = candidate;
+                        search.selected = index;
                     }
                 }
             }
         }
-        if let (Some(color_table), Some(mut winner)) = (winner, rounded) {
+        if let (Some((color_table, measurement, quantization)), Some(mut winner)) = (winner, rounded) {
             round_png_pixels(pixels, winner.pixels_mut()?, channels, &color_table);
-            let optimized = LosslessImageCompressor { effort: self.effort }.encode_with_progress(&winner, ImageFormat::Png, options, progress)?;
+            let mut child = search.child(measurement, Some(quantization));
+            let optimized = LosslessImageCompressor { effort: self.effort }.encode_with_search(&winner, ImageFormat::Png, options, &mut child)?;
             if optimized.len() < output.len() {
                 output = optimized;
+                search.selected = child.selected;
             }
         }
         Ok(output)
     }
 
-    fn within_perceptual_error(&self, candidate: &Image, reference: &Image) -> PyResult<bool> {
+    fn perceptual_error(&self, candidate: &Image, reference: &Image) -> PyResult<(bool, Option<f64>)> {
         match (&self.metric, self.min_score) {
-            (Some(metric), Some(minimum)) => Ok(blanket_ops::metrics::score(reference, candidate, metric)? >= minimum),
-            _ => Ok(true),
+            (Some(metric), Some(minimum)) => {
+                let score = blanket_ops::metrics::score(reference, candidate, metric)?;
+                Ok((score >= minimum, Some(score)))
+            }
+            _ => Ok((true, None)),
         }
     }
 }
@@ -219,32 +251,41 @@ fn png_centroid_table(histogram: &[u64; 256], step: usize) -> [u8; 256] {
     table
 }
 
+#[cfg(test)]
 fn within_error(candidate: &Image, reference: &Image, max_rmse: f64) -> PyResult<bool> {
+    Ok(compare_error(candidate, reference, max_rmse, false)?.0)
+}
+
+fn compare_error(candidate: &Image, reference: &Image, max_rmse: f64, measure: bool) -> PyResult<(bool, Option<f64>)> {
     if (candidate.width(), candidate.height()) != (reference.width(), reference.height()) {
-        return Ok(false);
+        return Ok((false, None));
     }
     let candidate_data = candidate.raw_data()?;
     let reference_data = reference.raw_data()?;
     let count = candidate.width() as usize * candidate.height() as usize;
     let limit = max_rmse * max_rmse * count as f64 * 3.0;
-    if candidate.bit_depth() == 8 && reference.bit_depth() == 8 && candidate.pixel_mode() == reference.pixel_mode() {
-        return Ok(within_error_8bit(candidate_data, reference_data, candidate.pixel_mode().channels(), limit));
-    }
-    let mut error = 0.0;
-    for index in 0..count {
-        let actual = rgba_sample(candidate, candidate_data, index);
-        let expected = rgba_sample(reference, reference_data, index);
-        if actual[3] != expected[3] {
-            return Ok(false);
+    let cutoff = if measure { f64::INFINITY } else { limit };
+    let error = if candidate.bit_depth() == 8 && reference.bit_depth() == 8 && candidate.pixel_mode() == reference.pixel_mode() {
+        squared_error_8bit(candidate_data, reference_data, candidate.pixel_mode().channels(), cutoff)
+    } else {
+        let mut error = 0.0;
+        for index in 0..count {
+            let actual = rgba_sample(candidate, candidate_data, index);
+            let expected = rgba_sample(reference, reference_data, index);
+            if actual[3] != expected[3] {
+                return Ok((false, None));
+            }
+            for channel in 0..3 {
+                error += (actual[channel] - expected[channel]).powi(2);
+            }
+            if error > cutoff {
+                return Ok((false, None));
+            }
         }
-        for channel in 0..3 {
-            error += (actual[channel] - expected[channel]).powi(2);
-        }
-        if error > limit {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+        Some(error)
+    };
+    let rmse = error.filter(|_| measure).map(|error| (error / (count as f64 * 3.0).max(1.0)).sqrt());
+    Ok((error.is_some_and(|error| error <= limit), rmse))
 }
 
 fn png_rounding_histogram(pixels: &[u8], channels: usize) -> [u64; 256] {
@@ -279,7 +320,7 @@ fn png_rounding_histogram_chunk(pixels: &[u8], channels: usize) -> [u64; 256] {
     histogram
 }
 
-fn png_rounding_within_error(histogram: &[u64; 256], table: &[u8], channels: usize, limit: f64) -> bool {
+fn png_rounding_error(histogram: &[u64; 256], table: &[u8; 256], channels: usize) -> f64 {
     let error: u64 = histogram
         .iter()
         .enumerate()
@@ -288,10 +329,10 @@ fn png_rounding_within_error(histogram: &[u64; 256], table: &[u8], channels: usi
             count * difference * difference
         })
         .sum();
-    (error * if channels == 1 { 3 } else { 1 }) as f64 <= limit
+    (error * if channels == 1 { 3 } else { 1 }) as f64
 }
 
-fn within_error_8bit(actual: &[u8], expected: &[u8], channels: usize, limit: f64) -> bool {
+fn squared_error_8bit(actual: &[u8], expected: &[u8], channels: usize, limit: f64) -> Option<f64> {
     let mut error = 0_u64;
     let mut offset = 0;
     use std::simd::cmp::SimdPartialEq;
@@ -302,21 +343,21 @@ fn within_error_8bit(actual: &[u8], expected: &[u8], channels: usize, limit: f64
         let a = Simd::<u8, 16>::from_slice(&actual[offset..offset + 16]);
         let b = Simd::<u8, 16>::from_slice(&expected[offset..offset + 16]);
         if (alpha & a.simd_ne(b)).any() {
-            return false;
+            return None;
         }
         let a = alpha.select(Simd::splat(0), a).cast::<i32>();
         let b = alpha.select(Simd::splat(0), b).cast::<i32>();
         let diff = a - b;
         error += (diff * diff).reduce_sum() as u64;
         if (error * if channels == 1 { 3 } else { 1 }) as f64 > limit {
-            return false;
+            return None;
         }
         offset += 16;
     }
     for (&a, &b) in actual[offset..].iter().zip(&expected[offset..]) {
         if channels == 4 && offset % 4 == 3 {
             if a != b {
-                return false;
+                return None;
             }
         } else {
             let diff = i32::from(a) - i32::from(b);
@@ -324,7 +365,7 @@ fn within_error_8bit(actual: &[u8], expected: &[u8], channels: usize, limit: f64
         }
         offset += 1;
     }
-    (error * if channels == 1 { 3 } else { 1 }) as f64 <= limit
+    Some((error * if channels == 1 { 3 } else { 1 }) as f64)
 }
 
 fn rgba_sample(image: &Image, data: &[u8], index: usize) -> [f64; 4] {
@@ -456,11 +497,10 @@ mod tests {
         assert_eq!(table[120], 122);
         assert_eq!(table[127], 122);
         assert_eq!(table[0], 0);
-        assert!(png_rounding_within_error(&histogram, &table, 3, 37.0));
-        assert!(!png_rounding_within_error(&histogram, &table, 3, 36.0));
+        assert_eq!(png_rounding_error(&histogram, &table, 3), 37.0);
         for step in 2..=256 {
             let table = png_centroid_table(&histogram, step);
-            assert!(png_rounding_within_error(&histogram, &table, 3, 37.0));
+            assert!(png_rounding_error(&histogram, &table, 3) <= 37.0);
         }
     }
 
@@ -471,7 +511,7 @@ mod tests {
                 let pixels = (0..count * channels).map(|i| (i * 53 % 256) as u8).collect::<Vec<_>>();
                 let histogram = png_rounding_histogram(&pixels, channels);
                 for step in [2_u16, 3, 6, 12, 64] {
-                    let table = (0..256).map(|sample| ((sample as u16 + step / 2) / step * step).min(255) as u8).collect::<Vec<_>>();
+                    let table = std::array::from_fn(|sample| ((sample as u16 + step / 2) / step * step).min(255) as u8);
                     let mut error = 0_u64;
                     for (index, &sample) in pixels.iter().enumerate() {
                         if channels != 4 || index % 4 != 3 {
@@ -480,10 +520,7 @@ mod tests {
                         }
                     }
                     let error = error * if channels == 1 { 3 } else { 1 };
-                    assert!(png_rounding_within_error(&histogram, &table, channels, error as f64));
-                    if error > 0 {
-                        assert!(!png_rounding_within_error(&histogram, &table, channels, error as f64 - 0.5));
-                    }
+                    assert_eq!(png_rounding_error(&histogram, &table, channels), error as f64);
                 }
             }
         }

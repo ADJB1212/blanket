@@ -20,6 +20,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::compressor_simd as pixels;
+use crate::report::{CompressionCandidate, Search};
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<LosslessImageCompressor>()?;
@@ -38,9 +39,20 @@ impl Compressor {
     }
 
     pub fn encode_with_progress(&self, image: &Image, format: ImageFormat, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
+        self.encode_with_search(image, format, options, &mut Search::new(progress, None))
+    }
+
+    pub fn encode_with_search(&self, image: &Image, format: ImageFormat, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         match self {
-            Self::Lossless(compressor) => compressor.encode_with_progress(image, format, options, progress),
-            Self::Lossy(compressor) => compressor.encode_with_progress(image, format, options, progress),
+            Self::Lossless(compressor) => compressor.encode_with_search(image, format, options, search),
+            Self::Lossy(compressor) => compressor.encode_with_search(image, format, options, search),
+        }
+    }
+
+    pub fn metric(&self) -> Option<String> {
+        match self {
+            Self::Lossless(_) => None,
+            Self::Lossy(compressor) => compressor.metric.clone(),
         }
     }
 }
@@ -66,41 +78,60 @@ impl LosslessImageCompressor {
 
 impl LosslessImageCompressor {
     pub fn encode(&self, image: &Image, format: ImageFormat, options: SaveOptions) -> PyResult<Vec<u8>> {
-        self.encode_with_progress(image, format, options, &Progress::default())
+        self.encode_with_search(image, format, options, &mut Search::new(&Progress::default(), None))
     }
 
-    pub(crate) fn encode_with_progress(&self, image: &Image, format: ImageFormat, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
+    pub(crate) fn encode_with_search(&self, image: &Image, format: ImageFormat, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         match format {
-            ImageFormat::Png if image.bit_depth() == 8 => self.optimize_png(image, options.compress_level, progress),
-            ImageFormat::Jpeg => self.optimize_jpeg(image, options, progress),
-            ImageFormat::Webp => self.optimize_webp(image, options, progress),
-            ImageFormat::Jxl | ImageFormat::Heif => self.optimize_sample_codec(image, format, options, progress),
-            ImageFormat::Svg => {
+            ImageFormat::Png if image.bit_depth() == 8 => self.optimize_png(image, options.compress_level, search),
+            ImageFormat::Jpeg => self.optimize_jpeg(image, options, search),
+            ImageFormat::Webp => self.optimize_webp(image, options, search),
+            ImageFormat::Jxl | ImageFormat::Heif => self.optimize_sample_codec(image, format, options, search),
+            _ => {
                 let mut output = codecs::encode(image, format, options)?;
-                // The trace writer uses newlines only to separate tags and terminate the document.
-                output.retain(|&byte| byte != b'\n');
+                search.baseline(format, options, output.len());
+                if format == ImageFormat::Svg {
+                    // The trace writer uses newlines only to separate tags and terminate the document.
+                    let before = output.len();
+                    output.retain(|&byte| byte != b'\n');
+                    let compact = search.trial(|| CompressionCandidate::new("strip_whitespace", format, options), output.len(), Some(true), None);
+                    if output.len() < before {
+                        search.selected = compact;
+                    }
+                }
                 Ok(output)
             }
-            _ => codecs::encode(image, format, options),
         }
     }
 
-    fn optimize_webp(&self, image: &Image, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
-        let mut output = codecs::encode(image, ImageFormat::Webp, options)?;
-        let reference = codecs::decode(&output, ImageFormat::Webp).map_err(codec_error)?;
-        progress.checkpoint()?;
+    fn optimize_webp(&self, image: &Image, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
+        let format = ImageFormat::Webp;
+        let mut output = codecs::encode(image, format, options)?;
+        search.baseline(format, options, output.len());
+        let reference = codecs::decode(&output, format).map_err(codec_error)?;
+        search.progress.checkpoint()?;
         for method in (0..=6).rev().take(usize::from(self.effort)) {
-            let candidate = codecs::encode_webp_variant(image, options, method)?;
-            keep_equivalent(&mut output, candidate, &reference, ImageFormat::Webp)?;
-            progress.checkpoint()?;
-            let candidate = codecs::encode_webp_variant(&reference, SaveOptions { lossless: true, ..options }, method)?;
-            keep_equivalent(&mut output, candidate, &reference, ImageFormat::Webp)?;
-            progress.checkpoint()?;
+            let variants = [(image, options, "webp_method"), (&reference, SaveOptions { lossless: true, ..options }, "lossless_reencode")];
+            for (source, options, strategy) in variants {
+                let candidate = codecs::encode_webp_variant(source, options, method)?;
+                let size = candidate.len();
+                let eligible = keep_equivalent(&mut output, candidate, &reference, format)?;
+                let index = search.trial(
+                    || CompressionCandidate { webp_method: Some(method), ..CompressionCandidate::new(strategy, format, options) },
+                    size,
+                    eligible,
+                    None,
+                );
+                if eligible == Some(true) {
+                    search.selected = index;
+                }
+                search.progress.checkpoint()?;
+            }
         }
         Ok(output)
     }
 
-    fn optimize_jpeg(&self, image: &Image, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
+    fn optimize_jpeg(&self, image: &Image, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         // Keep ordinary Huffman JPEG compatibility; arithmetic coding is not
         // supported by many consumers. Every candidate shares the normal
         // save's coefficients, quantization tables, subsampling, partial edge
@@ -112,12 +143,25 @@ impl LosslessImageCompressor {
         const JOBS: [JpegCoding; 3] = [JpegCoding::BASELINE, JpegCoding { optimize: true, .. }, JpegCoding { optimize: true, progressive: true }];
         let jobs = &JOBS[..if self.effort >= 3 { 3 } else { 2 }];
         let work_bytes = image.raw_data()?.len();
-        let output =
-            best_candidate(jobs, work_bytes, usize::MAX, progress, |&coding, _| codecs::encode_jpeg_variant(image, options, coding).map(Some))?;
+        let start = search.reserve(jobs.iter().enumerate().map(|(index, coding)| {
+            let strategy = if index == 0 { "baseline" } else { "jpeg_entropy" };
+            let options = SaveOptions {
+                jpeg_optimize: options.jpeg_optimize || coding.optimize,
+                jpeg_progressive: options.jpeg_progressive || coding.progressive,
+                ..options
+            };
+            CompressionCandidate::new(strategy, ImageFormat::Jpeg, options)
+        }));
+        let output = best_candidate(jobs, work_bytes, usize::MAX, search.progress, |index, &coding, _| {
+            let candidate = codecs::encode_jpeg_variant(image, options, coding)?;
+            search.complete(start.map(|start| start + index), Some(candidate.len()), Some(true), None);
+            Ok(Some(candidate))
+        })?;
+        let output = choose(search, start, output);
         Ok(output.expect("the normal save always produces a candidate"))
     }
 
-    fn optimize_sample_codec(&self, image: &Image, format: ImageFormat, options: SaveOptions, progress: &Progress) -> PyResult<Vec<u8>> {
+    fn optimize_sample_codec(&self, image: &Image, format: ImageFormat, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         // Candidate encoders use one thread each, avoiding nested libjxl pools.
         // Account conservatively for libjxl's larger working set when deciding
         // whether multiple encoders fit the candidate memory budget.
@@ -127,11 +171,23 @@ impl LosslessImageCompressor {
             && image.raw_data()?.len() >= codecs::JXL_PARALLEL_MIN_BYTES
             && parallel::candidate_workers(work_bytes, candidate_count) > 1
         {
-            return self.optimize_jxl_parallel(image, options, work_bytes, progress);
+            return self.optimize_jxl_parallel(image, options, work_bytes, search);
         }
         let mut prepared = PreparedSampleCodec::new(image, format)?;
         let mut output = prepared.encode(options, true)?;
-        progress.checkpoint()?;
+        search.selected = search.trial(
+            || {
+                let mut candidate = CompressionCandidate::new("baseline", format, options);
+                if format == ImageFormat::Heif && prepared.supports_effort() {
+                    candidate.encoder_effort = Some(6);
+                }
+                candidate
+            },
+            output.len(),
+            Some(true),
+            None,
+        );
+        search.progress.checkpoint()?;
         let mut reference = None;
         let mut priority = 0;
         // More thorough encoders usually set the tightest size bound. Try them
@@ -146,8 +202,18 @@ impl LosslessImageCompressor {
                 continue;
             }
             let candidate = prepared.encode(candidate_options, false)?;
-            keep_equivalent_ranked(&mut output, candidate, &mut reference, format, &mut priority, effort)?;
-            progress.checkpoint()?;
+            let size = candidate.len();
+            let eligible = keep_equivalent_ranked(&mut output, candidate, &mut reference, format, &mut priority, effort)?;
+            let index = search.trial(
+                || CompressionCandidate { encoder_effort: Some(effort), ..CompressionCandidate::new("encoder_effort", format, candidate_options) },
+                size,
+                eligible,
+                None,
+            );
+            if eligible == Some(true) {
+                search.selected = index;
+            }
+            search.progress.checkpoint()?;
         }
         drop(prepared);
         if !options.lossless {
@@ -159,36 +225,42 @@ impl LosslessImageCompressor {
             }
             let reference_image = reference.as_ref().expect("baseline decoded above");
             let mut prepared = PreparedSampleCodec::new(reference_image, format)?;
-            let efforts = if prepared.supports_effort() { self.effort } else { 1 };
+            let supports_effort = prepared.supports_effort();
+            let efforts = if supports_effort { self.effort } else { 1 };
             // Lossless trials follow source trials when encoded sizes tie.
             let mut lossless_priority = priority;
             for effort in (1..=efforts).rev() {
-                let candidate = prepared.encode(SaveOptions { lossless: true, quality: 100, effort, ..options }, false)?;
+                let options = SaveOptions { lossless: true, quality: 100, effort, ..options };
+                let candidate = prepared.encode(options, false)?;
+                let size = candidate.len();
                 let rank = self.effort + effort;
-                if candidate.len() < output.len() || (candidate.len() == output.len() && rank < lossless_priority) {
-                    let before = output.len();
-                    if candidate.len() == before {
-                        if equivalent(&candidate, reference_image, format)? {
-                            output = candidate;
-                            lossless_priority = rank;
-                        }
-                    } else {
-                        keep_equivalent(&mut output, candidate, reference_image, format)?;
-                        if output.len() < before {
-                            lossless_priority = rank;
-                        }
-                    }
+                let eligible =
+                    if (size, rank) < (output.len(), lossless_priority) { Some(equivalent(&candidate, reference_image, format)?) } else { None };
+                let index = search.trial(
+                    || CompressionCandidate {
+                        encoder_effort: supports_effort.then_some(effort),
+                        ..CompressionCandidate::new("lossless_reencode", format, options)
+                    },
+                    size,
+                    eligible,
+                    None,
+                );
+                if eligible == Some(true) {
+                    output = candidate;
+                    lossless_priority = rank;
+                    search.selected = index;
                 }
-                progress.checkpoint()?;
+                search.progress.checkpoint()?;
             }
         }
         Ok(output)
     }
 
-    fn optimize_jxl_parallel(&self, image: &Image, options: SaveOptions, work_bytes: usize, progress: &Progress) -> PyResult<Vec<u8>> {
+    fn optimize_jxl_parallel(&self, image: &Image, options: SaveOptions, work_bytes: usize, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         let prepared = codecs::PreparedJxl::new(image)?;
         let baseline = prepared.encode(options)?;
-        progress.checkpoint()?;
+        search.baseline(ImageFormat::Jxl, options, baseline.len());
+        search.progress.checkpoint()?;
         let reference = OnceLock::new();
         let jobs: Vec<_> = (1..=self.effort).filter(|&effort| effort != options.effort).collect();
         // The memory budget may admit fewer concurrent candidates than there
@@ -197,15 +269,9 @@ impl LosslessImageCompressor {
         // alone on one core while the rest of the pool idles.
         let threads = |jobs: usize| JxlThreads::Fixed(codecs::jxl_candidate_threads(image, parallel::candidate_workers(work_bytes, jobs)));
         let candidate_threads = threads(jobs.len());
-        let candidate = best_candidate(&jobs, work_bytes, baseline.len(), progress, |&effort, limit| {
-            let candidate = prepared.encode_with_threads(SaveOptions { effort, ..options }, candidate_threads)?;
-            if candidate.len() >= limit.get() {
-                return Ok(None);
-            }
-            // Decode the baseline at most once, and only if a candidate could
-            // win. All workers compare against the same immutable samples.
-            let reference = reference.get_or_init(|| codecs::decode(&baseline, ImageFormat::Jxl)).as_ref().map_err(codec_error)?;
-            Ok::<_, PyErr>(equivalent(&candidate, reference, ImageFormat::Jxl)?.then_some(candidate))
+        let candidate = jxl_candidates(&prepared, options, "encoder_effort", &jobs, work_bytes, baseline.len(), candidate_threads, search, || {
+            // Decode the baseline at most once, and only if a candidate could win.
+            reference.get_or_init(|| codecs::decode(&baseline, ImageFormat::Jxl)).as_ref().map_err(codec_error)
         })?;
         let mut output = candidate.unwrap_or(baseline);
         drop(prepared);
@@ -214,13 +280,11 @@ impl LosslessImageCompressor {
             let prepared = codecs::PreparedJxl::new(reference)?;
             let jobs: Vec<_> = (1..=self.effort).collect();
             let candidate_threads = threads(jobs.len());
-            let candidate = best_candidate(&jobs, work_bytes, output.len(), progress, |&effort, limit| {
-                let candidate = prepared.encode_with_threads(SaveOptions { effort, lossless: true, quality: 100, ..options }, candidate_threads)?;
-                if candidate.len() >= limit.get() {
-                    return Ok(None);
-                }
-                Ok::<_, PyErr>(equivalent(&candidate, reference, ImageFormat::Jxl)?.then_some(candidate))
-            })?;
+            let options = SaveOptions { lossless: true, quality: 100, ..options };
+            let candidate =
+                jxl_candidates(&prepared, options, "lossless_reencode", &jobs, work_bytes, output.len(), candidate_threads, search, || {
+                    Ok(reference)
+                })?;
             if let Some(candidate) = candidate {
                 output = candidate;
             }
@@ -228,7 +292,7 @@ impl LosslessImageCompressor {
         Ok(output)
     }
 
-    fn optimize_png(&self, image: &Image, compress_level: u8, progress: &Progress) -> PyResult<Vec<u8>> {
+    fn optimize_png(&self, image: &Image, compress_level: u8, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         let pixels = image.pixel_data()?;
         // Prepare every pixel representation first, then search all of their
         // filter and level trials in one queue alongside the normal save.
@@ -248,7 +312,7 @@ impl LosslessImageCompressor {
         }];
         let properties = self.palette_candidates(image, pixels, &mut candidates);
         self.gray_or_key_candidates(image, pixels, &mut candidates, properties);
-        self.search_png(image, &candidates, compress_level, None, progress)
+        self.search_png(image, &candidates, compress_level, None, search)
     }
 
     fn png_levels(&self, compress_level: u8) -> Vec<u8> {
@@ -297,7 +361,7 @@ impl LosslessImageCompressor {
     /// their trials in order. With `baseline`, that existing encoding is the
     /// fallback and the initial exclusive bound instead of the normal save.
     fn search_png(
-        &self, image: &Image, candidates: &[PngCandidate<'_>], compress_level: u8, baseline: Option<Vec<u8>>, progress: &Progress,
+        &self, image: &Image, candidates: &[PngCandidate<'_>], compress_level: u8, baseline: Option<Vec<u8>>, search: &mut Search<'_>,
     ) -> PyResult<Vec<u8>> {
         let pixels = image.pixel_data()?;
         let mut jobs = Vec::new();
@@ -309,18 +373,34 @@ impl LosslessImageCompressor {
             jobs.extend(trials.into_iter().map(|(level, filter)| PngJob::Trial { candidate, level, filter }));
         }
         let limit = baseline.as_ref().map_or(usize::MAX, Vec::len);
-        let best = best_candidate(&jobs, pixels.len(), limit, progress, |job, bound| match *job {
-            PngJob::NormalSave => codecs::encode_png(image, pixels, compress_level).map(Some),
-            PngJob::Trial { candidate, level, filter } => {
-                let candidate = &candidates[candidate];
-                // Skip representations whose mandatory bytes alone cannot beat
-                // the current winner, without running the encoder.
-                if candidate.minimum_size(image) >= bound.get() {
-                    return Ok(None);
+        let start = search.reserve(jobs.iter().map(|job| match *job {
+            PngJob::NormalSave => CompressionCandidate::new("baseline", ImageFormat::Png, SaveOptions { compress_level, .. }),
+            PngJob::Trial { candidate, level, filter } => CompressionCandidate {
+                png_filter: Some(format!("{filter:?}")),
+                png_color: Some(format!("{:?}", candidates[candidate].color)),
+                png_bit_depth: Some(candidates[candidate].depth as u8),
+                png_representation: Some(candidate),
+                ..CompressionCandidate::new("png_filter", ImageFormat::Png, SaveOptions { compress_level: level, .. })
+            },
+        }));
+        let best = best_candidate(&jobs, pixels.len(), limit, search.progress, |index, job, bound| {
+            let candidate = match *job {
+                PngJob::NormalSave => Some(codecs::encode_png(image, pixels, compress_level)?),
+                PngJob::Trial { candidate, level, filter } => {
+                    let candidate = &candidates[candidate];
+                    // Skip representations whose mandatory bytes alone cannot beat the winner.
+                    if candidate.minimum_size(image) >= bound.get() {
+                        return Ok(None);
+                    }
+                    candidate.encode_bounded(image, filter, level, bound)?
                 }
-                candidate.encode_bounded(image, filter, level, bound)
+            };
+            if let Some(candidate) = &candidate {
+                search.complete(start.map(|start| start + index), Some(candidate.len()), Some(true), None);
             }
+            Ok(candidate)
         })?;
+        let best = choose(search, start, best);
         Ok(best.or(baseline).expect("the normal save always produces an encoding"))
     }
 
@@ -893,24 +973,51 @@ fn codec_error(error: impl std::fmt::Display) -> PyErr {
 }
 
 fn best_candidate<T: Sync>(
-    jobs: &[T], work_bytes: usize, limit: usize, progress: &Progress, encode: impl Fn(&T, &CandidateLimit) -> PyResult<Option<Vec<u8>>> + Sync,
-) -> PyResult<Option<Vec<u8>>> {
+    jobs: &[T], work_bytes: usize, limit: usize, progress: &Progress, encode: impl Fn(usize, &T, &CandidateLimit) -> PyResult<Option<Vec<u8>>> + Sync,
+) -> PyResult<Option<(usize, Vec<u8>)>> {
     if !progress.enabled() {
-        return parallel::best_candidate(jobs, work_bytes, limit, encode);
+        return parallel::best_candidate_indexed(jobs, work_bytes, limit, encode);
     }
     // Report between jobs on the caller, where callbacks can run nested operations.
-    parallel::best_candidate(jobs, 0, limit, |job, bound| {
-        let candidate = encode(job, bound)?;
+    parallel::best_candidate_indexed(jobs, 0, limit, |index, job, bound| {
+        let candidate = encode(index, job, bound)?;
         progress.checkpoint()?;
         Ok(candidate)
     })
 }
 
-fn keep_equivalent(output: &mut Vec<u8>, candidate: Vec<u8>, reference: &Image, format: ImageFormat) -> PyResult<()> {
-    if candidate.len() < output.len() && equivalent(&candidate, reference, format)? {
+fn choose(search: &mut Search<'_>, start: Option<usize>, candidate: Option<(usize, Vec<u8>)>) -> Option<Vec<u8>> {
+    candidate.map(|(index, bytes)| {
+        search.selected = start.map(|start| start + index);
+        bytes
+    })
+}
+
+fn jxl_candidates<'image>(
+    prepared: &codecs::PreparedJxl<'_>, options: SaveOptions<'_>, strategy: &'static str, jobs: &[u8], work_bytes: usize, size_limit: usize,
+    threads: JxlThreads, search: &mut Search<'_>, reference: impl Fn() -> PyResult<&'image Image> + Sync,
+) -> PyResult<Option<Vec<u8>>> {
+    let format = ImageFormat::Jxl;
+    let start = search.reserve(jobs.iter().map(|&effort| CompressionCandidate::new(strategy, format, SaveOptions { effort, ..options })));
+    let best = best_candidate(jobs, work_bytes, size_limit, search.progress, |index, &effort, limit| {
+        let candidate = prepared.encode_with_threads(SaveOptions { effort, ..options }, threads)?;
+        let size = candidate.len();
+        let eligible = if size < limit.get() { Some(equivalent(&candidate, reference()?, format)?) } else { None };
+        search.complete(start.map(|start| start + index), Some(size), eligible, None);
+        Ok((eligible == Some(true)).then_some(candidate))
+    })?;
+    Ok(choose(search, start, best))
+}
+
+fn keep_equivalent(output: &mut Vec<u8>, candidate: Vec<u8>, reference: &Image, format: ImageFormat) -> PyResult<Option<bool>> {
+    if candidate.len() >= output.len() {
+        return Ok(None);
+    }
+    let eligible = equivalent(&candidate, reference, format)?;
+    if eligible {
         *output = candidate;
     }
-    Ok(())
+    Ok(Some(eligible))
 }
 
 fn equivalent(candidate: &[u8], reference: &Image, format: ImageFormat) -> PyResult<bool> {
@@ -922,26 +1029,30 @@ fn equivalent(candidate: &[u8], reference: &Image, format: ImageFormat) -> PyRes
 
 fn keep_equivalent_ranked(
     output: &mut Vec<u8>, candidate: Vec<u8>, reference: &mut Option<Image>, format: ImageFormat, priority: &mut u8, rank: u8,
-) -> PyResult<()> {
+) -> PyResult<Option<bool>> {
     let before = output.len();
     if candidate.len() < before {
-        keep_equivalent_lazy(output, candidate, reference, format)?;
-        if output.len() < before {
+        let eligible = keep_equivalent_lazy(output, candidate, reference, format)?;
+        if eligible == Some(true) {
             *priority = rank;
         }
+        Ok(eligible)
     } else if candidate.len() == before && rank < *priority {
         let reference = reference.as_ref().expect("a prior winner was verified");
-        if candidate == *output || equivalent(&candidate, reference, format)? {
+        let eligible = candidate == *output || equivalent(&candidate, reference, format)?;
+        if eligible {
             *output = candidate;
             *priority = rank;
         }
+        Ok(Some(eligible))
+    } else {
+        Ok(None)
     }
-    Ok(())
 }
 
-fn keep_equivalent_lazy(output: &mut Vec<u8>, candidate: Vec<u8>, reference: &mut Option<Image>, format: ImageFormat) -> PyResult<()> {
+fn keep_equivalent_lazy(output: &mut Vec<u8>, candidate: Vec<u8>, reference: &mut Option<Image>, format: ImageFormat) -> PyResult<Option<bool>> {
     if candidate.len() >= output.len() {
-        return Ok(());
+        return Ok(None);
     }
     if reference.is_none() {
         // Decode before replacing output, so the reference always describes
@@ -1009,9 +1120,15 @@ mod tests {
                 for lossless in [false, true] {
                     let options = SaveOptions { quality: 71, lossless, effort: 1, .. };
                     let expected = serial.install(|| compressor.encode(&image, ImageFormat::Jxl, options)).unwrap();
-                    let actual = parallel
-                        .install(|| compressor.optimize_jxl_parallel(&image, options, image.raw_data().unwrap().len() * 4, &Progress::default()))
-                        .unwrap();
+                    let recorder = crate::report::Recorder::default();
+                    let progress = Progress::default();
+                    let mut search = Search::new(&progress, Some(&recorder));
+                    let work_bytes = image.raw_data().unwrap().len() * 4;
+                    let actual = parallel.install(|| compressor.optimize_jxl_parallel(&image, options, work_bytes, &mut search)).unwrap();
+                    let selected = search.selected.unwrap();
+                    let report = recorder.finish(ImageFormat::Jxl, selected, actual.len(), None, None);
+                    assert_eq!(report.selected().size, Some(actual.len()));
+                    assert_eq!(report.selected().rmse, Some(0.0));
                     assert_eq!(actual, expected, "mode={mode:?}, depth={depth}, lossless={lossless}");
                 }
             }
@@ -1289,9 +1406,10 @@ mod tests {
             let invalid = [PngCandidate { pixels: Cow::Borrowed(&[]), ..candidate }];
             let compressor = LosslessImageCompressor { effort: 10 };
             let progress = Progress::default();
-            let output = compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum]), &progress).unwrap();
+            let mut search = Search::new(&progress, None);
+            let output = compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum]), &mut search).unwrap();
             assert_eq!(output, vec![19; minimum]);
-            assert!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum + 1]), &progress).is_err());
+            assert!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum + 1]), &mut search).is_err());
         }
     }
 
@@ -1318,8 +1436,9 @@ mod tests {
                 // encoding; one byte more must run the encoder on the samples.
                 let invalid = [PngCandidate { pixels: Cow::Borrowed(&[]), ..candidate }];
                 let progress = Progress::default();
-                assert_eq!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum]), &progress).unwrap(), vec![19; minimum]);
-                assert!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum + 1]), &progress).is_err());
+                let mut search = Search::new(&progress, None);
+                assert_eq!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum]), &mut search).unwrap(), vec![19; minimum]);
+                assert!(compressor.search_png(&image, &invalid, 6, Some(vec![19; minimum + 1]), &mut search).is_err());
             }
         }
         // Packed depths shrink rows, and the bound must follow the packed width.

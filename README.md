@@ -64,6 +64,8 @@ runtime is missing. See setup and diagnostics in the
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Make every byte count.** Tune JPEG encoding, transform coefficients without
   recompressing, or have Blanket search for a smaller encoding when you save.
+  Set `return_report=True` on your compressor to inspect the selected settings,
+  candidate sizes, measured error, and search time.
 - **Progress and cancellation.** Pass `progress=callback` to receive checkpoint
   numbers starting at zero. Set `show_progress=True` on `open()`, `decode()`,
   `open_region()`, `load()`, `seek()`, `resize()`, or `seam_carve()` to show a tqdm

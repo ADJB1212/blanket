@@ -456,8 +456,9 @@ with new processing semantics exposed explicitly.
 
 - [x] **Target-size encoding** — search supported encoder settings for a byte
       budget and report when the requested size cannot be reached
-- [ ] **Compression reports** — expose chosen settings, candidate sizes,
-      measured error, and search cost from compressor runs
+- [x] **Compression reports** — compressors accept `return_report=True`
+      to show the selected settings, candidate sizes,
+      measured error, and elapsed search time
 - [ ] **Animation delta optimization** — choose frame rectangles and disposal
       or blending controls while preserving rendered frames and timing
 - [ ] **Shared animation palettes** — optimize a palette across frames with

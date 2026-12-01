@@ -24,7 +24,7 @@ from enum import IntEnum
 from io import BytesIO
 from operator import index
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast, overload
 
 from .errors import CodecResourceLimitError, OperationCancelledError, UnsupportedCodecError
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ._blanket import _Image
     from ._lazy_frames import LazyFrames
     from ._typing import BytesInput, FilePath, FloatInput, ProgressCallback, Writable
+    from .Compressor import CompressionReport
     from .ImageFilter import Filter
     from .ImagePalette import ImagePalette
 
@@ -3377,7 +3378,13 @@ class Image:
         cast("dict[object, object]", result.info).update(self._metadata_info())
         return result
 
-    def save(self, fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, **options: object) -> None:
+    @overload
+    def save(self, fp: FilePath | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, compressor: None = None, **options: object) -> None: ...
+
+    @overload
+    def save(self, fp: FilePath | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, compressor: LosslessImageCompressor | LossyImageCompressor | None, **options: object) -> CompressionReport | None: ...
+
+    def save(self, fp: FilePath | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, **options: object) -> CompressionReport | None:
         """Save in a supported raster format or PDF; see the formats guide.
 
         La and RGBa require explicit conversion before saving. RGBX writes
@@ -3403,6 +3410,9 @@ class Image:
             progress: Callback between compressor candidates, as in decode(). Requires a compressor.
             options: Format-specific encoder options and optional ``compressor``; see the formats guide.
 
+        Returns:
+            A compression report if the compressor was configured with ``return_report=True``, otherwise None.
+
         Raises:
             TypeError: ``fp`` or an option has the wrong type.
             ValueError: The format or an option is unsupported.
@@ -3422,9 +3432,16 @@ class Image:
 
         if fp is None:
             raise TypeError("fp must be a path or binary stream")
-        self._save(fp, format, progress=progress, **options)
+        _, report = self._save(fp, format, progress=progress, **options)
+        return report
 
-    def encode(self, format: str, *, progress: ProgressCallback | None = None, **options: object) -> bytes:
+    @overload
+    def encode(self, format: str, *, progress: ProgressCallback | None = None, compressor: None = None, **options: object) -> bytes: ...
+
+    @overload
+    def encode(self, format: str, *, progress: ProgressCallback | None = None, compressor: LosslessImageCompressor | LossyImageCompressor | None, **options: object) -> bytes | tuple[bytes, CompressionReport]: ...
+
+    def encode(self, format: str, *, progress: ProgressCallback | None = None, **options: object) -> bytes | tuple[bytes, CompressionReport]:
         """Return encoded image bytes using the same options as save().
 
         SVG traces the raster into vector paths. ``svg_mode`` selects pixel,
@@ -3440,7 +3457,8 @@ class Image:
             options: Save options, including metadata, compressors, and sequences.
 
         Returns:
-            Encoded image bytes.
+            Encoded image bytes, or a pair of bytes and the compression report
+            if the compressor was configured with ``return_report=True``.
 
         Raises:
             TypeError: ``format`` or an option has the wrong type.
@@ -3455,9 +3473,11 @@ class Image:
         """
         if not isinstance(format, str):
             raise TypeError("format must be a string")
-        return cast("bytes", self._save(None, format, progress=progress, **options))
+        encoded, report = self._save(None, format, progress=progress, **options)
+        data = cast("bytes", encoded)
+        return data if report is None else (data, report)
 
-    def _save(self, fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | Writable | None, format: str | None, *, progress: ProgressCallback | None = None, **options: object) -> bytes | None:
+    def _save(self, fp: FilePath | Writable | None, format: str | None, *, progress: ProgressCallback | None = None, **options: object) -> tuple[bytes | None, CompressionReport | None]:
         """Share validation and encoding between byte, stream, and file outputs."""
         compressor = options.pop("compressor", None)
         if compressor is not None and not isinstance(compressor, (LosslessImageCompressor, LossyImageCompressor)):
@@ -3475,7 +3495,7 @@ class Image:
 
             encoded = save_sequence(self, fp, output_format, options, compressor)
             if encoded is not None:
-                return encoded if fp is None else None
+                return (encoded if fp is None else None), None
         if output_format == "GIF":
             source = self
             if self.mode in ("1", "L", "RGB") and self.info.get("transparency") is not None:
@@ -3539,8 +3559,8 @@ class Image:
         values = _save_options(output_format, options, self)
         has_metadata = any(metadata)
         output = None if fp is None or hasattr(fp, "write") else os.fspath(cast("FilePath", fp))
-        with progress_display(progress, show_progress=compressor is not None and compressor._show_progress, description="Compressing") as report:
-            encoded = _encode(
+        with progress_display(progress, show_progress=compressor is not None and compressor._show_progress, description="Compressing") as checkpoint:
+            encoded, report = _encode(
                 native,
                 output_format,
                 **values,
@@ -3553,13 +3573,14 @@ class Image:
                 metadata_xmp=metadata[1],
                 attach_metadata=has_metadata,
                 metadata_chunks=metadata[3],
-                progress=report,
+                progress=checkpoint,
+                return_report=compressor is not None and compressor.return_report,
             )
         if fp is None:
-            return encoded
+            return encoded, report
         if hasattr(fp, "write"):
             write_all(cast("Writable", fp), encoded)
-        return None
+        return None, report
 
     def __enter__(self) -> Self:
         """Return the open image for use in a context manager.
