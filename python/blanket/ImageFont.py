@@ -94,9 +94,11 @@ class ImageFont:
         """
         return self._ascent, self._descent
 
-    def _layout(self, text: str, direction: str | None, features: Sequence[str] | None, language: str | None, render: bool, start: tuple[float, float] = (0, 0)) -> tuple[float, tuple[int, int, int, int], bytes]:
+    def _layout(
+        self, text: str, direction: str | None, features: Sequence[str] | None, language: str | None, render: bool, start: tuple[float, float] = (0, 0), *, foreground: tuple[int, int, int, int] | None = None
+    ) -> tuple[float, tuple[int, int, int, int], bytes]:
         """Measure bitmap text and optionally render its coverage mask."""
-        del start
+        del start, foreground
         if direction not in (None, "ltr") or features or language:
             raise ValueError("bitmap fonts support only unshaped left-to-right text")
         if self._atlas is None:
@@ -181,7 +183,7 @@ class ImageFont:
 
         Args:
             text: One line of text, or UTF-8 bytes.
-            mode: Accepted for compatibility and ignored.
+            mode: Use "RGBA" to measure embedded color glyphs in outline fonts.
             direction: ``ltr``, ``rtl``, or ``ttb`` for outline fonts.
             features: OpenType feature tags.
             language: BCP 47 language tag.
@@ -195,9 +197,8 @@ class ImageFont:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text, stroke width, anchor, or layout is invalid.
         """
-        del mode
         stroke = _stroke_width(stroke_width)
-        advance, bounds, _ = self._layout(_text(text), direction, features, language, False)
+        advance, bounds, _ = self._layout(_text(text), direction, features, language, False, foreground=(0, 0, 0, 255) if mode == "RGBA" else None)
         x, y = self._anchor(bounds, advance, anchor, direction)
         return bounds[0] + x - stroke, bounds[1] + y - stroke, bounds[2] + x + stroke, bounds[3] + y + stroke
 
@@ -324,9 +325,20 @@ class TrueTypeFont(ImageFont):
         self._ascent, self._descent = ceil(ascent), ceil(descent)
 
     @override
-    def _layout(self, text: str, direction: str | None, features: Sequence[str] | None, language: str | None, render: bool, start: tuple[float, float] = (0, 0)) -> tuple[float, tuple[int, int, int, int], bytes]:
+    def _layout(
+        self, text: str, direction: str | None, features: Sequence[str] | None, language: str | None, render: bool, start: tuple[float, float] = (0, 0), *, foreground: tuple[int, int, int, int] | None = None
+    ) -> tuple[float, tuple[int, int, int, int], bytes]:
         """Shape outline text and optionally rasterize it through the native font."""
-        return self._native.layout(text, self.size, direction, [] if features is None else list(features), language, render, start)
+        return self._native.layout(text, self.size, direction, [] if features is None else list(features), language, render, start, foreground=foreground)
+
+    def _color_image(
+        self, text: str, foreground: tuple[int, int, int, int], anchor: str | None, start: tuple[float, float], *, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
+    ) -> tuple[Image.Image, tuple[int, int]]:
+        """Render embedded colors and fallback outlines into a straight RGBA image."""
+        advance, bounds, data = self._layout(_text(text), direction, features, language, True, start, foreground=foreground)
+        x, y = self._anchor(bounds, advance, anchor, direction)
+        size = (bounds[2] - bounds[0], bounds[3] - bounds[1])
+        return Image.frombytes("RGBA", size, data), (bounds[0] + x, bounds[1] + y)
 
     def getname(self) -> tuple[str, str]:
         """Return the font family and style names when present.

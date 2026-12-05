@@ -24,6 +24,10 @@ def _u16(*values: int) -> bytes:
 @pytest.fixture(scope="module")
 def font_data() -> bytes:
     """Generate an outline font with Unicode mappings, kerning, and a ligature."""
+    return _font_data()
+
+
+def _font_data(color: str | None = None) -> bytes:
     chars = " AVfiéΩЖאב\u0633\u0644\u0627\u0645क\u0301😀"
     mapping = {ord(char): i + 1 for i, char in enumerate(chars)}
     count = len(chars) + 2
@@ -70,6 +74,17 @@ def font_data() -> bytes:
         b"name": name,
         b"post": struct.pack(">I", 0x30000) + bytes(28),
     }
+    if color == "colr":
+        tables[b"COLR"] = struct.pack(">HHIIH", 0, 1, 14, 20, 2) + _u16(mapping[ord("A")], 0, 2)
+        tables[b"COLR"] += _u16(mapping[ord("A")], 0, mapping[ord("i")], 1)
+        tables[b"CPAL"] = struct.pack(">HHHHIH", 0, 2, 1, 2, 14, 0) + bytes([0, 0, 255, 255, 255, 0, 0, 128])
+    elif color in ("sbix", "unsupported"):
+        png = BytesIO()
+        PILImage.new("RGBA", (4, 6), (0, 255, 0, 128)).save(png, format="PNG")
+        glyph = struct.pack(">hh4s", 1, -2, b"png " if color == "sbix" else b"jpg ") + png.getvalue()
+        start = 4 + 4 * (count + 1)
+        offsets = [start + (len(glyph) if i > mapping[ord("A")] else 0) for i in range(count + 1)]
+        tables[b"sbix"] = struct.pack(">HHIIHH", 1, 1, 1, 12, 20, 96) + struct.pack(f">{count + 1}I", *offsets) + glyph
     offset = 12 + 16 * len(tables)
     directory = struct.pack(">IHHHH", 0x10000, len(tables), 0, 0, 0)
     payload = b""
@@ -85,6 +100,35 @@ def font_data() -> bytes:
 @pytest.fixture
 def font(font_data: bytes) -> ImageFont.TrueTypeFont:
     return ImageFont.truetype(BytesIO(font_data), 20)
+
+
+def test_colr_layers_and_outline_fallback() -> None:
+    font = ImageFont.truetype(BytesIO(_font_data("colr")), 20)
+    image = Image.new("RGBA", (40, 24))
+    draw = ImageDraw.Draw(image)
+    styled = ImageText.Text("AV", font, mode="RGBA")
+    styled.embed_color()
+    draw.text((0, 17), styled, anchor="ls", fill="lime")
+    assert image.getpixel((0, 5)) == (127, 0, 128, 255)
+    assert image.getpixel((8, 5)) == (255, 0, 0, 255)
+    assert image.getpixel((13, 5)) == (0, 255, 0, 255)
+    assert draw.textlength("AV", font, embedded_color=True) == draw.textlength("AV", font)
+
+
+def test_color_bitmap_strike_and_unsupported_format_fallback() -> None:
+    image = Image.new("RGBA", (30, 25))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype(BytesIO(_font_data("sbix")), 20)
+    draw.text((3, 16), "A", font=font, anchor="ls", fill="red", embedded_color=True)
+    assert image.getbbox() == (4, 12, 8, 18)
+    assert image.getpixel((4, 12)) == (0, 255, 0, 128)
+    assert draw.textbbox((3, 16), "A", font, anchor="ls", embedded_color=True) == (3, 12, 15, 18)
+
+    unsupported = ImageFont.truetype(BytesIO(_font_data("unsupported")), 20)
+    background = Image.new("RGB", (30, 25), "blue")
+    ImageDraw.Draw(background).text((0, 17), "A", font=unsupported, anchor="ls", fill="red", embedded_color=True)
+    assert background.getpixel((2, 5)) == (255, 0, 0)
+    assert background.getpixel((20, 5)) == (0, 0, 255)
 
 
 @pytest.mark.parametrize("curve", ["quadratic", "cubic"])

@@ -18,6 +18,62 @@ pub enum Alpha {
     Premultiplied,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    SoftLight,
+}
+
+impl std::str::FromStr for BlendMode {
+    type Err = PyErr;
+
+    fn from_str(value: &str) -> PyResult<Self> {
+        match value {
+            "normal" => Ok(Self::Normal),
+            "multiply" => Ok(Self::Multiply),
+            "screen" => Ok(Self::Screen),
+            "overlay" => Ok(Self::Overlay),
+            "soft_light" => Ok(Self::SoftLight),
+            _ => Err(PyValueError::new_err(format!("unsupported blend mode {value:?}"))),
+        }
+    }
+}
+
+impl BlendMode {
+    fn blend(self, backdrop: f32, source: f32) -> f32 {
+        let b = backdrop.clamp(0.0, 1.0);
+        let s = source.clamp(0.0, 1.0);
+        match self {
+            Self::Normal => source,
+            Self::Multiply => b * s,
+            Self::Screen => b + s - b * s,
+            Self::Overlay if b <= 0.5 => 2.0 * b * s,
+            Self::Overlay => 1.0 - 2.0 * (1.0 - b) * (1.0 - s),
+            Self::SoftLight if s <= 0.5 => b - (1.0 - 2.0 * s) * b * (1.0 - b),
+            Self::SoftLight => {
+                let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() };
+                b + (2.0 * s - 1.0) * (d - b)
+            }
+        }
+    }
+
+    fn mix_source(self, backdrop: &[f32], source: &mut [f32]) {
+        for (b, s) in backdrop.as_chunks::<4>().0.iter().zip(source.as_chunks_mut::<4>().0) {
+            let alpha = b[3].clamp(0.0, 1.0);
+            if alpha > 0.0 && s[3] > 0.0 {
+                for channel in 0..3 {
+                    let mixed = self.blend(b[channel], s[channel]);
+                    s[channel] = if alpha == 1.0 { mixed } else { (1.0 - alpha) * s[channel] + alpha * mixed };
+                }
+            }
+        }
+    }
+}
+
 pub fn convert(image: &Image, mode: PixelMode, depth: Option<u8>) -> PyResult<Image> {
     let color = |m| matches!(m, PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF);
     if !color(image.pixel_mode()) || !color(mode) {
@@ -247,7 +303,7 @@ pub fn prepare_values(image: &Image, transfer: Transfer, alpha_mode: Alpha) -> P
     Ok(values)
 }
 
-pub fn composite_rgba(background: &Image, foreground: &Image, transfer: Transfer) -> PyResult<Image> {
+pub fn composite_rgba(background: &Image, foreground: &Image, transfer: Transfer, mode: BlendMode) -> PyResult<Image> {
     if background.size() != foreground.size()
         || background.pixel_mode() != foreground.pixel_mode()
         || background.bit_depth() != foreground.bit_depth()
@@ -275,12 +331,15 @@ pub fn composite_rgba(background: &Image, foreground: &Image, transfer: Transfer
             let front_values = &mut front_values[..count];
             decode_values(&back[range.clone()], floating, depth, back_values);
             decode_values(&front[range], floating, depth, front_values);
-            for values in [&mut *back_values, &mut *front_values] {
-                if transfer == Transfer::Srgb {
-                    transfer_colors(values, 4, true);
-                }
-                alpha(values, AlphaOperation::Premultiply);
+            if transfer == Transfer::Srgb {
+                transfer_colors(back_values, 4, true);
+                transfer_colors(front_values, 4, true);
             }
+            if mode != BlendMode::Normal {
+                mode.mix_source(back_values, front_values);
+            }
+            alpha(back_values, AlphaOperation::Premultiply);
+            alpha(front_values, AlphaOperation::Premultiply);
             composite(back_values, front_values);
             alpha(back_values, AlphaOperation::Unpremultiply);
             if transfer == Transfer::Srgb {
@@ -382,7 +441,7 @@ mod tests {
                 let mut values = prepare_values(&back, transfer, Alpha::Premultiplied).unwrap();
                 composite(&mut values, &prepare_values(&front, transfer, Alpha::Premultiplied).unwrap());
                 let expected = finish_values(&back, &back, transfer, Alpha::Premultiplied, values).unwrap();
-                let actual = composite_rgba(&back, &front, transfer).unwrap();
+                let actual = composite_rgba(&back, &front, transfer, BlendMode::Normal).unwrap();
                 assert_eq!(actual.raw_data().unwrap(), expected.raw_data().unwrap());
             }
         }

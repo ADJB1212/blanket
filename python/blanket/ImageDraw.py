@@ -10,6 +10,8 @@ from __future__ import annotations
 __lazy_modules__ = {"collections.abc", "blanket.ImagePath", "blanket._draw_font", "math", "operator"}
 
 import sys
+from contextlib import contextmanager
+from dataclasses import dataclass
 from math import ceil, isfinite
 from operator import index, truth
 from typing import TYPE_CHECKING, cast
@@ -18,17 +20,20 @@ from . import Image
 from ._blanket import (
     BezierPath,
     Outline,
+    _font_stroke,
     draw_arc_points,
     draw_bezier,
     draw_bezier_path,
     draw_curve,
     draw_ellipse,
     draw_floodfill,
+    draw_gradient,
     draw_image_mask,
     draw_line_joints,
     draw_mask,
     draw_outline,
     draw_path,
+    draw_pattern,
     draw_points,
     draw_polygon,
     draw_rectangle,
@@ -44,7 +49,7 @@ from .ImageFont import TrueTypeFont, _text, load_default
 from .ImageText import Text
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Generator, Sequence
     from typing import Protocol
 
     from typing_extensions import TypedDict
@@ -91,10 +96,51 @@ if TYPE_CHECKING:
     _Font = _MaskFont | _OffsetFont
     type _Text = str | bytes | Text[str] | Text[bytes]
 
-__all__ = ["BezierPath", "Draw", "ImageDraw", "Outline", "floodfill"]
+__all__ = ["BezierPath", "Draw", "ImageDraw", "ImagePattern", "LinearGradient", "Outline", "RadialGradient", "floodfill"]
 
 
 _BINARY_TABLE = bytes([0] + [255] * 255)
+
+
+@dataclass(frozen=True)
+class LinearGradient:
+    """Paint along the axis from start to end, in image coordinates.
+
+    Stops are (position, color) pairs with strictly increasing positions in
+    [0, 1]. Colors interpolate channel by channel at pixel centers and extend
+    beyond the first and last stops. Use as the fill of a closed shape.
+    """
+
+    start: tuple[float, float]
+    end: tuple[float, float]
+    stops: Sequence[tuple[float, str | int | tuple[int, ...]]]
+
+
+@dataclass(frozen=True)
+class RadialGradient:
+    """Paint by distance from center, with position 1 at the given radius.
+
+    Center and radius use image coordinates. Stops follow LinearGradient's rules.
+    """
+
+    center: tuple[float, float]
+    radius: float
+    stops: Sequence[tuple[float, str | int | tuple[int, ...]]]
+
+
+@dataclass(frozen=True)
+class ImagePattern:
+    """Tile an image in both directions from an integer image-space origin.
+
+    The tile is converted to the drawing mode when used as a shape fill.
+    """
+
+    tile: Image.Image
+    origin: tuple[int, int] = (0, 0)
+
+
+if TYPE_CHECKING:
+    Fill = Color | LinearGradient | RadialGradient | ImagePattern
 
 
 def _mask_bytes(mask: _Mask) -> bytes:
@@ -214,7 +260,46 @@ class ImageDraw:
             self.font = load_default()
         return self.font
 
-    def shape(self, shape: Outline, fill: Color = None, outline: Color = None) -> None:
+    @contextmanager
+    def clip(self, mask: Image.Image) -> Generator[ImageDraw]:
+        """Apply a full-image clipping mask to a group of drawing operations.
+
+        Draw through the yielded context. On successful exit, the mask's
+        bilevel values, L coverage, or LA/RGBA alpha interpolate the group's
+        pixels against the destination. The mask can be reused across groups.
+        The destination must be an 8-bit L, LA, RGB, or RGBA image.
+        """
+        if not isinstance(mask, Image.Image):
+            raise TypeError("clip mask must be a Blanket Image")
+        if self.im.mode not in ("L", "LA", "RGB", "RGBA") or self.im.bit_depth != 8:
+            raise ValueError("clipped drawing requires an 8-bit L, LA, RGB, or RGBA image")
+        if mask.size != self.im.size or mask.mode not in ("1", "L", "LA", "RGBA") or mask.bit_depth != 8:
+            raise ValueError("clip mask must be an 8-bit 1, L, LA, or RGBA image of the destination size")
+        coverage = mask.getchannel("A") if mask.mode in ("LA", "RGBA") else mask.convert("L")
+        staged = self.im.copy()
+        draw = ImageDraw(staged, self.mode, antialias=self.antialias)
+        draw.font, draw.fontmode = self.font, self.fontmode
+        yield draw
+        self.im.paste(staged, (0, 0), coverage)
+
+    def _solid_fill(self, fill: Fill, rasterize: Callable[[ImageDraw], None]) -> Color:
+        """Rasterize a paint fill through the same geometry's coverage mask."""
+        if not isinstance(fill, (LinearGradient, RadialGradient, ImagePattern)):
+            return fill
+        if self.im.mode not in ("L", "LA", "RGB", "RGBA") or self.im.bit_depth != 8:
+            raise ValueError("paint fills require an 8-bit L, LA, RGB, or RGBA image")
+        mask = Image.new("L", self.im.size)
+        rasterize(ImageDraw(mask, antialias=self.antialias))
+        if isinstance(fill, ImagePattern):
+            tile = fill.tile.convert(self.mode)
+            draw_pattern(self.im._native, mask._native, tile._native, fill.origin, bool(self.blend))
+        else:
+            stops = [(position, bytes(color_pixel(color, self.mode))) for position, color in fill.stops]
+            center, end, radius = (fill.start, fill.end, 0.0) if isinstance(fill, LinearGradient) else (fill.center, None, fill.radius)
+            draw_gradient(self.im._native, mask._native, center, end, radius, stops, bool(self.blend))
+        return None
+
+    def shape(self, shape: Outline, fill: Fill = None, outline: Color = None) -> None:
         """Close and rasterize an Outline using the scanline polygon filler.
 
         Args:
@@ -225,6 +310,7 @@ class ImageDraw:
         shape.close()
         if fill is None and outline is None:
             outline = 1 if self.mode in ("I", "F") else -1
+        fill = self._solid_fill(fill, lambda draw: draw.shape(shape, fill=255))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         for ink in (fill_ink, None if outline_ink == fill_ink else outline_ink):
@@ -295,7 +381,7 @@ class ImageDraw:
             return
         self._path(self._curve(xy, start, end), fill, width=index(width))
 
-    def chord(self, xy: Coords, start: float, end: float, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def chord(self, xy: Coords, start: float, end: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw an elliptical segment closed by a straight chord.
 
         The fill is drawn before the outline. The outline includes both the
@@ -349,7 +435,7 @@ class ImageDraw:
         ink = Image.new(self.im.mode, mask.size, self._ink(fill))
         self.im.paste(ink, position, mask)
 
-    def circle(self, xy: Sequence[float], radius: float, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def circle(self, xy: Sequence[float], radius: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw a circle centered at xy using the ellipse rasterizer.
 
         Args:
@@ -362,7 +448,7 @@ class ImageDraw:
         x, y = xy
         self.ellipse((x - radius, y - radius, x + radius, y + radius), fill, outline, width)
 
-    def ellipse(self, xy: Coords, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def ellipse(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw an ellipse inside an inclusive bounding box.
 
         The fill is drawn first. The outline extends inward and is skipped
@@ -391,6 +477,7 @@ class ImageDraw:
         """
         bounds = self._bounds(xy)
         width = index(width)
+        fill = self._solid_fill(fill, lambda draw: draw.ellipse(bounds, fill=255))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         if fill_ink is not None:
@@ -457,7 +544,7 @@ class ImageDraw:
         draw_bezier(self.im._native, xy, self._ink(fill), max(1, index(width)), bool(self.blend), truth(self.antialias))
 
     def path(
-        self, path: BezierPath, fill: Color = None, outline: Color = None, width: float = 1, *, join: str = "round", cap: str = "round", dash: Sequence[float] | None = None, dash_offset: float = 0, miter_limit: float = 4, fill_rule: str = "nonzero"
+        self, path: BezierPath, fill: Fill = None, outline: Color = None, width: float = 1, *, join: str = "round", cap: str = "round", dash: Sequence[float] | None = None, dash_offset: float = 0, miter_limit: float = 4, fill_rule: str = "nonzero"
     ) -> None:
         """Fill or stroke a reusable path of lines and Bézier curves.
 
@@ -489,11 +576,12 @@ class ImageDraw:
             ImageDraw.Draw(image, antialias=True).path(path, outline="blue", width=3, dash=(6, 3))
             ```
         """
+        fill = self._solid_fill(fill, lambda draw: draw.path(path, fill=255, width=width, join=join, cap=cap, dash=dash, dash_offset=dash_offset, miter_limit=miter_limit, fill_rule=fill_rule))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None or width == 0 else self._ink(outline)
         draw_bezier_path(self.im._native, path, (fill_ink, outline_ink), (width, join, cap, miter_limit), (() if dash is None else dash, dash_offset), fill_rule, (bool(self.blend), truth(self.antialias)))
 
-    def pieslice(self, xy: Coords, start: float, end: float, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def pieslice(self, xy: Coords, start: float, end: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw an elliptical sector bounded by an arc and two radii.
 
         The fill is drawn before the outline, which includes the radial
@@ -523,9 +611,10 @@ class ImageDraw:
             return
         self._shape(points, fill, outline, width)
 
-    def _native_curve(self, xy: Coords, start: float, end: float, style: str, fill: Color, outline: Color, width: int) -> None:
+    def _native_curve(self, xy: Coords, start: float, end: float, style: str, fill: Fill, outline: Color, width: int) -> None:
         """Render a filled or outlined arc, chord, or pie slice natively."""
         bounds = self._bounds(xy)
+        fill = self._solid_fill(fill, lambda draw: draw._native_curve(bounds, start, end, style, 255, None, 0))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         if fill_ink is not None:
@@ -552,9 +641,10 @@ class ImageDraw:
         style = "fill" if filled else ("outline" if closed else "line")
         draw_path(self.im._native, list(points), self._ink(fill), width, style, bool(self.blend), truth(self.antialias))
 
-    def _shape(self, points: Sequence[tuple[float, float]], fill: Color, outline: Color, width: int) -> None:
+    def _shape(self, points: Sequence[tuple[float, float]], fill: Fill, outline: Color, width: int) -> None:
         """Fill a closed path, then draw its distinct positive-width outline."""
         width = index(width)
+        fill = self._solid_fill(fill, lambda draw: draw._path(points, 255, closed=True, filled=True))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         if fill_ink is not None:
@@ -598,7 +688,7 @@ class ImageDraw:
         """
         draw_points(self.im._native, xy, self._ink(fill), bool(self.blend))
 
-    def polygon(self, xy: Coords, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def polygon(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw a closed polygon using the even-odd fill rule.
 
         The last vertex connects to the first automatically. The fill is
@@ -622,6 +712,7 @@ class ImageDraw:
         if len(points) < 2:
             raise ValueError("polygon requires at least two coordinates")
         if not self.antialias:
+            fill = self._solid_fill(fill, lambda draw: draw.polygon(points, fill=255))
             fill_ink = None if fill is None else self._ink(fill)
             outline_ink = None if outline is None else self._ink(outline)
             if fill_ink is not None:
@@ -631,7 +722,7 @@ class ImageDraw:
             return
         self._shape(points, fill, outline, width)
 
-    def regular_polygon(self, bounding_circle: tuple[float, float, float] | tuple[tuple[float, float], float], n_sides: int, rotation: float = 0, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def regular_polygon(self, bounding_circle: tuple[float, float, float] | tuple[tuple[float, float], float], n_sides: int, rotation: float = 0, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw a regular polygon inscribed in a bounding circle.
 
         Vertices are rounded to two decimal places before their coordinates
@@ -657,7 +748,7 @@ class ImageDraw:
         points = _compute_regular_polygon_vertices(bounding_circle, n_sides, rotation)
         self.polygon(points, fill, outline, width)
 
-    def rectangle(self, xy: Coords, fill: Color = None, outline: Color = None, width: int = 1) -> None:
+    def rectangle(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """Draw a rectangle with optional fill and outline in place.
 
         Both bounding endpoints are included. The fill is drawn first and
@@ -707,6 +798,7 @@ class ImageDraw:
         if self.antialias:
             self._shape([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], fill, outline, width)
             return
+        fill = self._solid_fill(fill, lambda draw: draw.rectangle(bounds, fill=255))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         if fill_ink is not None:
@@ -714,7 +806,7 @@ class ImageDraw:
         if outline_ink is not None and outline_ink != fill_ink and width > 0:
             draw_rectangle(self.im._native, bounds, outline_ink, width, bool(self.blend))
 
-    def rounded_rectangle(self, xy: Coords, radius: float = 0, fill: Color = None, outline: Color = None, width: int = 1, corners: tuple[bool, bool, bool, bool] | None = None) -> None:
+    def rounded_rectangle(self, xy: Coords, radius: float = 0, fill: Fill = None, outline: Color = None, width: int = 1, corners: tuple[bool, bool, bool, bool] | None = None) -> None:
         """Draw a rectangle with individually selectable rounded corners.
 
         The radius is clamped to half the smaller bounding dimension. The
@@ -749,13 +841,14 @@ class ImageDraw:
         points = draw_rounded_points((x0, y0, x1, y1), radius, corners)
         self._shape(points, fill, outline, width)
 
-    def _rounded_rectangle(self, xy: Coords, radius: float, fill: Color, outline: Color, width: int, corners: tuple[bool, bool, bool, bool]) -> None:
+    def _rounded_rectangle(self, xy: Coords, radius: float, fill: Fill, outline: Color, width: int, corners: tuple[bool, bool, bool, bool]) -> None:
         """Render a rounded rectangle with specified corner radii."""
         coordinates = list(xy)
         if len(coordinates) == 2:
             (x0, y0), (x1, y1) = cast("Sequence[tuple[float, float]]", coordinates)
         else:
             x0, y0, x1, y1 = cast("Sequence[float]", coordinates)
+        fill = self._solid_fill(fill, lambda draw: draw._rounded_rectangle((x0, y0, x1, y1), radius, 255, None, width, corners))
         fill_ink = None if fill is None else self._ink(fill)
         outline_ink = None if outline is None else self._ink(outline)
         for ink, filled in ((fill_ink, True), (outline_ink, False)):
@@ -807,7 +900,9 @@ class ImageDraw:
             stroke_width: Finite, nonnegative stroke thickness, rounded up to
                 a whole pixel for rendering.
             stroke_fill: Stroke ink. `None` uses the text ink.
-            embedded_color: Embedded-color font request. Currently unsupported.
+            embedded_color: Use COLR v0 or PNG bitmap glyphs on 8-bit RGB and
+                RGBA images. Unsupported representations use the glyph outline
+                with the text fill when available.
             font_size: Requested bitmap fallback height. Defaults to eight
                 pixels and scales in whole multiples of eight. Ignored when
                 an explicit or context font is used.
@@ -816,7 +911,6 @@ class ImageDraw:
             TypeError: If coordinates, inks, or the font interface are incompatible.
             ValueError: If stroke width, font size, or anchor is invalid,
                 the image is closed, or mask coverage is unsupported for its mode.
-            NotImplementedError: If `embedded_color` is true.
 
         Notes:
             The public-domain bitmap font includes Basic Latin lowercase letters
@@ -833,12 +927,14 @@ class ImageDraw:
             ```
         """
         if isinstance(text, Text):
+            color = text.embedded_color or embedded_color
+            self._check_embedded_color(color)
             options = self._font_options(text.direction, text.features, text.language)
             mode = "1" if self.mode in ("I", "F") else self.fontmode
-            for position, line, line_anchor in text._layout(xy, anchor, align):
+            for position, line, line_anchor in text._layout(xy, anchor, align, embedded_color=color):
                 if isinstance(line, bytes):
                     line = line.decode("utf-8")
-                self._draw_text_line(position, line, fill, text.font, line_anchor, text.stroke_width, text.stroke_fill, options, mode)
+                self._draw_text_line(position, line, fill, text.font, line_anchor, text.stroke_width, text.stroke_fill, options, mode, embedded_color=color)
             return
         if isinstance(text, bytes):
             text = text.decode("utf-8")
@@ -846,9 +942,9 @@ class ImageDraw:
             self.multiline_text(xy, text, fill, font, anchor, spacing, align, direction, features, language, stroke_width, stroke_fill, embedded_color, font_size)
             return
         font = self._font(font, font_size)
-        self._text_options(direction, features, language, embedded_color)
+        self._check_embedded_color(embedded_color)
         options = self._font_options(direction, features, language)
-        self._draw_text_line(xy, text, fill, font, anchor, stroke_width, stroke_fill, options, self.fontmode)
+        self._draw_text_line(xy, text, fill, font, anchor, stroke_width, stroke_fill, options, self.fontmode, embedded_color=embedded_color)
 
     def text_on_path(
         self, path: BezierPath, text: str | bytes, fill: Color = None, font: TrueTypeFont | None = None, *, start_offset: float = 0, side: str = "left", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
@@ -895,10 +991,28 @@ class ImageDraw:
             raise TypeError("text_on_path requires a font loaded by ImageFont.truetype")
         draw_text_on_path(self.im._native, path, selected_font._native, _text(text), selected_font.size, self._ink(fill), start_offset, side, direction, [] if features is None else list(features), language, bool(self.blend), self.fontmode != "1")
 
-    def _draw_text_line(self, xy: tuple[float, float], text: str, fill: Color, font: _Font, anchor: str | None, stroke_width: float, stroke_fill: Color, options: _FontOptions, mode: str) -> None:
+    def _draw_text_line(self, xy: tuple[float, float], text: str, fill: Color, font: _Font, anchor: str | None, stroke_width: float, stroke_fill: Color, options: _FontOptions, mode: str, *, embedded_color: bool = False) -> None:
         if not isfinite(stroke_width) or stroke_width < 0:
             raise ValueError("stroke_width must be finite and nonnegative")
         stroke = ceil(stroke_width)
+        if embedded_color and isinstance(font, TrueTypeFont):
+            ink = cast("tuple[int, ...]", self._ink(fill))
+            foreground = (ink[0], ink[1], ink[2], 255 if self.mode == "RGB" else ink[3])
+            start = xy[0] - int(xy[0]), xy[1] - int(xy[1])
+            layer, offset = font._color_image(text, (foreground[0], foreground[1], foreground[2], foreground[3]), anchor, start, **options)
+            position = int(xy[0]) + offset[0], int(xy[1]) + offset[1]
+            if not layer.width or not layer.height:
+                return
+            alpha = layer.getchannel("A")
+            if stroke:
+                data = _font_stroke(alpha.tobytes(), alpha.size, stroke)
+                size = alpha.width + 2 * stroke, alpha.height + 2 * stroke
+                draw_mask(self.im._native, (position[0] - stroke, position[1] - stroke), size, data, self._ink(fill if stroke_fill is None else stroke_fill), bool(self.blend), 0)
+            if self.im.mode == "RGBA":
+                self.im.alpha_composite(layer, dest=position)
+            else:
+                self.im.paste(layer, position, alpha)
+            return
 
         def render(ink: Color, outline: int) -> None:
             """Render one text or stroke mask at the requested anchor position."""
@@ -962,7 +1076,7 @@ class ImageDraw:
             stroke_width: Finite, nonnegative stroke thickness, rounded up
                 to a whole pixel for rendering.
             stroke_fill: Stroke ink. `None` uses the text ink.
-            embedded_color: Embedded-color font request. Currently unsupported.
+            embedded_color: Render supported embedded colors. See :meth:`text`.
             font_size: Bitmap fallback height, scaled in multiples of eight
                 pixels. Ignored when an explicit or context font is used.
 
@@ -970,16 +1084,15 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If alignment, anchor, spacing, stroke width, or direction
                 is invalid, or drawing in the image mode is unsupported.
-            NotImplementedError: If `embedded_color` is true.
         """
         if isinstance(text, Text):
-            self.text(xy, text, fill, anchor=anchor, align=align)
+            self.text(xy, text, fill, anchor=anchor, align=align, embedded_color=embedded_color)
             return
         if isinstance(text, bytes):
             text = text.decode("utf-8")
         font = self._font(font, font_size)
-        self._text_options(direction, features, language, embedded_color)
-        lines = self._text_layout(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width)
+        self._check_embedded_color(embedded_color)
+        lines = self._text_layout(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width, embedded_color=embedded_color)
         for position, line in lines:
             self.text(position, line, fill, font, anchor, direction=direction, features=features, language=language, stroke_width=stroke_width, stroke_fill=stroke_fill, embedded_color=embedded_color)
 
@@ -1003,14 +1116,13 @@ class ImageDraw:
             options["language"] = language
         return options
 
-    @staticmethod
-    def _text_options(direction: str | None, features: Sequence[str] | None, language: str | None, embedded_color: bool) -> None:
-        """Reject embedded-color text until a supporting font backend exists."""
-        if embedded_color:
-            raise NotImplementedError("embedded color fonts are not supported")
+    def _check_embedded_color(self, embedded_color: bool) -> None:
+        """Validate the destination for embedded-color text."""
+        if embedded_color and (self.im.mode not in ("RGB", "RGBA") or self.im.bit_depth != 8):
+            raise ValueError("embedded color requires an 8-bit RGB or RGBA image")
 
     def _text_layout(
-        self, xy: tuple[float, float], text: str, font: _Font, anchor: str | None, spacing: float, align: str, direction: str | None, features: Sequence[str] | None, language: str | None, stroke_width: float
+        self, xy: tuple[float, float], text: str, font: _Font, anchor: str | None, spacing: float, align: str, direction: str | None, features: Sequence[str] | None, language: str | None, stroke_width: float, *, embedded_color: bool
     ) -> list[tuple[tuple[float, float], str]]:
         """Return anchored line positions using font advances and line spacing."""
         if align not in ("left", "center", "right"):
@@ -1025,7 +1137,10 @@ class ImageDraw:
         options = self._font_options(direction, features, language)
         lines = text.split("\n")
         widths = [float(font.getlength(line, **options)) for line in lines]
-        height = font.getbbox("A", stroke_width=stroke_width, **options)[3]
+        if embedded_color and isinstance(font, TrueTypeFont):
+            height = font.getbbox("A", "RGBA", stroke_width=stroke_width, **options)[3]
+        else:
+            height = font.getbbox("A", stroke_width=stroke_width, **options)[3]
         positions = draw_text_positions(xy, widths, height, stroke_width, spacing, anchor, align)
         return list(zip(positions, lines, strict=True))
 
@@ -1043,7 +1158,7 @@ class ImageDraw:
             direction: Direction passed to the font when specified.
             features: OpenType feature names passed to the font when specified.
             language: Language tag passed to the font when specified.
-            embedded_color: Embedded-color font request. Currently unsupported.
+            embedded_color: Request embedded colors. Glyph advances are unchanged.
             font_size: Bitmap fallback height, scaled in multiples of eight
                 pixels. Ignored when an explicit or context font is used.
 
@@ -1053,15 +1168,15 @@ class ImageDraw:
         Raises:
             TypeError: If the text or font interface is incompatible.
             ValueError: If text contains newlines or the fallback size is invalid.
-            NotImplementedError: If `embedded_color` is true.
         """
         if isinstance(text, Text):
+            self._check_embedded_color(text.embedded_color or embedded_color)
             return text.get_length()
         if isinstance(text, bytes):
             text = text.decode("utf-8")
         if "\n" in text:
             raise ValueError("textlength does not support multiline text")
-        self._text_options(direction, features, language, embedded_color)
+        self._check_embedded_color(embedded_color)
         return float(self._font(font, font_size).getlength(text, **self._font_options(direction, features, language)))
 
     def textbbox(
@@ -1100,7 +1215,7 @@ class ImageDraw:
             language: Language tag passed to the font when specified.
             stroke_width: Finite, nonnegative expansion passed to the font's
                 bounding-box calculation.
-            embedded_color: Embedded-color font request. Currently unsupported.
+            embedded_color: Include bounds of supported embedded color glyphs.
             font_size: Bitmap fallback height, scaled in multiples of eight
                 pixels. Ignored when an explicit or context font is used.
 
@@ -1112,18 +1227,23 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If stroke width, font size, anchor, or multiline
                 layout options are invalid.
-            NotImplementedError: If `embedded_color` is true.
         """
         if isinstance(text, Text):
-            return text.get_bbox(xy, anchor, align)
+            self._check_embedded_color(text.embedded_color or embedded_color)
+            return text.get_bbox(xy, anchor, align, embedded_color=embedded_color)
         if isinstance(text, bytes):
             text = text.decode("utf-8")
         if "\n" in text:
             return self.multiline_textbbox(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width, embedded_color, font_size)
-        self._text_options(direction, features, language, embedded_color)
+        self._check_embedded_color(embedded_color)
         if not isfinite(stroke_width) or stroke_width < 0:
             raise ValueError("stroke_width must be finite and nonnegative")
-        box = self._font(font, font_size).getbbox(text, anchor=anchor, stroke_width=stroke_width, **self._font_options(direction, features, language))
+        font = self._font(font, font_size)
+        options = self._font_options(direction, features, language)
+        if embedded_color and isinstance(font, TrueTypeFont):
+            box = font.getbbox(text, "RGBA", anchor=anchor, stroke_width=stroke_width, **options)
+        else:
+            box = font.getbbox(text, anchor=anchor, stroke_width=stroke_width, **options)
         return box[0] + xy[0], box[1] + xy[1], box[2] + xy[0], box[3] + xy[1]
 
     def multiline_textbbox(
@@ -1164,7 +1284,7 @@ class ImageDraw:
             language: Language tag passed to the font when specified.
             stroke_width: Finite, nonnegative expansion passed to the font's
                 bounding-box calculation.
-            embedded_color: Embedded-color font request. Currently unsupported.
+            embedded_color: Include bounds of supported embedded color glyphs.
             font_size: Bitmap fallback height, scaled in multiples of eight
                 pixels. Ignored when an explicit or context font is used.
 
@@ -1176,17 +1296,17 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If alignment, anchor, spacing, stroke width, direction,
                 or fallback size is invalid.
-            NotImplementedError: If `embedded_color` is true.
         """
         if isinstance(text, Text):
-            return text.get_bbox(xy, anchor, align)
+            self._check_embedded_color(text.embedded_color or embedded_color)
+            return text.get_bbox(xy, anchor, align, embedded_color=embedded_color)
         if isinstance(text, bytes):
             text = text.decode("utf-8")
         font = self._font(font, font_size)
-        self._text_options(direction, features, language, embedded_color)
+        self._check_embedded_color(embedded_color)
         boxes = [
-            self.textbbox(position, line, font, anchor, direction=direction, features=features, language=language, stroke_width=stroke_width)
-            for position, line in self._text_layout(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width)
+            self.textbbox(position, line, font, anchor, direction=direction, features=features, language=language, stroke_width=stroke_width, embedded_color=embedded_color)
+            for position, line in self._text_layout(xy, text, font, anchor, spacing, align, direction, features, language, stroke_width, embedded_color=embedded_color)
         ]
         return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)
 

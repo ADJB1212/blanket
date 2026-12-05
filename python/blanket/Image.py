@@ -2331,7 +2331,7 @@ class Image:
         self._ensure_mutable()
         image_paste(self._native, source._native, box[:2], mask._native if mask is not None else None, not isinstance(im, Image), fill_size)
 
-    def alpha_composite(self, im: Image, dest: tuple[int, int] = (0, 0), source: tuple[int, ...] = (0, 0), *, linear_light: bool = False, transfer: str = "srgb") -> None:
+    def alpha_composite(self, im: Image, dest: tuple[int, int] = (0, 0), source: tuple[int, ...] = (0, 0), *, linear_light: bool = False, transfer: str = "srgb", blend_mode: str = "normal") -> None:
         """Composite an RGBA source region onto this image in place.
 
         Args:
@@ -2340,6 +2340,7 @@ class Image:
             source: Source `(x, y)` origin or `(left, top, right, bottom)` region.
             linear_light: Decode the selected transfer before source-over blending.
             transfer: "srgb" or "linear"; applies when linear_light is true.
+            blend_mode: Source-over blend function. See :func:`alpha_composite`.
 
         Raises:
             ValueError: The source region, destination, or transfer is invalid.
@@ -2368,15 +2369,15 @@ class Image:
         overlay = im if region == (0, 0, *im.size) else im.crop((region[0], region[1], region[2], region[3]))
         box = (*dest, dest[0] + overlay.width, dest[1] + overlay.height)
         full_image = box == (0, 0, *self.size)
-        if linear_light or self.mode == "RGBA;F":
+        if linear_light or self.mode == "RGBA;F" or blend_mode != "normal":
             if full_image and not self.readonly:
                 self.load()
                 native = self._native
-                result = ops_color_composite(native, overlay._native, linear_light and transfer == "srgb")
+                result = ops_color_composite(native, overlay._native, linear_light and transfer == "srgb", blend_mode)
                 native._replace_pixels(result)
             else:
                 background = self.crop(box)
-                self.paste(alpha_composite(background, overlay, linear_light=linear_light, transfer=transfer), box)
+                self.paste(alpha_composite(background, overlay, linear_light=linear_light, transfer=transfer, blend_mode=blend_mode), box)
             return
         if full_image or (self.mode == overlay.mode == "RGBA" and self.bit_depth == overlay.bit_depth == 8 and -(1 << 63) < dest[0] < (1 << 63) and -(1 << 63) < dest[1] < (1 << 63)):
             overlay = overlay.copy() if overlay is self or overlay._native is self._native else overlay
@@ -3839,17 +3840,24 @@ def composite(image1: Image, image2: Image, mask: Image) -> Image:
     return result
 
 
-def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, transfer: str = "srgb") -> Image:
+def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, transfer: str = "srgb", blend_mode: str = "normal") -> Image:
     """Return im2 over im1; inputs must be equal-sized RGBA or RGBA;F of matching depth.
 
     High-depth inputs use straight-alpha source-over with nearest-integer
     rounding and retain their sample depth.
+
+    A blend function affects only the overlap of the two alpha coverages.
+    Output alpha is source alpha plus backdrop alpha times one minus source
+    alpha. The returned colors use straight alpha. Blend functions evaluate
+    the overlap with color channels clamped to [0, 1], in the selected working
+    space. Pixels with zero output alpha have zero color in the extended modes.
 
     Args:
         im1: First image; both inputs must have the same mode and dimensions.
         im2: Second image.
         linear_light: Decode the selected transfer before source-over blending.
         transfer: "srgb" or "linear"; applies when linear_light is true.
+        blend_mode: "normal", "multiply", "screen", "overlay", or "soft_light".
 
     Returns:
         A new image with ``im2`` composited over ``im1``.
@@ -3869,8 +3877,8 @@ def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, trans
 
     if transfer not in ("srgb", "linear"):
         raise ValueError("transfer must be 'srgb' or 'linear'")
-    if linear_light or im1.mode == "RGBA;F":
-        result = Image(ops_color_composite(im1._native, im2._native, linear_light and transfer == "srgb"))
+    if linear_light or im1.mode == "RGBA;F" or blend_mode != "normal":
+        result = Image(ops_color_composite(im1._native, im2._native, linear_light and transfer == "srgb", blend_mode))
     else:
         result = Image(image_alpha_composite(im1._native, im2._native))
     result.info.update(im1._metadata_info())

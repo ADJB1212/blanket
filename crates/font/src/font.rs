@@ -9,9 +9,12 @@ use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use rustc_hash::FxHashMap;
+use rustybuzz::ttf_parser::{GlyphId as TableGlyphId, RgbaColor};
 use rustybuzz::{Direction, Feature, UnicodeBuffer};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::{Script, UnicodeScript};
+
+use crate::color::{self, Bitmap};
 
 // Bound outline coordinates and mask storage before rasterization.
 const MAX_MASK_PIXELS: usize = 100_000_000;
@@ -22,6 +25,11 @@ const MAX_STROKE_WIDTH: usize = 1024;
 
 type Bounds = (i32, i32, i32, i32);
 type MaskResult = (f32, Bounds, Py<PyBytes>);
+
+enum Raster<'a> {
+    Outline(Glyph, Option<RgbaColor>),
+    Bitmap(Bitmap<'a>),
+}
 
 #[derive(Hash, PartialEq, Eq)]
 struct ShapeKey {
@@ -100,10 +108,10 @@ impl NativeFont {
         (find(1), find(2))
     }
 
-    #[pyo3(signature = (text, size, direction, features, language, render, start, advance_only=false))]
+    #[pyo3(signature = (text, size, direction, features, language, render, start, advance_only=false, foreground=None))]
     fn layout(
         &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, render: bool,
-        start: (f32, f32), advance_only: bool,
+        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>,
     ) -> PyResult<MaskResult> {
         self.validate_size(size)?;
         if !start.0.is_finite() || !start.1.is_finite() || start.0.abs() > 1.0 || start.1.abs() > 1.0 {
@@ -111,6 +119,8 @@ impl NativeFont {
         }
         let (key, parsed_features, parsed_language) = ShapeKey::parse(text, direction, features, language)?;
         let (advance, bounds, data) = py.detach(|| {
+            let color = foreground.map(|[r, g, b, a]| RgbaColor::new(r, g, b, a));
+            let face = color.map(|_| rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap());
             let units_per_em = self.font.units_per_em().unwrap();
             let factor = size / units_per_em;
             let scale = PxScale::from(size * self.font.height_unscaled() / units_per_em);
@@ -128,19 +138,29 @@ impl NativeFont {
                     scale,
                     position: point(pen.x + position.x_offset as f32 * factor + start.0, pen.y - position.y_offset as f32 * factor + start.1),
                 };
-                if !advance_only && let Some(outline) = glyph_outlines.entry(glyph.id).or_insert_with(|| self.outline(glyph.id)).as_ref() {
-                    let rect = outline.px_bounds(scale_factor, glyph.position);
-                    if [rect.min.x, rect.min.y, rect.max.x, rect.max.y].iter().any(|value| !value.is_finite() || value.abs() > MAX_OUTLINE_COORDINATE)
-                    {
-                        return Err(PyValueError::new_err("glyph bounds are too large"));
-                    }
-                    let bounds = (rect.min.x as i32, rect.min.y as i32, rect.max.x as i32, rect.max.y as i32);
-                    ink = Some(match ink {
-                        None => bounds,
-                        Some(old) => (old.0.min(bounds.0), old.1.min(bounds.1), old.2.max(bounds.2), old.3.max(bounds.3)),
-                    });
-                    if render {
-                        glyphs.push(glyph);
+                if !advance_only {
+                    let mut outline = |glyph: Glyph, color| -> PyResult<()> {
+                        if let Some(outline) = glyph_outlines.entry(glyph.id).or_insert_with(|| self.outline(glyph.id)).as_ref() {
+                            let bounds = extend_bounds(&mut ink, outline.px_bounds(scale_factor, glyph.position))?;
+                            if render {
+                                glyphs.push((bounds, Raster::Outline(glyph, color)));
+                            }
+                        }
+                        Ok(())
+                    };
+                    let id = TableGlyphId(glyph.id.0);
+                    let layers = face.as_ref().zip(color).and_then(|(face, color)| color::layers(face, id, color));
+                    if let Some(layers) = layers {
+                        for (id, color) in layers {
+                            outline(Glyph { id: GlyphId(id.0), ..glyph }, Some(color))?;
+                        }
+                    } else if let Some(bitmap) = face.as_ref().and_then(|face| Bitmap::from_font(face, id, size)) {
+                        let bounds = extend_bounds(&mut ink, bitmap.rect(glyph.position))?;
+                        if render {
+                            glyphs.push((bounds, Raster::Bitmap(bitmap)));
+                        }
+                    } else {
+                        outline(glyph, color)?;
                     }
                 }
                 pen.x += position.x_advance as f32 * factor;
@@ -158,20 +178,35 @@ impl NativeFont {
                 bounds.0 = bounds.0.min(0);
                 bounds.2 = bounds.2.max(advance.ceil() as i32);
             }
-            let mut data = if render { allocate_mask(bounds)? } else { Vec::new() };
+            let channels = if color.is_some() { 4 } else { 1 };
+            let mut data = if render { allocate_mask_channels(bounds, channels)? } else { Vec::new() };
             if render {
                 let width = (bounds.2 - bounds.0) as usize;
-                for glyph in glyphs {
-                    let raw_outline = glyph_outlines[&glyph.id].as_ref().as_ref().unwrap().clone();
-                    let outline = OutlinedGlyph::new(glyph, raw_outline, scale_factor);
-                    let rect = outline.px_bounds();
-                    let x = (rect.min.x as i32 - bounds.0) as usize;
-                    let y = (rect.min.y as i32 - bounds.1) as usize;
-                    outline.draw(|gx, gy, coverage| {
-                        let dst = &mut data[(y + gy as usize) * width + x + gx as usize];
-                        let value = (coverage * 255.0).round() as u8;
-                        *dst = (u32::from(*dst) + u32::from(value) - (u32::from(*dst) * u32::from(value) + 127) / 255) as u8;
-                    });
+                for (rect, raster) in glyphs {
+                    let x = (rect.0 - bounds.0) as usize;
+                    let y = (rect.1 - bounds.1) as usize;
+                    let offset = |gx, gy| ((y + gy) * width + x + gx) * channels;
+                    match raster {
+                        Raster::Outline(glyph, color) => {
+                            let raw_outline = glyph_outlines[&glyph.id].as_ref().as_ref().unwrap().clone();
+                            OutlinedGlyph::new(glyph, raw_outline, scale_factor).draw(|gx, gy, coverage| {
+                                let i = offset(gx as usize, gy as usize);
+                                let value = (coverage * 255.0).round() as u8;
+                                if let Some(color) = color {
+                                    color::composite(&mut data[i..i + 4], color, value);
+                                } else {
+                                    let dst = &mut data[i];
+                                    *dst = (u32::from(*dst) + u32::from(value) - (u32::from(*dst) * u32::from(value) + 127) / 255) as u8;
+                                }
+                            });
+                        }
+                        Raster::Bitmap(bitmap) => {
+                            bitmap.draw((rect.2 - rect.0) as usize, (rect.3 - rect.1) as usize, |gx, gy, color| {
+                                let i = offset(gx, gy);
+                                color::composite(&mut data[i..i + 4], color, 255);
+                            });
+                        }
+                    }
                 }
             }
             Ok((advance, bounds, data))
@@ -363,7 +398,22 @@ fn script_runs(text: &str) -> Vec<std::ops::Range<usize>> {
     runs
 }
 
+fn extend_bounds(ink: &mut Option<Bounds>, rect: ab_glyph::Rect) -> PyResult<Bounds> {
+    let coords = [rect.min.x, rect.min.y, rect.max.x, rect.max.y];
+    if coords.iter().any(|value| !value.is_finite() || value.abs() > MAX_OUTLINE_COORDINATE) {
+        return Err(PyValueError::new_err("glyph bounds are too large"));
+    }
+    let [left, top, right, bottom] = coords.map(|value| value as i32);
+    let bounds = (left, top, right, bottom);
+    *ink = Some(ink.map_or(bounds, |old| (old.0.min(left), old.1.min(top), old.2.max(right), old.3.max(bottom))));
+    Ok(bounds)
+}
+
 fn allocate_mask(bounds: Bounds) -> PyResult<Vec<u8>> {
+    allocate_mask_channels(bounds, 1)
+}
+
+fn allocate_mask_channels(bounds: Bounds, channels: usize) -> PyResult<Vec<u8>> {
     let width = i64::from(bounds.2) - i64::from(bounds.0);
     let height = i64::from(bounds.3) - i64::from(bounds.1);
     if width < 0 || height < 0 {
@@ -371,9 +421,14 @@ fn allocate_mask(bounds: Bounds) -> PyResult<Vec<u8>> {
     }
     let length = width
         .checked_mul(height)
+        .and_then(|length| length.checked_mul(channels as i64))
         .filter(|&length| (0..=MAX_MASK_PIXELS as i64).contains(&length))
         .ok_or_else(|| PyValueError::new_err("font mask is too large"))?;
-    Ok(vec![0; length as usize])
+    let length = length as usize;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(length).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate font mask"))?;
+    pixels.resize(length, 0);
+    Ok(pixels)
 }
 
 #[pyfunction]

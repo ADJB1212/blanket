@@ -576,6 +576,7 @@ dependencies = [
  "ab_glyph",
  "blanket-kernels",
  "kurbo",
+ "png",
  "pyo3",
  "rustc-hash",
  "rustybuzz",

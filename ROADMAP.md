@@ -423,16 +423,17 @@ with new processing semantics exposed explicitly.
       `ImageDraw.bezier`, including optional antialiasing
 - [x] **Bezier paths** — connect lines and curves with `ImageDraw.BezierPath`
       and draw them with configurable stroke joins, caps, dash patterns, and fill rules
-- [ ] **Gradient and pattern fills** — linear and radial gradients, repeated
-      image patterns, and reusable clipping masks for drawing operations
+- [x] **Gradient and pattern fills** — `ImageDraw.LinearGradient`,
+      `RadialGradient`, and `ImagePattern` fill closed shapes.
+      `ImageDraw.ImageDraw.clip` applies reusable coverage masks to drawing groups.
 - [x] **Vector export** — serialize path geometry, text runs, and basic shapes
       to clean SVG documents
-- [ ] **Extended blend modes** — compositing operators such as multiply, screen,
-      overlay, and soft light with defined alpha behavior
-- [ ] **Color glyph rendering** — support selected color-font formats with
-      explicit fallback for unsupported glyph representations
-- [ ] **Distance-field masks** — signed distance fields from bilevel or alpha
-      masks for scalable outlines, glows, and feathered selections
+- [x] **Extended blend modes** — `Image.alpha_composite` supports multiply,
+      screen, overlay, and soft light with straight-alpha source-over.
+- [x] **Color glyph rendering** — `ImageDraw.text` renders COLR v0 and embedded
+      PNG bitmap glyphs, with outline fallback for unsupported representations.
+- [x] **Distance-field masks** — `ImageFilter.distance_field` builds signed
+      Euclidean distance fields from bilevel, grayscale, and alpha masks.
 
 #### Filtering and Restoration
 

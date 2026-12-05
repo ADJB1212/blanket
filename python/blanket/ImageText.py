@@ -55,7 +55,7 @@ class Text[T: (str, bytes)]:
     def embed_color(self) -> None:
         """Enable the Pillow-compatible embedded-color setting.
 
-        Blanket renders monochrome glyph masks using the supplied drawing fill.
+        Unsupported glyph representations fall back to outlines in the drawing fill.
 
         Raises:
             ValueError: The text mode is outside RGB and RGBA.
@@ -90,7 +90,7 @@ class Text[T: (str, bytes)]:
             raise ValueError("can't measure length of multiline text")
         return self._length(self.text)
 
-    def get_bbox(self, xy: tuple[float, float] = (0, 0), anchor: str | None = None, align: str = "left") -> tuple[float, float, float, float]:
+    def get_bbox(self, xy: tuple[float, float] = (0, 0), anchor: str | None = None, align: str = "left", *, embedded_color: bool = False) -> tuple[float, float, float, float]:
         """Measure the bounds of the laid-out text, including its stroke.
 
         Args:
@@ -100,6 +100,7 @@ class Text[T: (str, bytes)]:
             align: Alignment of horizontal lines within the widest line.
                 Use `"left"`, `"center"`, `"right"`, or `"justify"`.
                 Justification leaves the last line at its natural width.
+            embedded_color: Include embedded color glyphs in the bounds.
 
         Returns:
             The `(left, top, right, bottom)` bounds in image coordinates,
@@ -110,8 +111,8 @@ class Text[T: (str, bytes)]:
                 option is invalid for this layout.
         """
         boxes = []
-        for (x, y), line, line_anchor in self._layout(xy, anchor, align):
-            left, top, right, bottom = self._bbox(line, self.font, line_anchor)
+        for (x, y), line, line_anchor in self._layout(xy, anchor, align, embedded_color=embedded_color):
+            left, top, right, bottom = self._bbox(line, self.font, line_anchor, embedded_color=embedded_color)
             boxes.append((x + left, y + top, x + right, y + bottom))
         return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)
 
@@ -124,15 +125,15 @@ class Text[T: (str, bytes)]:
     def _length(self, text: str | bytes) -> float:
         return float(self.font.getlength(text, self._fontmode, self.direction, self.features, self.language))
 
-    def _bbox(self, text: str | bytes, font: ImageFont.ImageFont, anchor: str | None = None) -> tuple[int, int, int, int]:
-        return font.getbbox(text, self._fontmode, self.direction, self.features, self.language, self.stroke_width, anchor)
+    def _bbox(self, text: str | bytes, font: ImageFont.ImageFont, anchor: str | None = None, *, embedded_color: bool = False) -> tuple[int, int, int, int]:
+        return font.getbbox(text, "RGBA" if embedded_color else self._fontmode, self.direction, self.features, self.language, self.stroke_width, anchor)
 
-    def _line_height(self, font: ImageFont.ImageFont) -> float:
+    def _line_height(self, font: ImageFont.ImageFont, *, embedded_color: bool = False) -> float:
         if not isfinite(self.spacing):
             raise ValueError("spacing must be finite")
-        return font.getbbox("A", self._fontmode, None, self.features, self.language, self.stroke_width)[3]
+        return font.getbbox("A", "RGBA" if embedded_color else self._fontmode, None, self.features, self.language, self.stroke_width)[3]
 
-    def _layout(self, xy: tuple[float, float], anchor: str | None, align: str) -> list[tuple[tuple[float, float], str | bytes, str]]:
+    def _layout(self, xy: tuple[float, float], anchor: str | None, align: str, *, embedded_color: bool = False) -> list[tuple[tuple[float, float], str | bytes, str]]:
         vertical = self.direction == "ttb"
         if anchor is None:
             anchor = "lt" if vertical else "la"
@@ -142,7 +143,7 @@ class Text[T: (str, bytes)]:
         if len(lines) == 1:
             return [(xy, lines[0], anchor)]
 
-        height = self._line_height(self.font)
+        height = self._line_height(self.font, embedded_color=embedded_color)
         if vertical:
             step = height + self.stroke_width + self.spacing
             return [((xy[0] + i * step, xy[1]), line, anchor) for i, line in enumerate(lines)]

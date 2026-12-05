@@ -109,10 +109,12 @@ fn autocontrast_lut(histogram: &[u64; 256], cutoff: &[f64], ignore: &[i64]) -> P
 }
 
 #[pyfunction]
-fn ops_color_composite(py: Python<'_>, background: &Image, foreground: &Image, srgb: bool) -> PyResult<Image> {
+#[pyo3(signature = (background, foreground, srgb, blend_mode="normal"))]
+fn ops_color_composite(py: Python<'_>, background: &Image, foreground: &Image, srgb: bool, blend_mode: &str) -> PyResult<Image> {
     use blanket_image_ops::float::{self, Transfer};
     let transfer = if srgb { Transfer::Srgb } else { Transfer::Linear };
-    py.detach(|| float::composite_rgba(background, foreground, transfer))
+    let blend_mode = blend_mode.parse()?;
+    py.detach(|| float::composite_rgba(background, foreground, transfer, blend_mode))
 }
 
 /// Copy complete rows into a reserved, empty image without first zeroing it.

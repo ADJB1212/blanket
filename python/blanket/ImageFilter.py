@@ -45,7 +45,45 @@ if TYPE_CHECKING:
 
 
 from . import Image
-from ._blanket import filter_blur, filter_canny, filter_gradients, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+from ._blanket import filter_blur, filter_canny, filter_distance_field, filter_gradients, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+
+
+def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: float | None = None) -> Image.Image:
+    """Return signed distances in pixels as a mode F image.
+
+    Bilevel masks use their on/off samples. L masks use normalized intensity
+    and LA, RGBA, and RGBA;F masks use alpha. Samples at or above the threshold
+    are inside. Each distance is the Euclidean distance to the closest pixel
+    center of the opposite class, minus half a pixel. Values are positive
+    inside and negative outside.
+
+    The absolute value is capped at `max_distance`, which defaults to the
+    image diagonal. Uniform masks take this cap everywhere with the
+    corresponding sign. Pixels beyond the image bounds are ignored.
+
+    Args:
+        mask: A nonempty bilevel, grayscale, or alpha mask.
+        threshold: Inclusive inside cutoff in [0, 1] for grayscale or alpha.
+        max_distance: Optional finite positive distance cap in pixels.
+
+    Returns:
+        A mode F image with the mask's dimensions.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        mask = Image.new("L", (9, 9))
+        mask.paste(255, (2, 2, 7, 7))
+        field = ImageFilter.distance_field(mask, max_distance=4)
+        ```
+    """
+    if not isinstance(mask, Image.Image):
+        raise TypeError("mask must be a Blanket Image")
+    mask.load()
+    result = Image.Image(filter_distance_field(mask._native, threshold, max_distance))
+    result.info.update(mask._metadata_info())
+    return result
 
 
 def _gradients(image: Image.Image, operator: str) -> tuple[Image.Image, Image.Image]:

@@ -15,6 +15,7 @@ const MAX_MASK_PIXELS: usize = 100_000_000;
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::bezier_path::register(module)?;
     crate::geometry::register(module)?;
+    crate::paint::register(module)?;
     crate::rounded::register(module)?;
     crate::pillow::register(module)?;
     crate::path::register(module)?;
