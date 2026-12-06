@@ -17,7 +17,65 @@ type Histogram = Vec<(Color, u64)>;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(quantize, module)?)?;
+    module.add_function(wrap_pyfunction!(_shared_palette, module)?)?;
     Ok(())
+}
+
+#[pyfunction]
+fn _shared_palette(py: Python<'_>, images: Vec<PyRef<'_, Image>>, colors: usize, alpha_threshold: Option<u8>) -> PyResult<Vec<Image>> {
+    if images.is_empty() || !(1..=256).contains(&colors) || alpha_threshold == Some(0) {
+        return Err(PyValueError::new_err("expected frames, 1 to 256 colors, and an optional alpha threshold from 1 to 255"));
+    }
+    let frames: Vec<&Image> = images.iter().map(|image| &**image).collect();
+    let sources = frames
+        .iter()
+        .map(|image| {
+            if image.pixel_mode() != PixelMode::Rgba || image.bit_depth() != 8 || image.width() == 0 || image.height() == 0 {
+                return Err(PyValueError::new_err("shared palettes require nonempty 8-bit RGBA frames"));
+            }
+            Ok(image.pixel_data()?.as_chunks::<4>().0)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    py.detach(|| {
+        let threshold = alpha_threshold.unwrap_or(1);
+        let mut counts = FxHashMap::<u32, u64>::default();
+        let mut transparent = false;
+        for &[r, g, b, a] in sources.iter().flat_map(|pixels| pixels.iter()) {
+            if alpha_threshold.is_none() && a != 0 && a != 255 {
+                return Err(PyValueError::new_err("partial alpha requires an explicit alpha_threshold"));
+            }
+            if a < threshold {
+                transparent = true;
+            } else {
+                *counts.entry(key([r, g, b, 255])).or_default() += 1;
+            }
+        }
+        let opaque_colors = colors - usize::from(transparent);
+        if opaque_colors == 0 && !counts.is_empty() {
+            return Err(PyValueError::new_err("the palette needs room for both opaque and transparent colors"));
+        }
+        let mut histogram: Histogram = counts.into_iter().map(|(color, count)| (color.to_ne_bytes(), count)).collect();
+        histogram.sort_unstable_by_key(|(color, _)| *color);
+        let mut entries = if histogram.is_empty() { Vec::new() } else { median_cut(&mut histogram, opaque_colors, &mut Vec::new()) };
+        let search = PaletteSearch::new(&entries);
+        let lookup: FxHashMap<_, _> =
+            histogram.iter().map(|&(color, _)| (key(color), (search.nearest(color) + usize::from(transparent)) as u8)).collect();
+        if transparent {
+            entries.insert(0, [0; 4]);
+        }
+        frames
+            .iter()
+            .zip(sources)
+            .map(|(image, pixels)| {
+                let mut indices = blanket_core::buffers::reserved(pixels.len())?;
+                indices.extend(pixels.iter().map(|&[r, g, b, a]| if a < threshold { 0 } else { lookup[&key([r, g, b, 255])] }));
+                let mut result = Image::from_pixels(image.width(), image.height(), PixelMode::L, indices, None)?;
+                let mode = if transparent { PixelMode::Rgba } else { PixelMode::Rgb };
+                result.set_palette_data(Some((mode, entries.iter().flat_map(|entry| entry[..mode.channels()].iter().copied()).collect())))?;
+                Ok(result)
+            })
+            .collect()
+    })
 }
 
 fn key(color: Color) -> u32 {

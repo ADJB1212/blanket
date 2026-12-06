@@ -1,15 +1,16 @@
-"""Iteration and independent copies of image frames and pages."""
+"""Iteration, editing, and palette optimization for image sequences."""
 
 from __future__ import annotations
 
-__lazy_modules__ = {"collections.abc"}
+__lazy_modules__ = {"collections.abc", "math"}
 
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-from .Image import Image
+from .Image import Image, _bounded_int
 
 
 class Iterator:
@@ -55,25 +56,213 @@ def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | 
     Returns:
         Independent copies of every frame, in source order.
     """
-    images = [image] if isinstance(image, Image) else image
-    frames: list[Image] = []
-    for source in images:
-        position = source.tell()
-        try:
-            if (storage := source._lazy_frames) is not None:
-                for index in range(source.n_frames):
-                    if source._seek_error is not None and index > 0:
-                        raise source._seek_error
-                    frame = source if index == source.tell() else storage.get(index, retain=False)
-                    copied = frame.copy()
-                    frames.append(copied if func is None else func(copied))
+    sources = (image,) if isinstance(image, Image) else image
+    return [frame for source in sources for frame in _copy_frames(source, range(source.n_frames), func)]
+
+
+def _copy_frames(source: Image, positions: range, func: Callable[[Image], Image] | None = None) -> list[Image]:
+    """Copy selected frames without changing the source position or lazy cache."""
+    position = source.tell()
+    frames = []
+    try:
+        for frame_index in positions:
+            if (storage := source._lazy_frames) is not None and frame_index != source.tell():
+                if source._seek_error is not None and frame_index > 0:
+                    raise source._seek_error
+                frame = storage.get(frame_index, retain=False)
             else:
-                for frame in Iterator(source):
-                    copied = frame.copy()
-                    frames.append(copied if func is None else func(copied))
-        finally:
-            source.seek(position)
+                source.seek(frame_index)
+                frame = source
+            copied = frame.copy()
+            frames.append(copied if func is None else func(copied))
+    finally:
+        source.seek(position)
     return frames
 
 
-__all__ = ["Iterator", "all_frames"]
+def _playback_range(source: Image) -> range:
+    """Return the frame indices that participate in playback."""
+    return range(int(bool(source.info.get("default_image")) and source.is_animated), source.n_frames)
+
+
+def _playback_frames(source: Image, positions: range) -> list[Image]:
+    """Copy playback frames and unify modes that vary with codec composition."""
+    frames = _copy_frames(source, positions)
+    if source.is_animated and (source.format == "GIF" or (source.format == "PNG" and len({frame.mode for frame in frames}) > 1)):
+        return [frame.convert("RGBA") for frame in frames]
+    return frames
+
+
+def _validate_frames(frames: list[Image], *, matching_mode: bool = True) -> list[Image]:
+    """Require a nonempty sequence with compatible raster layouts."""
+    if not frames:
+        raise ValueError("the animation must contain at least one frame")
+    first = frames[0]
+    if 0 in first.size or any(frame.size != first.size or frame.bit_depth != first.bit_depth for frame in frames[1:]):
+        raise ValueError("animation frames must have matching nonempty sizes and sample depths")
+    if matching_mode and any(frame.mode != first.mode for frame in frames[1:]):
+        raise ValueError("animation frames must have matching modes")
+    return frames
+
+
+def _edited_frames(frames: list[Image]) -> list[Image]:
+    """Clear playback controls already applied to the copied rasters."""
+    for frame in _validate_frames(frames):
+        for key in ("default_image", "disposal", "blend"):
+            frame.info.pop(key, None)
+    return frames
+
+
+def trim(image: Image, start: int | None = None, stop: int | None = None) -> list[Image]:
+    """Copy a slice of the playback frames.
+
+    A separate APNG fallback image is excluded from playback indices.
+    Negative indices count from the end. The source position is preserved.
+
+    Args:
+        image: Source image or animation.
+        start: First playback frame to include. Defaults to the beginning.
+        stop: First playback frame to exclude. Defaults to the end.
+
+    Returns:
+        Independent copies of the selected frames in playback order.
+
+    Raises:
+        ValueError: The slice is empty or its frames have incompatible modes, sizes, or sample depths.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("animation.png") as image:
+            last_two = ImageSequence.trim(image, -2)
+        ```
+    """
+    return _edited_frames(_playback_frames(image, _playback_range(image)[slice(start, stop)]))
+
+
+def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
+    """Join playback sequences as independent, save-ready frames.
+
+    Decoded GIF animations and mixed-mode APNG animations use RGBA playback
+    frames. Separate APNG fallbacks are skipped. Frame durations and source
+    positions are preserved. The first frame's loop metadata applies when
+    saving the result.
+
+    Args:
+        *sources: Images, animations, or sequences of images in output order.
+
+    Returns:
+        Independent frames with per-frame durations and metadata for saving.
+
+    Raises:
+        ValueError: There are no playback frames, or their modes, sizes, or sample depths differ.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("intro.png") as intro, Image.open("outro.png") as outro:
+            frames = ImageSequence.concatenate(intro, outro)
+        ```
+    """
+    frames = [frame for group in sources for source in ((group,) if isinstance(group, Image) else group) for frame in _playback_frames(source, _playback_range(source))]
+    return _edited_frames(frames)
+
+
+def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
+    """Copy playback frames at a different playback speed.
+
+    Source positions are preserved.
+
+    Args:
+        image: Source image, animation, or sequence of images.
+        speed: Finite, positive playback speed multiplier. For example, 2 halves
+            each duration in milliseconds. Missing durations are treated as zero.
+
+    Returns:
+        Independent playback frames with updated durations.
+
+    Raises:
+        TypeError: The speed or a frame duration has an invalid type.
+        ValueError: The speed or a frame duration is invalid, or the frames are incompatible.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("animation.png") as image:
+            frames = ImageSequence.retime(image, speed=2)
+        ```
+    """
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+        raise TypeError("speed must be a number")
+    if not math.isfinite(speed) or speed <= 0:
+        raise ValueError("speed must be finite and positive")
+    frames = concatenate(image)
+    for frame in frames:
+        duration = frame.info.get("duration", 0)
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            raise TypeError("frame duration must be a number")
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("frame duration must be finite and nonnegative")
+        scaled = duration / speed
+        if not math.isfinite(scaled):
+            raise ValueError("retimed duration must be finite")
+        frame.info["duration"] = scaled
+    return frames
+
+
+def _quantize_frames(frames: list[Image], colors: int, alpha_threshold: int | None) -> list[Image]:
+    """Adapt source colors and metadata for native shared-palette quantization."""
+    from ._blanket import _shared_palette
+
+    if any(frame.bit_depth != 8 for frame in frames):
+        raise ValueError("shared palettes require 8-bit frames")
+    rgba = [frame if frame.mode == "RGBA" else frame.convert("RGBA") for frame in frames]
+    indexed = _shared_palette([frame._native for frame in rgba], colors, alpha_threshold)
+    results = []
+    for source, native in zip(frames, indexed, strict=True):
+        frame = Image(native)
+        frame.info.update(source._metadata_info())
+        frame.info.pop("transparency", None)
+        results.append(frame)
+    return results
+
+
+def shared_palette(image: Image | Sequence[Image], colors: int = 256, *, alpha_threshold: int | None = None) -> list[Image]:
+    """Quantize frames together to one palette with stable color indices.
+
+    Opaque pixels from every frame contribute to the palette and map without
+    dithering. Transparent pixels share one reserved entry. Hidden RGB is
+    discarded. Source positions are preserved.
+
+    Args:
+        image: Source image, animation, or sequence of images with matching sizes and 8-bit samples.
+        colors: Maximum palette size from 1 through 256, including any transparent entry.
+        alpha_threshold: Optional threshold from 1 through 255. Alpha values below it
+            become transparent and all other values become opaque. The default
+            accepts fully transparent and fully opaque pixels.
+
+    Returns:
+        Independent mode ``P`` frames that share the same palette.
+
+    Raises:
+        TypeError: The palette size or alpha threshold has an invalid type.
+        ValueError: The input is empty or incompatible, an option is out of range, or the palette cannot represent the input transparency.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("animation.png") as image:
+            indexed = ImageSequence.shared_palette(image, colors=64, alpha_threshold=128)
+        ```
+    """
+    colors = _bounded_int("colors", colors, 1, 256)
+    if alpha_threshold is not None:
+        alpha_threshold = _bounded_int("alpha_threshold", alpha_threshold, 1, 255)
+    return _quantize_frames(_validate_frames(all_frames(image), matching_mode=False), colors, alpha_threshold)
+
+
+__all__ = ["Iterator", "all_frames", "concatenate", "retime", "shared_palette", "trim"]

@@ -177,25 +177,126 @@ pub fn decode_frames(
     Ok(sequence)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SequenceDelta {
+    Disabled,
+    PreserveDisposal,
+    Automatic,
+}
+
+fn delta_frame<'a>(frame: &gif::Frame<'a>, base: &gif::Frame<'_>, global: &[u8]) -> Option<gif::Frame<'a>> {
+    let width = usize::from(frame.width);
+    let height = usize::from(frame.height);
+    let colors = frame.palette.as_deref().unwrap_or(global).as_chunks::<3>().0;
+    let base_colors = base.palette.as_deref().unwrap_or(global).as_chunks::<3>().0;
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (y, (row, old_row)) in frame.buffer.chunks_exact(width).zip(base.buffer.chunks_exact(width)).enumerate() {
+        let mut changed = row
+            .iter()
+            .zip(old_row)
+            .enumerate()
+            .filter(|&(_, (&new, &old))| Some(new) != frame.transparent && colors[usize::from(new)] != base_colors[usize::from(old)]);
+        if let Some((x, _)) = changed.next() {
+            left = left.min(x);
+            right = right.max(changed.next_back().map_or(x, |(last, _)| last) + 1);
+            top = top.min(y);
+            bottom = y + 1;
+        }
+    }
+    if right == 0 {
+        (left, top, right, bottom) = (0, 0, 1, 1);
+    }
+    if (right - left, bottom - top) == (width, height) {
+        return None;
+    }
+    let buffer = (top..bottom).flat_map(|y| frame.buffer[y * width + left..y * width + right].iter().copied()).collect();
+    Some(gif::Frame {
+        left: left as u16,
+        top: top as u16,
+        width: (right - left) as u16,
+        height: (bottom - top) as u16,
+        delay: frame.delay,
+        dispose: frame.dispose,
+        transparent: frame.transparent,
+        palette: frame.palette.clone(),
+        buffer: Cow::Owned(buffer),
+        ..gif::Frame::default()
+    })
+}
+
 pub fn encode_sequence(sequence: &blanket_codec_common::Sequence<impl Borrow<Image>>) -> PyResult<Vec<u8>> {
+    encode_sequence_with_delta(sequence, SequenceDelta::Disabled)
+}
+
+pub fn encode_sequence_with_delta(sequence: &blanket_codec_common::Sequence<impl Borrow<Image>>, delta: SequenceDelta) -> PyResult<Vec<u8>> {
     let first = sequence.frames.first().ok_or_else(|| PyValueError::new_err("empty sequence"))?.image.borrow();
     if first.width() == 0 || first.height() == 0 || first.width() > 65535 || first.height() > 65535 {
         return Err(PyValueError::new_err("GIF dimensions must be between 1 and 65535"));
     }
+    let mut global = Vec::new();
+    let mut transparent = None;
+    if let Some((mode, entries)) = first.palette() {
+        for (index, entry) in entries.chunks_exact(mode.channels()).enumerate() {
+            global.extend_from_slice(&entry[..3]);
+            match entry.get(3).copied() {
+                None | Some(255) => {}
+                Some(0) if transparent.is_none() => transparent = Some(index as u8),
+                _ => return Err(PyValueError::new_err("GIF shared palettes allow a single fully transparent entry")),
+            }
+        }
+    }
+    let keep = delta == SequenceDelta::Automatic
+        && transparent.is_none()
+        && (!global.is_empty()
+            || sequence
+                .frames
+                .iter()
+                .all(|frame| frame.image.borrow().pixel_data().is_ok_and(|pixels| pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] != 0))));
     let mut output = Vec::new();
     {
-        let mut encoder = gif::Encoder::new(&mut output, first.width() as u16, first.height() as u16, &[]).map_err(codec_error)?;
+        let mut encoder = gif::Encoder::new(&mut output, first.width() as u16, first.height() as u16, &global).map_err(codec_error)?;
         if let Some(count) = sequence.loop_count {
             encoder.set_repeat(if count == 0 { gif::Repeat::Infinite } else { gif::Repeat::Finite(count as u16) }).map_err(codec_error)?;
         }
         let mut pixels = Vec::new();
+        let mut base = None;
         for frame in &sequence.frames {
-            pixels.clear();
-            pixels.extend_from_slice(frame.image.borrow().pixel_data()?);
-            let mut encoded = gif::Frame::from_rgba_speed(first.width() as u16, first.height() as u16, &mut pixels, 10);
+            let image = frame.image.borrow();
+            let (width, height) = (first.width() as u16, first.height() as u16);
+            let source = image.pixel_data()?;
+            if image.size() != first.size() || (global.is_empty() && image.pixel_mode() != PixelMode::Rgba) {
+                return Err(PyValueError::new_err("GIF frames must share the canvas size and use RGBA or a shared palette"));
+            }
+            if image.palette() != first.palette() {
+                return Err(PyValueError::new_err("GIF frames must use the same shared palette"));
+            }
+            let mut encoded = if global.is_empty() {
+                pixels.clear();
+                pixels.extend_from_slice(source);
+                gif::Frame::from_rgba_speed(width, height, &mut pixels, 10)
+            } else {
+                if source.iter().any(|&index| usize::from(index) >= global.len() / 3) {
+                    return Err(PyValueError::new_err("GIF frame index exceeds the shared palette size"));
+                }
+                gif::Frame { width, height, transparent, buffer: Cow::Borrowed(source), ..gif::Frame::default() }
+            };
             encoded.delay = (frame.duration.unwrap_or(0.0) / 10.0) as u16;
-            encoded.dispose = gif::DisposalMethod::from_u8(frame.disposal).ok_or_else(|| PyValueError::new_err("invalid GIF disposal"))?;
-            encoder.write_frame(&encoded).map_err(codec_error)?;
+            use gif::DisposalMethod::{Any, Background, Keep, Previous};
+            encoded.dispose = if keep {
+                Keep
+            } else {
+                gif::DisposalMethod::from_u8(frame.disposal).ok_or_else(|| PyValueError::new_err("invalid GIF disposal"))?
+            };
+            let cropped =
+                if matches!(encoded.dispose, Keep | Previous) { base.as_ref().and_then(|base| delta_frame(&encoded, base, &global)) } else { None };
+            encoder.write_frame(cropped.as_ref().unwrap_or(&encoded)).map_err(codec_error)?;
+            if delta != SequenceDelta::Disabled {
+                match encoded.dispose {
+                    Keep if encoded.transparent.is_none_or(|index| !encoded.buffer.contains(&index)) => base = Some(encoded),
+                    Previous => {}
+                    Any | Background | Keep => base = None,
+                }
+            }
         }
     }
     Ok(output)

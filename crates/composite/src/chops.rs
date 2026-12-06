@@ -25,12 +25,13 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 pub fn _difference_bbox(
     py: Python<'_>, first: &Image, second: &Image, clear: Option<(u32, u32, u32, u32)>,
 ) -> PyResult<Option<(usize, usize, usize, usize)>> {
-    let a = first.pixel_data()?;
-    let b = second.pixel_data()?;
-    if first.pixel_mode() != second.pixel_mode() {
+    let a = first.raw_data()?;
+    let b = second.raw_data()?;
+    if first.pixel_mode() != second.pixel_mode() || first.bit_depth() != second.bit_depth() {
         return Err(PyValueError::new_err("images do not match"));
     }
-    Ok(py.detach(|| difference_bbox(a, b, first.size(), second.size(), first.pixel_mode().channels(), clear)))
+    let channels = first.raw_bytes_per_pixel();
+    Ok(py.detach(|| difference_bbox(a, b, first.size(), second.size(), channels, clear)))
 }
 
 fn difference_bbox(

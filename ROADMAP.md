@@ -460,12 +460,14 @@ with new processing semantics exposed explicitly.
 - [x] **Compression reports** — compressors accept `return_report=True`
       to show the selected settings, candidate sizes,
       measured error, and elapsed search time
-- [ ] **Animation delta optimization** — choose frame rectangles and disposal
-      or blending controls while preserving rendered frames and timing
-- [ ] **Shared animation palettes** — optimize a palette across frames with
-      temporal stability and explicit transparency constraints
-- [ ] **Sequence editing helpers** — trim, concatenate, and retime animations
-      while preserving source positions and validating frame compatibility
+- [x] **Animation delta optimization** — `optimize_frames=True` selects
+      frame rectangles and disposal for GIF and APNG while preserving rendered
+      frames and timing
+- [x] **Shared animation palettes** — `ImageSequence.shared_palette` and the
+      GIF/APNG `shared_palette` save option use a single palette with stable
+      indices and an explicit alpha threshold for partial transparency
+- [x] **Sequence editing helpers** — `ImageSequence.trim`, `concatenate`, and
+      `retime` preserve source positions and validate frame compatibility
 
 #### Perceptual Color Editing
 

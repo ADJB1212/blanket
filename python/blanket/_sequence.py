@@ -21,12 +21,12 @@ from .Image import Image, _bounded_int, _png_color_key, _save_options
 
 
 def _png_regions(
-    frames: list[Image], durations: list[float | int], disposals: list[float | int], blends: list[float | int], default_image: bool, duration_known: bool
+    frames: list[Image], durations: list[float | int], disposals: list[float | int], blends: list[float | int], default_image: bool, duration_known: bool, *, optimize: bool = False, choose_disposal: bool = False
 ) -> tuple[list[Image], list[float], list[int], list[int], tuple[tuple[int, int], list[tuple[int, int]]]]:
     """Adapt APNG deltas and repeated frames using native raster operations."""
     for frame in frames:
         frame._sync_palette()
-    canvas, records = _png_frame_plan([frame._native for frame in frames], durations, disposals, blends, [frame.info.get("transparency") for frame in frames], default_image, duration_known)
+    canvas, records = _png_frame_plan([frame._native for frame in frames], durations, disposals, blends, [frame.info.get("transparency") for frame in frames], default_image, duration_known, optimize, choose_disposal)
     prepared = frames[: int(default_image)]
     offsets = [(0, 0)] * int(default_image)
     for position, bbox, _, _, _ in records:
@@ -44,6 +44,19 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
     if not isinstance(save_all, bool):
         raise TypeError("save_all must be a bool")
     appended = options.pop("append_images", ())
+    optimization_keys = {"optimize_frames", "shared_palette", "alpha_threshold"}
+    if optimization_keys & options.keys():
+        if format not in ("GIF", "PNG"):
+            raise TypeError(f"animation optimization is unsupported for {format}")
+        if not save_all:
+            raise ValueError("animation optimization requires save_all=True")
+    optimize = options.pop("optimize_frames", False)
+    if not isinstance(optimize, bool):
+        raise TypeError("optimize_frames must be a bool")
+    colors = _bounded_int("shared_palette", options.pop("shared_palette"), 1, 256) if "shared_palette" in options else None
+    alpha_threshold = _bounded_int("alpha_threshold", options.pop("alpha_threshold"), 1, 255) if "alpha_threshold" in options else None
+    if alpha_threshold is not None and colors is None:
+        raise ValueError("alpha_threshold requires shared_palette")
     if not save_all and not {"duration", "loop", "disposal", "blend", "default_image"} & options.keys():
         return None
     if format not in ("GIF", "WEBP", "PNG", "PDF"):
@@ -86,6 +99,10 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         frames = [image]
     if any(0 in frame.size for frame in frames):
         raise ValueError("cannot encode empty image")
+    if colors is not None:
+        from .ImageSequence import _quantize_frames, _validate_frames
+
+        frames = _quantize_frames(_validate_frames(frames, matching_mode=False), colors, alpha_threshold)
     inherited_default = image.info.get("default_image", False) if len(frames) > 1 else False
     default_image = controls.get("default_image", inherited_default) if format == "PNG" else False
     if not isinstance(default_image, bool):
@@ -174,6 +191,8 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
                 target = "L" if frame.mode in ("1", "I", "I;16", "I;16L", "I;16B", "I;16N") else "RGB"
         elif format == "PNG":
             target = png_mode
+        elif format == "GIF" and colors is not None:
+            target = "P"
         elif format == "WEBP" and frame.mode == "RGB" and "transparency" not in frame.info:
             target = "RGB"
         else:
@@ -186,8 +205,10 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
             frame = frame.convert(target, bit_depth=png_depth)
         prepared.append(frame)
     regions = None
-    if format == "PNG" and prepared[0].bit_depth == 8:
-        prepared, durations, disposals, blends, regions = _png_regions(prepared, durations, disposals, blends, default_image, "duration" in controls or any("duration" in frame.info for frame in frames))
+    choose_disposal = optimize and not {"disposal", "blend"} & controls.keys()
+    if format == "PNG":
+        duration_known = "duration" in controls or any("duration" in frame.info for frame in frames)
+        prepared, durations, disposals, blends, regions = _png_regions(prepared, durations, disposals, blends, default_image, duration_known, optimize=optimize, choose_disposal=choose_disposal)
         if png_mode == "P" and png_palette is not None:
             prepared[0] = prepared[0].copy()
             prepared[0].putpalette(png_palette)
@@ -196,10 +217,6 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
                 prepared[0]._native.set_palette_alpha(index=transparency)
             elif isinstance(transparency, bytes):
                 prepared[0]._native.set_palette_alpha(alpha=transparency)
-    elif format == "PNG":
-        if prepared[0].size != canvas:
-            prepared[0] = prepared[0].crop((0, 0, *canvas))
-        regions = (canvas, [(0, 0)] * len(prepared))
     output = None if fp is None or hasattr(fp, "write") else os.fspath(cast("FilePath", fp))
     encoded = _encode_sequence(
         [frame._native for frame in prepared],
@@ -219,6 +236,8 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         metadata_xmp=metadata[1],
         icc_profile=metadata[2],
         metadata_chunks=metadata[3],
+        optimize_frames=optimize,
+        choose_disposal=choose_disposal,
     )
     if encoded is None:
         return b""

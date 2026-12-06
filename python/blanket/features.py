@@ -140,6 +140,8 @@ def encoding_capabilities(format: str) -> EncodingCapabilities | None:
             animation += ("disposal",)
         if name == "png":
             animation += ("blend", "default_image")
+        if name in ("gif", "png"):
+            animation += ("optimize_frames", "shared_palette", "alpha_threshold")
     canonical = {"libtiff": "TIFF", "jpg": "JPEG", "jpg_2000": "JPEG2000", "ppm": "PPM", "heif": "HEIF"}.get(name, name.upper())
     animation_modes = ()
     if name in ("gif", "webp"):

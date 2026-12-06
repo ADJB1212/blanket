@@ -42,6 +42,134 @@ def test_apng_rgba_deltas_preserve_transparent_colors_and_sources() -> None:
     assert [frame.tobytes() for frame in frames] == originals
 
 
+@pytest.mark.parametrize("default_image", [False, True])
+@pytest.mark.parametrize("depth", [8, 16])
+def test_apng_optimized_frames_restore_previous_and_keep_timing(default_image: bool, depth: int) -> None:
+    first = Image.new("RGBA", (51, 41), (10, 20, 30, 0))
+    middle = first.copy()
+    middle.paste((100, 200, 230, 127), (3, 4, 46, 39))
+    last = first.copy()
+    last.putpixel((5, 6), (40, 50, 60, 127))
+    frames = [frame.convert("RGBA", bit_depth=depth) for frame in (first, middle, last, last)]
+    fallback = [Image.new("RGBA", first.size, "red").convert("RGBA", bit_depth=depth)] if default_image else []
+    source, *rest = fallback + frames
+    durations = [23.5, 31, 47, 59]
+    options = {"save_all": True, "append_images": rest, "default_image": default_image, "duration": durations, "loop": 3}
+    data = source.encode("PNG", optimize_frames=True, **options)
+    assert len(data) < len(source.encode("PNG", **options))
+    for lazy in (False, True):
+        with Image.decode(data, lazy=lazy) as image:
+            assert image.n_frames == len(frames) + len(fallback)
+            assert image.info["loop"] == 3
+            for i, frame in enumerate(fallback + frames):
+                image.seek(i)
+                assert image.bit_depth == depth
+                assert image.tobytes() == frame.tobytes()
+                if i >= len(fallback):
+                    assert image.info["duration"] == durations[i - len(fallback)]
+                    assert image.info["disposal"] == (2 if i - len(fallback) == 1 else 0)
+    if depth == 8:
+        with PillowImage.open(BytesIO(data)) as image:
+            for i, frame in enumerate(fallback + frames):
+                image.seek(i)
+                assert image.convert("RGBA").tobytes() == frame.tobytes()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_gif_optimized_rectangles_preserve_playback(shared: bool) -> None:
+    first = Image.new("RGB", (64, 48), "red")
+    second = first.copy()
+    second.putpixel((34, 19), (0, 0, 255))
+    frames = [first, second, second.copy(), first.copy()]
+    options = {"save_all": True, "append_images": frames[1:], "duration": [20, 30, 40, 50], "loop": 2}
+    if shared:
+        options["shared_palette"] = 2
+    data = first.encode("GIF", optimize_frames=True, **options)
+    assert len(data) < len(first.encode("GIF", **options))
+    with PillowImage.open(BytesIO(data)) as image:
+        assert image.n_frames == 4
+        for i, frame in enumerate(frames):
+            image.seek(i)
+            if i:
+                assert image.tile[0][1] == ((34, 19, 35, 20) if i != 2 else (0, 0, 1, 1))
+            assert image.convert("RGB").tobytes() == frame.tobytes()
+            assert image.info["duration"] == (i + 2) * 10
+        assert image.info["loop"] == 2
+    assert [frame.convert("RGB").tobytes() for frame in ImageSequence.all_frames(Image.decode(data))] == [frame.tobytes() for frame in frames]
+
+
+def test_gif_optimized_transparent_frame_preserves_explicit_disposal() -> None:
+    first = Image.new("RGBA", (64, 48), "red")
+    overlay = Image.new("RGBA", first.size)
+    overlay.putpixel((34, 19), (0, 0, 255, 255))
+    options = {"save_all": True, "append_images": [overlay, overlay], "duration": [30, 40, 50], "disposal": [1, 3, 2], "shared_palette": 3}
+    baseline = Image.decode(first.encode("GIF", **options))
+    data = first.encode("GIF", optimize_frames=True, **options)
+    with PillowImage.open(BytesIO(data)) as image:
+        image.seek(1)
+        assert image.tile[0][1] == (34, 19, 35, 20)
+        assert image.disposal_method == 3
+        image.seek(2)
+        assert image.tile[0][1] == (0, 0, 64, 48)
+    with Image.decode(data, lazy=True) as image:
+        for i, frame in enumerate(ImageSequence.all_frames(baseline)):
+            image.seek(i)
+            assert image.convert("RGBA").tobytes() == frame.convert("RGBA").tobytes()
+            assert image.info["disposal"] == frame.info["disposal"]
+            assert image.info["duration"] == frame.info["duration"]
+
+
+@pytest.mark.parametrize("format", ["GIF", "PNG"])
+def test_shared_palette_stability_transparency_and_interoperability(format: str) -> None:
+    first = Image.new("RGBA", (12, 8), (255, 0, 0, 255))
+    second = first.copy()
+    first.putpixel((0, 0), (10, 20, 30, 25))
+    second.putpixel((1, 1), (0, 0, 255, 255))
+    second.putpixel((11, 7), (255, 0, 0, 0))
+    with pytest.raises(ValueError, match="alpha_threshold"):
+        ImageSequence.shared_palette([first, second], 3)
+    with pytest.raises(ValueError, match="room for both"):
+        ImageSequence.shared_palette([first, second], 1, alpha_threshold=128)
+    indexed = ImageSequence.shared_palette([first, second], 3, alpha_threshold=128)
+    assert indexed[0].getpalette("RGBA") == indexed[1].getpalette("RGBA")
+    assert indexed[0].getpixel((3, 3)) == indexed[1].getpixel((3, 3))
+    assert indexed[0].getpixel((0, 0)) == indexed[1].getpixel((11, 7)) == 0
+    assert indexed[0].convert("RGBA").getpixel((3, 3)) == (255, 0, 0, 255)
+    assert indexed[1].convert("RGBA").getpixel((1, 1)) == (0, 0, 255, 255)
+    data = first.encode(format, save_all=True, append_images=[second], shared_palette=3, alpha_threshold=128, optimize_frames=True, duration=[20, 30])
+    for opener in (Image.open, PillowImage.open):
+        with opener(BytesIO(data)) as image:
+            for i, frame in enumerate(indexed):
+                image.seek(i)
+                assert image.convert("RGBA").tobytes() == frame.convert("RGBA").tobytes()
+    assert first.getpixel((0, 0)) == (10, 20, 30, 25)
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_sequence_edits_preserve_playback_and_positions(lazy: bool) -> None:
+    fallback = Image.new("RGBA", (9, 7), "red")
+    frames = [Image.new("RGBA", fallback.size, color) for color in ("green", "blue")]
+    source = Image.decode(fallback.encode("PNG", save_all=True, append_images=frames, default_image=True, duration=[40, 60]), lazy=lazy)
+    source.seek(2)
+    trimmed = ImageSequence.trim(source, -1)
+    assert len(trimmed) == 1
+    assert trimmed[0].getpixel((0, 0)) == (0, 0, 255, 255)
+    assert not {"default_image", "blend", "disposal"} & trimmed[0].info.keys()
+    joined = ImageSequence.concatenate(trimmed, source)
+    retimed = ImageSequence.retime(joined, 2)
+    assert [frame.info["duration"] for frame in retimed] == [30, 20, 30]
+    data = retimed[0].encode("PNG", save_all=True, append_images=retimed[1:], optimize_frames=True)
+    assert [frame.info["duration"] for frame in ImageSequence.all_frames(Image.decode(data))] == [30, 20, 30]
+    with pytest.raises(ValueError, match="matching"):
+        ImageSequence.concatenate(source, Image.new("RGBA", (1, 1)))
+    with pytest.raises(ValueError, match="at least one"):
+        ImageSequence.trim(source, 0, 0)
+    with pytest.raises(ValueError, match="finite and positive"):
+        ImageSequence.retime(source, float("nan"))
+    assert source.tell() == 2
+    assert source.info["duration"] == 60
+
+
 @pytest.mark.parametrize("first_mode,second_mode", [("RGB", "LA"), ("P", "L"), ("P", "LA"), ("RGB", "P"), ("L", "PA")])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("transparent_palette", [False, True])

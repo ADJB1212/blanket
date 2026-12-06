@@ -60,8 +60,8 @@ def test_encoding_query_validation_and_aliases(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_encoding_animation_options() -> None:
-    assert features.encoding_capabilities("PNG").animation_options == ("save_all", "append_images", "duration", "loop", "disposal", "blend", "default_image")
-    assert features.encoding_capabilities("GIF").animation_options == ("save_all", "append_images", "duration", "loop", "disposal")
+    assert features.encoding_capabilities("PNG").animation_options == ("save_all", "append_images", "duration", "loop", "disposal", "blend", "default_image", "optimize_frames", "shared_palette", "alpha_threshold")
+    assert features.encoding_capabilities("GIF").animation_options == ("save_all", "append_images", "duration", "loop", "disposal", "optimize_frames", "shared_palette", "alpha_threshold")
     assert features.encoding_capabilities("WEBP").animation_options == ("save_all", "append_images", "duration", "loop")
     assert features.encoding_capabilities("PDF").multipage
     assert not features.encoding_capabilities("PDF").animation_options

@@ -3399,6 +3399,12 @@ class Image:
         PDF accepts a finite positive scalar ``dpi`` (default 72), which sets
         page size in inches without resampling pixels and applies to every page.
 
+        With ``save_all=True``, GIF and APNG accept ``optimize_frames=True``
+        to reduce frame rectangles while preserving playback and timing.
+        Set ``shared_palette`` to a color count from 1 through 256 to use one
+        palette across 8-bit frames. Partial alpha requires ``alpha_threshold``
+        from 1 through 255. Alpha values below the threshold become transparent.
+
         Pass a ``LosslessImageCompressor`` or ``LossyImageCompressor`` to
         ``compressor`` to optimize this save.
         Omitting it (or passing None) uses the normal encoder settings.
@@ -3491,7 +3497,7 @@ class Image:
             raise ValueError("compression optimization is not supported for SVG tracing")
         if output_format == "JPEG" and (self.width == 0 or self.height == 0):
             raise ValueError("cannot write empty image as JPEG")
-        if {"save_all", "append_images", "duration", "loop", "disposal", "blend", "default_image"} & options.keys():
+        if {"save_all", "append_images", "duration", "loop", "disposal", "blend", "default_image", "optimize_frames", "shared_palette", "alpha_threshold"} & options.keys():
             from ._sequence import save_sequence
 
             encoded = save_sequence(self, fp, output_format, options, compressor)

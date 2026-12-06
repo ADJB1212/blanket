@@ -45,19 +45,63 @@ fn is_opaque(py: Python<'_>, image: &Image, has_transparency_key: bool) -> PyRes
     Ok(true)
 }
 
+fn area(bounds: Bounds) -> usize {
+    (bounds.2 - bounds.0) * (bounds.3 - bounds.1)
+}
+
+fn plan_source_frames(
+    py: Python<'_>, images: &[PyRef<'_, Image>], durations: &[f64], start: usize, choose_disposal: bool,
+) -> PyResult<Vec<PlannedFrame>> {
+    let mut records = Vec::with_capacity(images.len() - start);
+    let mut base = start;
+    let delta =
+        |a: usize, b: usize| Ok::<_, PyErr>(blanket_composite::chops::_difference_bbox(py, &images[a], &images[b], None)?.unwrap_or((0, 0, 1, 1)));
+    let mut bounds = None;
+    for (i, &duration) in durations.iter().enumerate().skip(start) {
+        let mut disposal = 0;
+        let mut next_bounds = None;
+        if i + 1 < images.len() {
+            let keep = delta(i + 1, i)?;
+            next_bounds = Some(keep);
+            if choose_disposal && i > start && area(keep) > 1 {
+                let restore = delta(i + 1, base)?;
+                if area(restore) < area(keep) {
+                    disposal = 2;
+                    next_bounds = Some(restore);
+                }
+            }
+        }
+        records.push((i, bounds, duration, disposal, 0));
+        if disposal == 0 {
+            base = i;
+        }
+        bounds = next_bounds;
+    }
+    Ok(records)
+}
+
 #[pyfunction]
 pub(crate) fn _png_frame_plan(
     py: Python<'_>, images: Vec<PyRef<'_, Image>>, durations: Vec<f64>, disposals: Vec<u8>, blends: Vec<u8>,
-    transparencies: Vec<Option<Bound<'_, PyAny>>>, default_image: bool, duration_known: bool,
+    transparencies: Vec<Option<Bound<'_, PyAny>>>, default_image: bool, duration_known: bool, optimize: bool, choose_disposal: bool,
 ) -> PyResult<FramePlan> {
     let start = usize::from(default_image);
     if images.len() <= start || [durations.len(), disposals.len(), blends.len(), transparencies.len()].iter().any(|&n| n != images.len()) {
         return Err(PyValueError::new_err("invalid frame arrays"));
     }
-    if images.iter().any(|image| image.bit_depth() != 8) {
-        return Err(PyValueError::new_err("APNG delta planning requires 8-bit frames"));
-    }
     let canvas = images.iter().fold((0, 0), |(w, h), image| (w.max(image.width()), h.max(image.height())));
+    if optimize
+        && images
+            .iter()
+            .all(|image| image.size() == canvas && image.pixel_mode() == images[0].pixel_mode() && image.bit_depth() == images[0].bit_depth())
+        && disposals.iter().chain(&blends).all(|&value| value == 0)
+    {
+        return Ok((canvas, plan_source_frames(py, &images, &durations, start, choose_disposal)?));
+    }
+    if images.iter().any(|image| image.bit_depth() != 8) {
+        let records = (start..images.len()).map(|i| (i, None, durations[i], disposals[i], blends[i])).collect();
+        return Ok((canvas, records));
+    }
     let mut records: Vec<PlannedFrame> = Vec::new();
     let mut comparison_base: Option<(usize, Option<Bounds>)> = None;
     for (position, frame) in images.iter().enumerate().skip(start) {
@@ -85,6 +129,7 @@ pub(crate) fn _png_frame_plan(
                 bbox = blanket_composite::chops::_difference_bbox(py, &current, &comparison, clear)?;
             }
             if bbox.is_none()
+                && !optimize
                 && duration_known
                 && disposal == 0
                 && let Some((_, _, previous_duration, 0, previous_blend)) = records.last_mut()
@@ -93,6 +138,9 @@ pub(crate) fn _png_frame_plan(
             {
                 *previous_duration += duration;
                 continue;
+            }
+            if bbox.is_none() && optimize {
+                bbox = Some((0, 0, 1, 1));
             }
         }
         // PREVIOUS leaves the pre-frame canvas intact, even across consecutive frames.

@@ -362,12 +362,12 @@ pub fn _open_sequence(
 }
 
 #[pyfunction]
-#[pyo3(signature = (images, format, durations, disposals, blends, loop_count, default_image, quality, compress_level, lossless, regions=None, pdf_dpi=72.0, output=None, metadata_exif=None, metadata_xmp=None, icc_profile=None, metadata_chunks=Vec::new()))]
+#[pyo3(signature = (images, format, durations, disposals, blends, loop_count, default_image, quality, compress_level, lossless, regions=None, pdf_dpi=72.0, output=None, metadata_exif=None, metadata_xmp=None, icc_profile=None, metadata_chunks=Vec::new(), optimize_frames=false, choose_disposal=false))]
 pub fn _encode_sequence(
     py: Python<'_>, images: Vec<PyRef<'_, Image>>, format: &str, durations: Vec<f64>, disposals: Vec<u8>, blends: Vec<u8>, loop_count: Option<u32>,
     default_image: bool, quality: u8, compress_level: u8, lossless: bool, regions: Option<AnimationRegions>, pdf_dpi: f64,
     output: Option<Bound<'_, PyAny>>, metadata_exif: Option<&[u8]>, metadata_xmp: Option<&[u8]>, icc_profile: Option<&[u8]>,
-    metadata_chunks: Vec<crate::metadata::PngChunk>,
+    metadata_chunks: Vec<crate::metadata::PngChunk>, optimize_frames: bool, choose_disposal: bool,
 ) -> PyResult<Option<Py<PyBytes>>> {
     use blanket_codec_common::{Frame, Sequence, validate_frame_budget};
     let format = ImageFormat::parse(format)?;
@@ -396,6 +396,12 @@ pub fn _encode_sequence(
             matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba)
         } else {
             image.pixel_mode() == PixelMode::Rgba
+                || (format == ImageFormat::Gif
+                    && image.pixel_mode() == PixelMode::L
+                    && image
+                        .palette()
+                        .as_ref()
+                        .is_some_and(|(mode, entries)| matches!(mode, PixelMode::Rgb | PixelMode::Rgba) && !entries.is_empty()))
         };
         if !valid_mode || (format != ImageFormat::Png && image.bit_depth() != 8) {
             return Err(CodecErrorKind::Unsupported.into_pyerr(
@@ -450,7 +456,15 @@ pub fn _encode_sequence(
     let options = SaveOptions { quality, compress_level, lossless, ..Default::default() };
     let encoded = py
         .detach(|| match format {
-            ImageFormat::Gif => blanket_codec_gif::encode_sequence(&sequence),
+            ImageFormat::Gif => {
+                use blanket_codec_gif::SequenceDelta;
+                let delta = match (optimize_frames, choose_disposal) {
+                    (false, _) => SequenceDelta::Disabled,
+                    (true, false) => SequenceDelta::PreserveDisposal,
+                    (true, true) => SequenceDelta::Automatic,
+                };
+                blanket_codec_gif::encode_sequence_with_delta(&sequence, delta)
+            }
             ImageFormat::Webp => blanket_codec_webp::encode_sequence(&sequence, options),
             ImageFormat::Png => {
                 if sequence.frames.len() == 1 && !default_image {
