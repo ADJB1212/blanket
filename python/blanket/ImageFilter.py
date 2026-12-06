@@ -45,7 +45,79 @@ if TYPE_CHECKING:
 
 
 from . import Image
-from ._blanket import filter_blur, filter_canny, filter_distance_field, filter_gradients, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_distance_field, filter_gradients, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+
+
+def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
+    """Smooth local variations while preserving edges with large color differences.
+
+    Args:
+        image: Nonempty L, LA, RGB, RGBA, or I;16 variant image.
+        radius: Half-width of the square window in pixels, from 0 to 32.
+            A radius of zero returns a copy.
+        range_sigma: Finite positive standard deviation in normalized color units.
+            Color distance uses grayscale intensity or Euclidean RGB distance
+            after scaling samples by the maximum for their bit depth.
+        spatial_sigma: Finite positive standard deviation in pixels.
+            Defaults to the larger of one pixel and half the radius.
+        border: ``clamp`` repeats the closest pixel, ``reflect`` mirrors with
+            repeated edge pixels, and ``wrap`` tiles the image.
+
+    The result keeps the current frame's mode, dimensions, bit depth, and
+    metadata. Explicit alpha samples are copied and hidden colors participate
+    in filtering. Convert color-key transparency to an alpha channel first
+    to preserve its coverage.
+
+    Examples:
+        ```python
+        from blanket import ImageFilter
+
+        smoothed = ImageFilter.bilateral(image, radius=3, range_sigma=0.08)
+        ```
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    image.load()
+    result = Image.Image(filter_bilateral(image._native, radius, range_sigma, spatial_sigma, border))
+    result.info.update(image._metadata_info())
+    return result
+
+
+def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: float = 2.0) -> Image.Image:
+    """Adjust local contrast with contrast-limited adaptive histogram equalization.
+
+    Args:
+        image: Nonempty L, LA, RGB, RGBA, or I;16 variant image.
+        tiles: Grid of ``(columns, rows)`` with 1 to 64 tiles per axis.
+            Counts are capped at the image dimensions.
+        clip_limit: Finite nonnegative multiplier of the mean histogram bin count.
+            Positive limits clip at a minimum of one count per bin before evenly
+            redistributing the excess. Zero disables clipping.
+
+    Each tile builds a 256-bin cumulative histogram of grayscale intensity or
+    RGB value (the largest channel). Tile mappings blend bilinearly between
+    tile centers. A tile with constant intensity or value uses an identity
+    mapping. Wide samples interpolate within each histogram bin. RGB channels
+    scale together to the new value, and black maps to neutral gray when lifted.
+
+    The result keeps the current frame's mode, dimensions, bit depth, and
+    metadata. Explicit alpha samples are copied and hidden colors participate
+    in filtering. Convert color-key transparency to an alpha channel first
+    to preserve its coverage.
+
+    Examples:
+        ```python
+        from blanket import ImageFilter
+
+        adjusted = ImageFilter.clahe(image, tiles=(4, 6), clip_limit=2.0)
+        ```
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    image.load()
+    result = Image.Image(filter_clahe(image._native, tiles, clip_limit))
+    result.info.update(image._metadata_info())
+    return result
 
 
 def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: float | None = None) -> Image.Image:

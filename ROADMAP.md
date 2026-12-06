@@ -437,10 +437,10 @@ with new processing semantics exposed explicitly.
 
 #### Filtering and Restoration
 
-- [ ] **Edge-preserving smoothing** — bilateral or guided filters with explicit
-      radius, range, and boundary behavior
-- [ ] **Local contrast adjustment** — adaptive histogram equalization with
-      configurable tiles and contrast limits
+- [x] **Edge-preserving smoothing** — `ImageFilter.bilateral` provides Gaussian
+      spatial and range weights with configurable radius and border behavior.
+- [x] **Local contrast adjustment** — `ImageFilter.clahe` provides contrast-limited
+      adaptive histogram equalization with a configurable tile grid and clip limit.
 - [x] **Edge detection** — `ImageFilter.sobel` and `scharr` return signed float
       gradients; `canny` returns binary masks with normalized thresholds,
       Gaussian smoothing, nonmaximum suppression, and connected hysteresis

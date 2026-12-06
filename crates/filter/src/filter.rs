@@ -12,6 +12,7 @@ use pyo3::prelude::*;
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::distance::register(module)?;
     crate::edges::register(module)?;
+    crate::restoration::register(module)?;
     module.add_function(wrap_pyfunction!(filter_kernel, module)?)?;
     module.add_function(wrap_pyfunction!(filter_rank, module)?)?;
     module.add_function(wrap_pyfunction!(filter_mode, module)?)?;
