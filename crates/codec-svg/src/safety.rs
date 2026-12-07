@@ -453,18 +453,16 @@ fn parse_inner(input: &[u8], budget: &mut Budget, depth: usize) -> Result<Docume
             return Err(Error::Unsupported("paint reference"));
         }
     }
-    let options = usvg::Options {
-        dpi: budget.options.dpi,
-        resources_dir: None,
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_string: Box::new(|_, _| None),
-            resolve_data: Box::new(move |_, data, _| {
+    let options = usvg::Options { dpi: budget.options.dpi, resources_dir: None, ..usvg::Options::default() };
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _, _| None),
+            resolve_data: Box::new(move |_, data, _, _| {
                 resources.iter().find(|(bytes, _)| bytes.as_slice() == data.as_slice()).map(|(_, kind)| kind.clone())
             }),
         },
-        ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_xmltree(&xml, &options).map_err(|_| Error::Corrupt("SVG tree"))?;
+    let tree = usvg::Tree::from_xmltree(&xml, &options, &resolvers).map_err(|_| Error::Corrupt("SVG tree"))?;
     let scale_x = f64::from(width) / f64::from(tree.size().width());
     let scale_y = f64::from(height) / f64::from(tree.size().height());
     // Nested SVG rendering uses the parent's canvas, regardless of intrinsic size.

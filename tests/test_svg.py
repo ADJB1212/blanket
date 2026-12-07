@@ -156,7 +156,7 @@ def test_inspection_and_diagnostics() -> None:
     assert Image.decode(SVG).get_format_mimetype() == "image/svg+xml"
     assert Image.registered_extensions()[".svg"] == "SVG"
     assert features.check("svg") and "svg" in features.get_supported()
-    assert features.version("svg") == "resvg 0.50.0"
+    assert features.version("svg") == "resvg 0.51.0"
     capabilities = features.encoding_capabilities("SVG")
     assert capabilities is not None
     assert ("RGBA", (8,)) in capabilities.mode_depths
