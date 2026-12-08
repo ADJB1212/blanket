@@ -1,0 +1,218 @@
+//! Subpixel paths from gradients and sampled scalar fields.
+
+mod corners;
+
+use std::collections::HashMap;
+
+use blanket_core::buffers::reserved;
+use blanket_core::{Image, PixelMode};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+use crate::edges::{self, CannyResponse};
+
+type Point = (f64, f64);
+type Polylines = Vec<Vec<Point>>;
+
+pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(filter_edge_paths, module)?)?;
+    module.add_function(wrap_pyfunction!(filter_isolines, module)?)?;
+    module.add_function(wrap_pyfunction!(corners::filter_corners, module)?)?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Link {
+    target: usize,
+    segment: usize,
+}
+
+struct Vertex {
+    point: Point,
+    links: Vec<Link>,
+}
+
+#[derive(Default)]
+struct Graph {
+    vertices: Vec<Vertex>,
+    segments: usize,
+}
+
+impl Graph {
+    fn vertex(&mut self, point: Point) -> usize {
+        let index = self.vertices.len();
+        self.vertices.push(Vertex { point, links: Vec::new() });
+        index
+    }
+
+    fn connect(&mut self, a: usize, b: usize) {
+        self.vertices[a].links.push(Link { target: b, segment: self.segments });
+        self.vertices[b].links.push(Link { target: a, segment: self.segments });
+        self.segments += 1;
+    }
+
+    fn trace(&self, start: usize, mut next: Link, visited: &mut [bool]) -> Vec<Point> {
+        let mut path = vec![self.vertices[start].point];
+        while !visited[next.segment] {
+            visited[next.segment] = true;
+            let vertex = &self.vertices[next.target];
+            path.push(vertex.point);
+            let [a, b] = vertex.links.as_slice() else {
+                break;
+            };
+            next = if a.segment == next.segment { *b } else { *a };
+        }
+        path
+    }
+
+    fn paths(self) -> Polylines {
+        let mut visited = vec![false; self.segments];
+        let mut paths = Vec::new();
+        // Trace open paths from endpoints and junctions before tracing cycles.
+        for cycles in [false, true] {
+            for (index, vertex) in self.vertices.iter().enumerate() {
+                if (vertex.links.len() == 2) != cycles {
+                    continue;
+                }
+                if vertex.links.is_empty() {
+                    paths.push(vec![vertex.point]);
+                }
+                for &link in &vertex.links {
+                    if !visited[link.segment] {
+                        paths.push(self.trace(index, link, &mut visited));
+                    }
+                }
+            }
+        }
+        paths
+    }
+}
+
+fn peak_offset(before: f64, center: f64, after: f64) -> f64 {
+    let curvature = (before - center) + (after - center);
+    if curvature < 0.0 { (0.5 * (before - after) / curvature).clamp(-0.5, 0.5) } else { 0.0 }
+}
+
+fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
+    let mut graph = Graph::default();
+    let mut vertices = HashMap::new();
+    for (index, &edge) in response.mask.iter().enumerate() {
+        if edge == 0 {
+            continue;
+        }
+        let (x, y) = (index % width, index / width);
+        let (dx, dy) = edges::suppression_direction(response.gx[index], response.gy[index]);
+        let step = (dy * width as isize + dx) as usize;
+        let magnitude = |i: usize| f64::from(response.magnitude[i]);
+        let shift = peak_offset(magnitude(index - step), magnitude(index), magnitude(index + step));
+        let vertex = graph.vertex((x as f64 + shift * dx as f64, y as f64 + shift * dy as f64));
+        vertices.insert(index, vertex);
+
+        let above = index - width;
+        for neighbor in [index - 1, above, above - 1, above + 1] {
+            if let Some(&other) = vertices.get(&neighbor) {
+                // An orthogonal connection takes precedence over a diagonal shortcut.
+                let diagonal_shortcut =
+                    (neighbor == above - 1 || neighbor == above + 1) && (response.mask[above] != 0 || response.mask[neighbor + width] != 0);
+                if !diagonal_shortcut {
+                    graph.connect(vertex, other);
+                }
+            }
+        }
+    }
+    graph.paths()
+}
+
+#[pyfunction]
+fn filter_edge_paths(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Polylines> {
+    edges::validate_canny(low, high, sigma)?;
+    py.detach(|| {
+        let width = image.width() as usize;
+        let source = edges::luminance(image)?;
+        let response = edges::canny(source, width, image.height() as usize, low, high, sigma as f32)?;
+        Ok(edge_paths(&response, width))
+    })
+}
+
+fn scalar_field(image: &Image) -> PyResult<Vec<f32>> {
+    if image.width() == 0 || image.height() == 0 {
+        return Err(PyValueError::new_err("isolines require a nonempty image"));
+    }
+    if !matches!(image.pixel_mode(), PixelMode::F | PixelMode::One) {
+        return edges::luminance(image);
+    }
+    let source = image.raw_data()?;
+    if image.pixel_mode() == PixelMode::One {
+        let mut field = reserved(source.len())?;
+        field.extend(source.iter().map(|&value| f32::from(u8::from(value != 0))));
+        return Ok(field);
+    }
+    let samples = source.as_chunks::<4>().0;
+    let mut field = reserved(samples.len())?;
+    for &sample in samples {
+        let value = f32::from_le_bytes(sample);
+        if !value.is_finite() {
+            return Err(PyValueError::new_err("isolines require finite scalar samples"));
+        }
+        field.push(value);
+    }
+    Ok(field)
+}
+
+fn isolines(field: &[f32], width: usize, height: usize, level: f64) -> Polylines {
+    let mut graph = Graph::default();
+    let mut vertices = HashMap::new();
+    for y in 0..height - 1 {
+        for x in 0..width - 1 {
+            let index = y * width + x;
+            let indices = [index, index + 1, index + width + 1, index + width];
+            let values = indices.map(|i| f64::from(field[i]) - level);
+            let high = values.map(|value| value >= 0.0);
+            if high.iter().all(|&value| value == high[0]) {
+                continue;
+            }
+            let mut crossings = [0; 4];
+            let mut count = 0;
+            for (a, b, vertical) in [(0, 1, false), (1, 2, true), (3, 2, false), (0, 3, true)] {
+                if high[a] == high[b] {
+                    continue;
+                }
+                let start = indices[a];
+                crossings[count] = *vertices.entry((start, vertical)).or_insert_with(|| {
+                    let t = values[a] / (values[a] - values[b]);
+                    let origin = ((start % width) as f64, (start / width) as f64);
+                    let point = if vertical { (origin.0, origin.1 + t) } else { (origin.0 + t, origin.1) };
+                    graph.vertex(point)
+                });
+                count += 1;
+            }
+            if count == 2 {
+                graph.connect(crossings[0], crossings[1]);
+            } else if values[0] * values[2] >= values[1] * values[3] {
+                // The bilinear saddle connects the top-left and bottom-right regions.
+                graph.connect(crossings[0], crossings[1]);
+                graph.connect(crossings[2], crossings[3]);
+            } else {
+                graph.connect(crossings[0], crossings[3]);
+                graph.connect(crossings[1], crossings[2]);
+            }
+        }
+    }
+    let mut paths = graph.paths();
+    for path in &mut paths {
+        path.dedup();
+    }
+    paths.retain(|path| path.len() > 1);
+    paths
+}
+
+#[pyfunction]
+fn filter_isolines(py: Python<'_>, image: &Image, level: f64) -> PyResult<Polylines> {
+    if !level.is_finite() {
+        return Err(PyValueError::new_err("level must be finite"));
+    }
+    py.detach(|| {
+        let field = scalar_field(image)?;
+        Ok(isolines(&field, image.width() as usize, image.height() as usize, level))
+    })
+}

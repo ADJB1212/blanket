@@ -74,6 +74,8 @@ runtime is missing. See setup and diagnostics in the
 - **Quality scoring.** Native SSIM, MS-SSIM, and SSIMULACRA2 through
   `ImageMetrics`, preserving integer sample depth. Use
   `ImageMetrics.focus_measure` to rank frames by local sharpness.
+- **Extract image geometry.** Trace Canny edges and marching-squares
+  isolines, or locate Harris and FAST-9 corners at subpixel coordinates.
 - **Find the near-duplicates.** `ImageHash` provides average, difference,
   perceptual, color-distribution, and crop-resistant local-texture hashes with
   hexadecimal serialization and Hamming distance. Use

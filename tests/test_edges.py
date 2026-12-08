@@ -7,7 +7,129 @@ from io import BytesIO
 import pytest
 from helpers import image_buffer
 
-from blanket import Image, ImageFilter
+from blanket import Image, ImageFilter, ImagePath
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_edge_paths_refine_a_step_and_retain_only_detected_edges(vertical):
+    image = Image.new("L", (17, 17))
+    image.paste(255, (0, 8, 17, 17) if vertical else (8, 0, 17, 17))
+    (line,) = ImageFilter.edge_paths(image, 0.5, 0.5, sigma=0)
+    assert isinstance(line, ImagePath.Path)
+    assert list(line) == ([(float(x), 7.5) for x in range(1, 16)] if vertical else [(7.5, float(y)) for y in range(1, 16)])
+    assert ImageFilter.edge_paths(image, 0.51, 0.51, sigma=0) == []
+
+
+def test_edge_paths_close_a_rectangular_outline():
+    image = Image.new("L", (27, 25))
+    image.paste(255, (7, 8, 19, 18))
+    (outline,) = ImageFilter.edge_paths(image, sigma=0)
+    assert outline[0] == outline[-1]
+    assert len(outline) == len(set(outline)) + 1
+    assert outline.getbbox() == (6.5, 7.5, 18.5, 17.5)
+
+
+def test_isolines_interpolate_signed_float_fields_and_leave_open_ends():
+    image = Image.frombytes("F", (4, 3), struct.pack("<12f", *([-2, -1, 3, 7] * 3)))
+    (line,) = ImageFilter.isolines(image, 0)
+    assert isinstance(line, ImagePath.Path)
+    assert list(line) == [(1.25, 0), (1.25, 1), (1.25, 2)]
+
+
+def test_isolines_preserve_closed_loops_and_distinct_components():
+    image = Image.new("1", (8, 5))
+    image.putpixel((2, 2), 1)
+    image.putpixel((5, 2), 1)
+    contours = ImageFilter.isolines(image)
+    assert len(contours) == 2
+    for x, path in zip((2, 5), contours, strict=True):
+        assert len(path) == 5
+        assert path[0] == path[-1]
+        assert set(path) == {(x - 0.5, 2), (x + 0.5, 2), (x, 1.5), (x, 2.5)}
+    assert ImageFilter.isolines(image, 1) == []
+
+
+@pytest.mark.parametrize("diagonal,expected", [(0.5, {"TL", "BR"}), (1, {"TR", "BL"}), (2, {"TR", "BL"})])
+def test_isolines_resolve_saddles_using_the_bilinear_decider(diagonal, expected):
+    image = Image.frombytes("F", (2, 2), struct.pack("<4f", 1, -1, -1, diagonal))
+
+    def side(point):
+        x, y = point
+        return "T" if y == 0 else "B" if y == 1 else "L" if x == 0 else "R"
+
+    assert {"".join(sorted(map(side, path), key="TBLR".index)) for path in ImageFilter.isolines(image, 0)} == expected
+
+
+def test_isolines_keep_high_depth_and_ignore_alpha():
+    values = [sample for gray in (2047, 2049, 2047, 2049) for sample in (gray, gray, gray, 0)]
+    image = Image.frombytes("RGBA", (2, 2), struct.pack("<16H", *values), bit_depth=12)
+    (line,) = ImageFilter.isolines(image, 0.5)
+    assert len(line) == 2
+    assert line[0] == pytest.approx((0.25, 0), abs=0.001)
+    assert line[1] == pytest.approx((0.25, 1), abs=0.001)
+
+
+def test_harris_locates_subpixel_corners_and_rejects_straight_edges():
+    image = Image.new("L", (27, 25))
+    image.paste(255, (7, 8, 19, 18))
+    points = ImageFilter.corners(image)
+    assert isinstance(points, ImagePath.Path)
+    assert len(points) == 4
+    for (x, y), (expected_x, expected_y) in zip(sorted(points), [(7, 8), (7, 17), (18, 8), (18, 17)], strict=True):
+        assert abs(x - expected_x) < 1
+        assert abs(y - expected_y) < 1
+        assert not x.is_integer() and not y.is_integer()
+    image.paste(255, (7, 0, 27, 25))
+    assert len(ImageFilter.corners(image)) == 0
+
+
+@pytest.mark.parametrize("bright", [False, True])
+def test_fast_needs_nine_contiguous_samples_and_wraps_the_ring(bright):
+    image = Image.new("F", (7, 7), 0.5)
+    ring = [(0, 3), (0, 2), (1, 1), (2, 0), (3, 0), (4, 0), (5, 1), (6, 2), (6, 3)]
+    for point in ring[:-1]:
+        image.putpixel(point, 0.75 if bright else 0.25)
+    assert len(ImageFilter.corners(image, method="fast", threshold=0.24)) == 0
+    image.putpixel(ring[-1], 0.75 if bright else 0.25)
+    assert list(ImageFilter.corners(image, method="fast", threshold=0.24)) == [(3, 3)]
+    assert len(ImageFilter.corners(image, method="fast", threshold=0.25)) == 0
+
+
+def test_fast_refines_corner_peaks_beyond_the_integer_grid():
+    image = Image.new("L", (27, 25))
+    image.paste(255, (7, 8, 19, 18))
+    points = ImageFilter.corners(image, method="fast")
+    assert len(points) == 4
+    quadrants = {(x > 13, y > 13) for x, y in points}
+    assert len(quadrants) == 4
+    assert all(not x.is_integer() or not y.is_integer() for x, y in points)
+
+
+def test_subpixel_features_use_the_current_frame_and_validate_options():
+    blank = Image.new("L", (17, 17))
+    square = blank.copy()
+    square.paste(255, (5, 5, 12, 12))
+    stream = image_buffer(blank, "PNG", save_all=True, append_images=[square])
+    image = Image.open(stream, lazy=True)
+    image.seek(1)
+    before = image.tobytes(), image.info.copy()
+    for operation in (ImageFilter.edge_paths, ImageFilter.isolines, ImageFilter.corners):
+        assert len(operation(image)) > 0
+        assert len(operation(blank)) == 0
+        assert image.tell() == 1
+        assert (image.tobytes(), image.info) == before
+        with pytest.raises(TypeError, match="Blanket Image"):
+            operation(None)
+    with pytest.raises(ValueError, match="level must be finite"):
+        ImageFilter.isolines(image, math.nan)
+    with pytest.raises(ValueError, match="finite scalar samples"):
+        ImageFilter.isolines(Image.new("F", (2, 2), math.inf))
+    with pytest.raises(ValueError, match="method"):
+        ImageFilter.corners(image, method="unknown")
+    with pytest.raises(ValueError, match="threshold"):
+        ImageFilter.corners(image, threshold=-1)
+    with pytest.raises(ValueError, match="sigma"):
+        ImageFilter.edge_paths(image, sigma=math.inf)
 
 
 @pytest.mark.parametrize("operator,outer,middle,scale", [(ImageFilter.sobel, 1, 2, 8), (ImageFilter.scharr, 3, 10, 32)])

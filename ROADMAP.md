@@ -598,8 +598,9 @@ with new processing semantics exposed explicitly.
 - [ ] **Homography estimation and image stitching** — match features or dense
       patches to estimate projective warps and blend overlapping panoramas with
       feathering or seam masks
-- [ ] **Subpixel contour and corner extraction** — extract edges, Harris/FAST
-      corners, and marching-squares isolines as `ImagePath.Path` polylines
+- [x] **Subpixel contour and corner extraction** — `ImageFilter.edge_paths`,
+      `corners`, and `isolines` return Canny polylines, Harris/FAST-9 corner
+      points, and marching-squares isolines as `ImagePath.Path` objects
 
 #### Text Layout Details
 

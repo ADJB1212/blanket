@@ -36,7 +36,7 @@ fn luminance_u8<const C: usize>(source: &[u8], output: &mut Vec<f32>) -> usize {
     blocks * 16
 }
 
-fn luminance(image: &Image) -> PyResult<Vec<f32>> {
+pub(super) fn luminance(image: &Image) -> PyResult<Vec<f32>> {
     let mode = image.pixel_mode();
     if image.width() == 0 || image.height() == 0 {
         return Err(PyValueError::new_err("edge detection requires a nonempty image"));
@@ -97,7 +97,7 @@ fn luminance(image: &Image) -> PyResult<Vec<f32>> {
     Ok(output)
 }
 
-fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height: usize, weights: (f32, f32)) -> PyResult<(Vec<f32>, Vec<f32>)> {
+pub(super) fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height: usize, weights: (f32, f32)) -> PyResult<(Vec<f32>, Vec<f32>)> {
     let (outer, middle) = weights;
     let scale = 2.0 * (2.0 * outer + middle);
     let mut gx = zeros(source.len())?;
@@ -234,7 +234,27 @@ fn hysteresis(thinned: &[f32], width: usize, height: usize, low: f64, high: f64)
     Ok(output)
 }
 
-fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, high: f64, sigma: f32) -> PyResult<Vec<u8>> {
+pub(super) struct CannyResponse {
+    pub mask: Vec<u8>,
+    pub magnitude: Vec<f32>,
+    pub gx: Vec<f32>,
+    pub gy: Vec<f32>,
+}
+
+pub(super) fn suppression_direction(gx: f32, gy: f32) -> (isize, isize) {
+    let angle = gy.atan2(gx).to_degrees().rem_euclid(180.0);
+    if !(22.5..157.5).contains(&angle) {
+        (1, 0)
+    } else if angle < 67.5 {
+        (1, 1)
+    } else if angle < 112.5 {
+        (0, 1)
+    } else {
+        (-1, 1)
+    }
+}
+
+pub(super) fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, high: f64, sigma: f32) -> PyResult<CannyResponse> {
     let source = smooth(source, width, height, sigma)?;
     let (gx, gy) = gradients::<true>(&source, width, height, (1.0, 2.0))?;
     let mut magnitude = reserved(gx.len())?;
@@ -243,36 +263,34 @@ fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, high: f64, sig
     for y in 1..height.saturating_sub(1) {
         for x in 1..width.saturating_sub(1) {
             let i = y * width + x;
-            let angle = gy[i].atan2(gx[i]).to_degrees().rem_euclid(180.0);
-            let offset = if !(22.5..157.5).contains(&angle) {
-                1
-            } else if angle < 67.5 {
-                width + 1
-            } else if angle < 112.5 {
-                width
-            } else {
-                width - 1
-            };
+            let (dx, dy) = suppression_direction(gx[i], gy[i]);
+            let offset = (dy * width as isize + dx) as usize;
             if magnitude[i] > magnitude[i - offset] && magnitude[i] >= magnitude[i + offset] {
                 thinned[i] = magnitude[i];
             }
         }
     }
-    hysteresis(&thinned, width, height, low, high)
+    let mask = hysteresis(&thinned, width, height, low, high)?;
+    Ok(CannyResponse { mask, magnitude, gx, gy })
 }
 
-#[pyfunction]
-fn filter_canny(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Image> {
+pub(super) fn validate_canny(low: f64, high: f64, sigma: f64) -> PyResult<()> {
     if !low.is_finite() || !high.is_finite() || !(0.0..=high).contains(&low) || high > 1.0 {
         return Err(PyValueError::new_err("thresholds must satisfy 0 <= low <= high <= 1 and be finite"));
     }
     if !sigma.is_finite() || !(0.0..=32.0).contains(&sigma) {
         return Err(PyValueError::new_err("sigma must be finite and in [0, 32]"));
     }
+    Ok(())
+}
+
+#[pyfunction]
+fn filter_canny(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Image> {
+    validate_canny(low, high, sigma)?;
     py.detach(|| {
         let source = luminance(image)?;
-        let pixels = canny(source, image.width() as usize, image.height() as usize, low, high, sigma as f32)?;
-        Image::from_pixels(image.width(), image.height(), PixelMode::L, pixels, None)
+        let response = canny(source, image.width() as usize, image.height() as usize, low, high, sigma as f32)?;
+        Image::from_pixels(image.width(), image.height(), PixelMode::L, response.mask, None)
     })
 }
 

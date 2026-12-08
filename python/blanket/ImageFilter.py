@@ -44,8 +44,8 @@ if TYPE_CHECKING:
         def reshape(self, size: int, /) -> Self: ...
 
 
-from . import Image
-from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_distance_field, filter_gradients, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+from . import Image, ImagePath
+from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_corners, filter_distance_field, filter_edge_paths, filter_gradients, filter_isolines, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
@@ -270,6 +270,85 @@ def canny(image: Image.Image, low_threshold: float = 0.1, high_threshold: float 
     result = Image.Image(filter_canny(image._native, low_threshold, high_threshold, sigma))
     result.info.update(image._metadata_info())
     return result
+
+
+def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: float = 0.2, *, sigma: float = 1.0) -> list[ImagePath.Path]:
+    """Trace Canny edges as subpixel polylines in current-frame coordinates.
+
+    Refine each retained pixel by fitting a parabola to the gradient magnitude
+    along the same direction used by Canny's nonmaximum suppression. Split
+    paths at junctions and omit diagonal shortcuts where an orthogonal edge
+    already connects the pixels. Closed paths repeat their first vertex.
+    Isolated edge pixels produce one-vertex paths.
+
+    Args:
+        image: Nonempty image in one of the modes supported by ``canny``.
+        low_threshold: Weak-edge threshold in normalized gradient units.
+        high_threshold: Strong-edge threshold, with 0 <= low <= high <= 1.
+        sigma: Gaussian standard deviation in pixels, from 0 to 32.
+
+    Returns:
+        Polylines with pixel centers at integer coordinates, x right and y down.
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    return [ImagePath.Path(points) for points in filter_edge_paths(image._native, low_threshold, high_threshold, sigma)]
+
+
+def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
+    """Trace connected constant-level curves with marching squares.
+
+    Interpolate crossing positions along grid edges between pixel centers.
+    Samples equal to the level are classified with higher samples. Resolve
+    saddle cells with the bilinear asymptotic decider. At an exact saddle
+    tie, the top-left and bottom-right regions connect through the cell.
+    Closed paths repeat their first vertex. Curves ending at the image
+    boundary stay open.
+
+    Args:
+        image: Nonempty bilevel image, finite scalar ``F`` image, or a mode
+            supported by ``sobel``. Bilevel samples are 0 or 1, scalar ``F``
+            keeps its sample values, and other modes use normalized luminance.
+        level: Finite contour level in the resulting sample units.
+
+    Returns:
+        Polylines with pixel centers at integer coordinates, x right and y down.
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    return [ImagePath.Path(points) for points in filter_isolines(image._native, level)]
+
+
+def corners(image: Image.Image, *, method: str = "harris", threshold: float | None = None) -> ImagePath.Path:
+    """Return subpixel Harris or FAST-9 corner points in order of response strength.
+
+    Harris uses normalized Sobel gradients and a 3x3 structure tensor with
+    k = 0.04. FAST uses a radius-three ring and looks for nine consecutive
+    samples strictly brighter or darker than the center by the threshold.
+    Both apply 3x3 nonmaximum suppression, preferring the earlier pixel in
+    row-major order on ties, and refine each axis with a local parabolic fit
+    where neighboring response samples are available.
+
+    Args:
+        image: Nonempty image in one of the modes supported by ``sobel``.
+        method: "harris" or "fast".
+        threshold: Finite value in [0, 1]. For Harris it is an inclusive
+            fraction of the peak positive response (default 0.01). For FAST
+            it is a normalized intensity difference (default 0.15).
+
+    Returns:
+        A path containing independent points, strongest first. Pixel centers
+        have integer coordinates, with x right and y down.
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    if not isinstance(method, str):
+        raise TypeError("method must be a string")
+    if method not in ("harris", "fast"):
+        raise ValueError("method must be 'harris' or 'fast'")
+    if threshold is None:
+        threshold = 0.01 if method == "harris" else 0.15
+    return ImagePath.Path(filter_corners(image._native, method, threshold))
 
 
 class Filter(ABC):
