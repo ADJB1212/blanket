@@ -6,7 +6,6 @@ use std::simd::num::SimdUint;
 use std::simd::{Select, Simd};
 
 use blanket_codec_common::codec_error;
-use blanket_codec_image::color_type;
 use blanket_core::progress::Progress;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -395,9 +394,14 @@ pub fn encode_gif(image: &Image, pixels: &[u8]) -> PyResult<Vec<u8>> {
         let frame = gif::Frame { width: image.width() as u16, height: image.height() as u16, buffer, ..gif::Frame::default() };
         gif::Encoder::new(&mut output, frame.width, frame.height, &palette).map_err(codec_error)?.write_frame(&frame).map_err(codec_error)?;
     } else {
-        image::codecs::gif::GifEncoder::new(&mut output)
-            .encode(pixels, image.width(), image.height(), color_type(image.pixel_mode()).map_err(codec_error)?)
-            .map_err(codec_error)?;
+        let (width, height) = (image.width() as u16, image.height() as u16);
+        let mut frame = match image.pixel_mode() {
+            PixelMode::Rgb => gif::Frame::from_rgb(width, height, pixels),
+            PixelMode::Rgba => gif::Frame::from_rgba(width, height, &mut pixels.to_vec()),
+            mode => return Err(codec_error(format!("cannot write mode {} as GIF", mode.as_str()))),
+        };
+        frame.dispose = gif::DisposalMethod::Background;
+        gif::Encoder::new(&mut output, width, height, &[]).map_err(codec_error)?.write_frame(&frame).map_err(codec_error)?;
     }
 
     Ok(output)

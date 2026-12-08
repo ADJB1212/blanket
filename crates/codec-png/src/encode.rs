@@ -132,10 +132,6 @@ pub(super) fn encode_to(image: &Image, pixels: &[u8], level: u8, output: impl Wr
     if stride == 0 || image.height() == 0 {
         return Err(codec_error("cannot encode empty PNG"));
     }
-    let row_bytes = stride + 1;
-    let rows = (4 * 1024 * 1024 / row_bytes).max(1).min(image.height() as usize);
-    let mut filtered = vec![0; row_bytes * rows];
-    let zero = vec![0; stride];
     let mut encoder = png::Encoder::new(output, image.width(), image.height());
     encoder.set_color(match image.pixel_mode() {
         PixelMode::One | PixelMode::L => png::ColorType::Grayscale,
@@ -145,6 +141,16 @@ pub(super) fn encode_to(image: &Image, pixels: &[u8], level: u8, output: impl Wr
         _ => unreachable!("validated PNG mode"),
     });
     encoder.set_depth(png::BitDepth::Eight);
+    if level == 0 {
+        encoder.set_compression(png::Compression::NoCompression);
+        encoder.set_filter(png::Filter::Adaptive);
+        return encoder.write_header().map_err(codec_error)?.write_image_data(pixels).map_err(codec_error);
+    }
+
+    let row_bytes = stride + 1;
+    let rows = (4 * 1024 * 1024 / row_bytes).max(1).min(image.height() as usize);
+    let mut filtered = vec![0; row_bytes * rows];
+    let zero = vec![0; stride];
     encoder.validate_sequence(false);
     let mut writer = encoder.write_header().map_err(codec_error)?;
     let sink = BufWriter::with_capacity((1024 * 1024).min(pixels.len().saturating_add(1024)), IdatWriter(&mut writer));
@@ -239,8 +245,14 @@ mod tests {
                     .collect();
                 let image = Image::from_pixels(size.0, size.1, mode, pixels, None).unwrap();
                 let pixels = image.pixel_data().unwrap();
-                let actual = encode(&image, pixels, 1).unwrap();
                 let mut reference = Vec::new();
+                PngEncoder::new_with_quality(&mut reference, CompressionType::Level(0), FilterType::Adaptive)
+                    .write_image(pixels, size.0, size.1, blanket_codec_image::color_type(mode).unwrap())
+                    .unwrap();
+                assert_eq!(crate::encode_png(&image, pixels, 0).unwrap(), reference);
+
+                let actual = encode(&image, pixels, 1).unwrap();
+                reference.clear();
                 PngEncoder::new_with_quality(&mut reference, CompressionType::Level(1), FilterType::Adaptive)
                     .write_image(pixels, size.0, size.1, blanket_codec_image::color_type(mode).unwrap())
                     .unwrap();

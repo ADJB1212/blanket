@@ -10,12 +10,10 @@ publish = false
 
 [dependencies]
 blanket-convert-kernels.workspace = true
-gif = { version = "0.14", default-features = false, features = ["std"] }
+gif = { version = "0.14", default-features = false, features = ["color_quant", "std"] }
 blanket-core.workspace = true
 pyo3.workspace = true
 blanket-codec-common.workspace = true
-blanket-codec-image.workspace = true
-image = { version = "0.25", default-features = false, features = ["gif"] }
 
 [lib]
 doctest = false

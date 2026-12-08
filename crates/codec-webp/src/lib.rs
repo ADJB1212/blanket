@@ -4,10 +4,8 @@ use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 use blanket_codec_common::{DecodeError, SaveOptions, codec_error, validate_dimensions};
-use blanket_codec_image::decode_rust_image;
 use blanket_core::parallel::deterministic;
 use blanket_core::{Image, PixelMode};
-use image::ImageFormat as RustFormat;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -77,7 +75,25 @@ fn decode_with_size(data: &[u8], size: Option<(u32, u32)>) -> Result<Image, Deco
         if size.is_some() {
             return Err("scaled decoding is unsupported for animated WebP".into());
         }
-        return decode_rust_image(data, RustFormat::WebP, "WEBP");
+        check_decode_limits(data, features.width, features.height)?;
+        let (mut decoder, info) = AnimDecoder::new(data)?;
+        let blends = features.has_alpha && decoder.first_frame_blends()?;
+        let (pixels, _) = decoder.next_frame()?;
+        let (mode, pixels) = if features.has_alpha {
+            let mut pixels = pixels.to_vec();
+            if blends {
+                // Frame zero blends onto transparent black. libwebp skips that blend.
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    if pixel[3] == 0 {
+                        *pixel = [0; 4];
+                    }
+                }
+            }
+            (PixelMode::Rgba, pixels)
+        } else {
+            (PixelMode::Rgb, pixels.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect())
+        };
+        return Image::from_pixels(info.canvas_width, info.canvas_height, mode, pixels, Some("WEBP".into())).map_err(DecodeError::with_source);
     }
     check_decode_limits(data, features.width, features.height)?;
     let (width, height) = size.unwrap_or((features.width, features.height));
@@ -296,6 +312,22 @@ impl<'a> AnimDecoder<'a> {
     fn has_more_frames(&self) -> bool {
         // SAFETY: the decoder is live.
         unsafe { libwebp_sys::WebPAnimDecoderHasMoreFrames(self.ptr.as_ptr()) != 0 }
+    }
+
+    fn first_frame_blends(&self) -> Result<bool, DecodeError> {
+        let mut frame = MaybeUninit::<libwebp_sys::WebPIterator>::zeroed();
+        // SAFETY: the demuxer belongs to the live decoder. A successful call
+        // initializes the iterator, which is released before the demuxer.
+        unsafe {
+            let demuxer = libwebp_sys::WebPAnimDecoderGetDemuxer(self.ptr.as_ptr());
+            if libwebp_sys::WebPDemuxGetFrame(demuxer, 1, frame.as_mut_ptr()) == 0 {
+                return Err("invalid WebP animation frame".into());
+            }
+            let mut frame = frame.assume_init();
+            let blends = frame.blend_method == libwebp_sys::WebPMuxAnimBlend::WEBP_MUX_BLEND;
+            libwebp_sys::WebPDemuxReleaseIterator(&raw mut frame);
+            Ok(blends)
+        }
     }
 
     fn next_frame(&mut self) -> Result<(&[u8], i32), DecodeError> {
@@ -521,7 +553,38 @@ pub fn encode_sequence(sequence: &blanket_codec_common::Sequence<impl Borrow<Ima
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
+
+    fn reference_pixels(encoded: &[u8]) -> Vec<u8> {
+        let mut decoder = image_webp::WebPDecoder::new(Cursor::new(encoded)).unwrap();
+        let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+        decoder.read_image(&mut pixels).unwrap();
+        pixels
+    }
+
+    #[test]
+    fn single_image_decode_preserves_animated_webp_first_frame() {
+        use blanket_codec_common::{Frame, Sequence};
+
+        for mode in [PixelMode::Rgb, PixelMode::Rgba] {
+            let make_frame = |color: [u8; 4]| Frame {
+                image: Image::from_pixels(17, 15, mode, color[..mode.channels()].repeat(17 * 15), None).unwrap(),
+                duration: Some(100.0),
+                disposal: 0,
+                blend: 0,
+            };
+            let sequence = Sequence { frames: vec![make_frame([255, 0, 0, 127]), make_frame([0, 0, 255, 255])], ..Default::default() };
+            let encoded = encode_sequence(&sequence, SaveOptions { lossless: true, ..Default::default() }).unwrap();
+            assert!(features(&encoded).unwrap().has_animation);
+            let image = decode_webp(&encoded).unwrap();
+            assert_eq!(image.pixel_mode(), mode);
+            assert_eq!(image.size(), (17, 15));
+            assert_eq!(image.raw_data().unwrap(), reference_pixels(&encoded));
+            assert!(decode_scaled(&encoded, (8, 7)).is_err());
+        }
+    }
 
     #[test]
     fn rgba_encoding_accepts_unaligned_pixels() {
@@ -586,8 +649,7 @@ mod tests {
                     let reference = encode_webp(&rgb_image, rgb_image.pixel_data().unwrap(), options).unwrap();
                     let encoded = encode_webp(&image, pixels, options).unwrap();
                     assert_eq!(encoded, reference);
-                    let decoded = decode_rust_image(&encoded, RustFormat::WebP, "WEBP").unwrap();
-                    assert_eq!(decode_webp(&encoded).unwrap().raw_data().unwrap(), decoded.raw_data().unwrap());
+                    assert_eq!(decode_webp(&encoded).unwrap().raw_data().unwrap(), reference_pixels(&encoded));
                 }
             }
         }

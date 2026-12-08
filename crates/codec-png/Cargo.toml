@@ -13,10 +13,12 @@ blanket-convert-kernels.workspace = true
 blanket-core.workspace = true
 pyo3.workspace = true
 blanket-codec-common.workspace = true
-blanket-codec-image.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
 png.workspace = true
 flate2.workspace = true
+
+[dev-dependencies]
+blanket-codec-image.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lib]
 doctest = false

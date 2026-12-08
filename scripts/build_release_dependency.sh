@@ -11,16 +11,16 @@ if [[ $RUNNER_OS == macOS ]]; then
 fi
 case "$RUNNER_ARCH" in
 X64)
-	export CFLAGS="${CFLAGS:-} -O3 -march=x86-64 -mtune=generic"
-	export CXXFLAGS="${CXXFLAGS:-} -O3 -march=x86-64 -mtune=generic"
+	export CFLAGS="${CFLAGS:-} -O3"
+	export CXXFLAGS="${CXXFLAGS:-} -O3"
 	;;
 ARM64)
 	if [[ $RUNNER_OS == macOS ]]; then
-		export CFLAGS="${CFLAGS:-} -O3 -arch arm64 -mcpu=apple-m1"
-		export CXXFLAGS="${CXXFLAGS:-} -O3 -arch arm64 -mcpu=apple-m1"
+		export CFLAGS="${CFLAGS:-} -O3"
+		export CXXFLAGS="${CXXFLAGS:-} -O3"
 	else
-		export CFLAGS="${CFLAGS:-} -O3 -march=armv8-a"
-		export CXXFLAGS="${CXXFLAGS:-} -O3 -march=armv8-a"
+		export CFLAGS="${CFLAGS:-} -O3"
+		export CXXFLAGS="${CXXFLAGS:-} -O3"
 	fi
 	;;
 esac
@@ -99,8 +99,6 @@ dav1d)
 	meson setup "$source_dir/build" "$source_dir" \
 		-Denable_tools=false -Denable_tests=false -Denable_docs=false \
 		--prefix="$prefix" --libdir=lib --buildtype=release --default-library=shared
-	ninja -C "$source_dir/build" install
-	exit 0
 	;;
 aom)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
@@ -173,8 +171,14 @@ libjxl)
 	;;
 esac
 
-cmake --build "$source_dir/build" --parallel
-cmake --install "$source_dir/build" --strip
+if [[ $name == dav1d ]]; then
+	ninja -C "$source_dir/build" install
+else
+	cmake --build "$source_dir/build" --parallel
+	cmake --install "$source_dir/build" --strip
+fi
+find "$prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) -exec llvm-strip --strip-debug {} +
+
 if [[ $name == libheif ]]; then
 	if [[ $RUNNER_OS == macOS ]]; then
 		dependencies=$(otool -L "$prefix/lib/libheif.dylib")

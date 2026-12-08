@@ -6,11 +6,8 @@ mod encode;
 pub mod stream;
 
 use blanket_codec_common::{DecodeError, SaveOptions, codec_error, decode_checkpoint, validate_dimensions};
-use blanket_codec_image::color_type;
 use blanket_core::progress::Progress;
 use blanket_core::{Image, PixelMode};
-use image::ImageEncoder;
-use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -99,24 +96,12 @@ fn decode_bilevel_png(data: &[u8], progress: &Progress) -> Result<Option<Image>,
 
 pub fn encode_png(image: &Image, pixels: &[u8], compress_level: u8) -> PyResult<Vec<u8>> {
     validate_encode_input(image, pixels)?;
-    if compress_level != 0 {
-        return encode::encode(image, pixels, compress_level);
-    }
-    let mut output = Vec::new();
-    PngEncoder::new_with_quality(&mut output, CompressionType::Level(compress_level), FilterType::Adaptive)
-        .write_image(pixels, image.width(), image.height(), color_type(image.pixel_mode()).map_err(codec_error)?)
-        .map_err(codec_error)?;
-    Ok(output)
+    encode::encode(image, pixels, compress_level)
 }
 
 pub fn encode_png_to(image: &Image, pixels: &[u8], compress_level: u8, output: impl Write) -> PyResult<()> {
     validate_encode_input(image, pixels)?;
-    if compress_level != 0 {
-        return encode::encode_to(image, pixels, compress_level, output);
-    }
-    PngEncoder::new_with_quality(output, CompressionType::Level(compress_level), FilterType::Adaptive)
-        .write_image(pixels, image.width(), image.height(), color_type(image.pixel_mode()).map_err(codec_error)?)
-        .map_err(codec_error)
+    encode::encode_to(image, pixels, compress_level, output)
 }
 
 fn validate_encode_input(image: &Image, pixels: &[u8]) -> PyResult<()> {

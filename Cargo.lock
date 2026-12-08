@@ -305,11 +305,9 @@ name = "blanket-codec-gif"
 version = "0.7.0"
 dependencies = [
  "blanket-codec-common",
- "blanket-codec-image",
  "blanket-convert-kernels",
  "blanket-core",
  "gif",
- "image",
  "pyo3",
 ]
 
@@ -431,9 +429,8 @@ name = "blanket-codec-webp"
 version = "0.7.0"
 dependencies = [
  "blanket-codec-common",
- "blanket-codec-image",
  "blanket-core",
- "image",
+ "image-webp",
  "libwebp-sys",
  "pkg-config",
  "pyo3",
@@ -1256,11 +1253,8 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
- "color_quant",
  "dav1d",
  "exr",
- "gif",
- "image-webp",
  "moxcms",
  "mp4parse",
  "num-traits",
