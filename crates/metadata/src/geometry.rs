@@ -3,33 +3,18 @@
 use pyo3::prelude::*;
 
 use super::iptc::jpeg_segments;
+use super::isobmff::take_box;
 use super::tiff::{Tiff, invalid, slice};
 
 type Rect = (f64, f64, f64, f64);
 type Geometry = (Option<Rect>, Option<f64>, Option<&'static str>);
 type BoxValue<'a> = (&'a [u8], &'a [u8]);
 
-fn boxes(data: &[u8]) -> PyResult<Vec<BoxValue<'_>>> {
+fn boxes(mut data: &[u8]) -> PyResult<Vec<BoxValue<'_>>> {
     let mut result = Vec::new();
-    let mut pos = 0;
-    while pos < data.len() {
-        let header = slice(data, pos, 8)?;
-        let mut length = u64::from(u32::from_be_bytes(header[..4].try_into().expect("four bytes")));
-        let kind = &header[4..8];
-        let mut header_size = 8;
-        if length == 1 {
-            length = u64::from_be_bytes(slice(data, pos + 8, 8)?.try_into().expect("eight bytes"));
-            header_size = 16;
-        } else if length == 0 {
-            length = (data.len() - pos) as u64;
-        }
-        let length = usize::try_from(length).map_err(|_| invalid("geometry box size overflow"))?;
-        if length < header_size {
-            return Err(invalid("invalid geometry box size"));
-        }
-        let value = slice(data, pos, length)?;
-        result.push((kind, &value[header_size..]));
-        pos += length;
+    while !data.is_empty() {
+        let (kind, value) = take_box(&mut data)?;
+        result.push((kind.as_slice(), value));
     }
     Ok(result)
 }

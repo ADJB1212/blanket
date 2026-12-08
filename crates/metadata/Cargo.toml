@@ -13,6 +13,7 @@ blanket-codec-common.workspace = true
 blanket-codec-png.workspace = true
 blanket-codec-heif.workspace = true
 blanket-codec-jxl.workspace = true
+minicbor = { version = "2.3", default-features = false, features = ["std"] }
 pyo3.workspace = true
 crc32fast = { version = "1", default-features = false, features = ["std", "nightly"] }
 flate2.workspace = true

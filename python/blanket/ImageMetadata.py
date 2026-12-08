@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO, Literal
 
 from . import Image
-from ._blanket import _container_previews, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
+from ._blanket import _container_previews, _get_c2pa, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
 from ._capture import GPS, get_capture_time, get_gps, set_capture_time, set_gps
 from ._exif import exif_source, read_metadata
 from ._ifd import Exif
@@ -28,10 +28,15 @@ from .PngImagePlugin import PngInfo
 
 __all__ = [
     "GPS",
+    "C2PAAssertion",
+    "C2PAManifest",
+    "C2PASigner",
+    "ContentCredentials",
     "EmbeddedPreview",
     "ImageGeometry",
     "MetadataPolicy",
     "Resolution",
+    "get_c2pa",
     "get_capture_time",
     "get_geometry",
     "get_gps",
@@ -351,6 +356,71 @@ def write_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], x
     """
     raw = _sidecar_packet(_bytes(xmp, "xmp"), policy)
     return Path(_write_xmp_sidecar(os.fsdecode(fp), raw or b""))
+
+
+@dataclass(frozen=True, slots=True)
+class C2PASigner:
+    """COSE algorithm identifier and DER certificate chain, with the signer first."""
+
+    algorithm: int | None
+    certificate_chain: tuple[bytes, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class C2PAAssertion:
+    """A JUMBF label, 16-byte type UUID, and ordered (FourCC, payload) pairs."""
+
+    label: str
+    content_type: bytes
+    contents: tuple[tuple[bytes, bytes], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class C2PAManifest:
+    """A standard, update, timestamp, or compressed manifest.
+
+    Compressed manifests expose their Brotli payload in ``compressed``.
+    """
+
+    label: str
+    kind: str
+    signer: C2PASigner | None
+    assertions: tuple[C2PAAssertion, ...]
+    compressed: bytes | None
+
+
+@dataclass(frozen=True, slots=True)
+class ContentCredentials:
+    """The active manifest label and embedded manifests in store order."""
+
+    active_manifest: str
+    manifests: tuple[C2PAManifest, ...]
+
+
+def get_c2pa(fp: _File) -> ContentCredentials | None:
+    """Inspect embedded Content Credentials in JPEG, PNG, WebP, HEIF, or AVIF.
+
+    Reads paths or binary streams and restores seekable stream positions.
+    Returns None when no embedded store is present. The report contains
+    unverified metadata, with assertion payloads in their original encodings.
+    Compressed manifests expose their original Brotli bytes. Each store is
+    limited to 64 MiB.
+
+    Raises:
+        OSError: The source cannot be read or identified.
+        ValueError: The format is unsupported or a container or credential structure is malformed.
+    """
+    report = _get_c2pa(read_bytes(fp, restore_position=True))
+    if report is None:
+        return None
+    active, manifests = report
+    return ContentCredentials(
+        active,
+        tuple(
+            C2PAManifest(label, kind, C2PASigner(signer[0], tuple(signer[1])) if signer is not None else None, tuple(C2PAAssertion(name, uuid, tuple(contents)) for name, uuid, contents in assertions), compressed)
+            for label, kind, signer, assertions, compressed in manifests
+        ),
+    )
 
 
 def get_geometry(fp: _File) -> ImageGeometry:

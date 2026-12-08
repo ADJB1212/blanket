@@ -631,9 +631,10 @@ with new processing semantics exposed explicitly.
       metadata policy as embedded XMP
 - [x] **Clean aperture and pixel aspect** — report TIFF, JPEG, and HEIF
       aperture boxes and pixel aspect without applying them
-- [ ] **C2PA Content Credentials inspection** — parse and report JUMBF/C2PA
-      manifest presence, signer metadata, and assertions in JPEG, PNG, WebP, and
-      HEIF without modifying signed payloads
+- [x] **C2PA Content Credentials inspection** — `ImageMetadata.get_c2pa`
+      reports embedded manifests, signer certificate chains, and encoded
+      assertions in JPEG, PNG, WebP, and HEIF without modifying the source.
+      Compressed manifests are reported with their original Brotli payload.
 - [ ] **Steganographic and LSB diagnostics** — bit-plane visualization and
       explicit LSB payload inspection/embedding for provenance testing
 - [ ] **Privacy redaction presets** — pixelate, blur, or solid-fill sensitive

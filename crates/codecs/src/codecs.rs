@@ -264,6 +264,12 @@ pub fn _decode_region(
 }
 
 #[pyfunction]
+pub fn _get_c2pa<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Option<crate::metadata::C2PAReport<'py>>> {
+    let format = input_format(data, None)?;
+    crate::metadata::inspect_c2pa(py, data, format.as_str())
+}
+
+#[pyfunction]
 pub fn _inspect(py: Python<'_>, data: &[u8], formats: Option<Vec<String>>) -> PyResult<Inspection> {
     let format = input_format(data, formats)?;
     if format == ImageFormat::Svg {

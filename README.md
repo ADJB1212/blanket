@@ -117,6 +117,10 @@ settings and limits, see the
 JPEG saves keep EXIF and ICC profiles. Pass `xmp=image.info.get("xmp")` if
 you want XMP to come along. Retention rules and pixel-preserving edits are
 in the [metadata guide](https://adjb1212.github.io/blanket-docs/metadata/).
+Use `ImageMetadata.get_c2pa("photo.jpg")` to inspect embedded Content
+Credentials in JPEG, PNG, WebP, HEIF, and AVIF. The report includes the active
+manifest label, COSE algorithm, signer certificate chain, and encoded
+assertions. Inspection is read-only and reports unverified metadata.
 
 ## Deterministic execution
 

@@ -9,15 +9,18 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
+mod c2pa;
 mod capture;
 mod geometry;
 mod hdr;
 mod iptc;
+mod isobmff;
 mod orientation;
 mod resolution;
 mod rewrite;
 mod sidecar;
 mod tiff;
+pub use c2pa::{C2PAReport, inspect_c2pa};
 pub use capture::{_get_capture_time, _get_gps, _set_capture_time, _set_gps};
 pub use geometry::_get_geometry;
 pub use hdr::{_decode_hdr, _encode_hdr};
