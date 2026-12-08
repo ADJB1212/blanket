@@ -1,8 +1,9 @@
-//! Full-reference perceptual quality scores for normalized SDR samples.
+//! Image quality and focus scores for normalized SDR samples.
 
 use std::simd::Simd;
 use std::simd::num::SimdFloat;
 
+use blanket_core::buffers::reserved;
 use blanket_core::parallel::with_rayon_worker_limit;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -17,6 +18,7 @@ const WEIGHTS: [f64; 5] = [0.0448, 0.2856, 0.3001, 0.2363, 0.1333];
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(image_metric, module)?)?;
+    module.add_function(wrap_pyfunction!(image_focus_measure, module)?)?;
     Ok(())
 }
 
@@ -42,36 +44,71 @@ pub(super) fn validate_mode(image: &Image) -> PyResult<()> {
     Ok(())
 }
 
-fn normalized(image: &Image, data: &[u8]) -> PyResult<Vec<[f64; 3]>> {
+fn normalized<'a>(image: &Image, data: &'a [u8]) -> impl Iterator<Item = PyResult<[f64; 3]>> + use<'a> {
     let mode = image.pixel_mode();
     let sample_bytes = if mode.is_float() { 4 } else { usize::from(image.bit_depth().div_ceil(8)) };
     let channels = mode.channels();
     let colors = if channels < 3 { 1 } else { 3 };
     let maximum = if mode.is_float() { 1.0 } else { ((1_u32 << image.bit_depth()) - 1) as f64 };
-    data.chunks_exact(channels * sample_bytes)
-        .map(|pixel| {
-            let mut rgb = [0.0; 3];
-            for (c, value) in rgb.iter_mut().enumerate().take(colors) {
-                let sample = &pixel[c * sample_bytes..(c + 1) * sample_bytes];
-                *value = if mode.is_float() {
-                    f64::from(f32::from_le_bytes(sample.try_into().unwrap()))
-                } else if sample_bytes == 1 {
-                    f64::from(sample[0]) / maximum
-                } else if mode.is_big_endian() {
-                    f64::from(u16::from_be_bytes(sample.try_into().unwrap())) / maximum
-                } else {
-                    f64::from(u16::from_le_bytes(sample.try_into().unwrap())) / maximum
-                };
-                if !value.is_finite() || !(0.0..=1.0).contains(value) {
-                    return Err(PyValueError::new_err("metric color samples must be finite and in [0, 1] after depth normalization"));
-                }
+    data.chunks_exact(channels * sample_bytes).map(move |pixel| {
+        let mut rgb = [0.0; 3];
+        for (c, value) in rgb.iter_mut().enumerate().take(colors) {
+            let sample = &pixel[c * sample_bytes..(c + 1) * sample_bytes];
+            *value = if mode.is_float() {
+                f64::from(f32::from_le_bytes(sample.try_into().unwrap()))
+            } else if sample_bytes == 1 {
+                f64::from(sample[0]) / maximum
+            } else if mode.is_big_endian() {
+                f64::from(u16::from_be_bytes(sample.try_into().unwrap())) / maximum
+            } else {
+                f64::from(u16::from_le_bytes(sample.try_into().unwrap())) / maximum
+            };
+            if !value.is_finite() || !(0.0..=1.0).contains(value) {
+                return Err(PyValueError::new_err("metric color samples must be finite and in [0, 1] after depth normalization"));
             }
-            if colors == 1 {
-                rgb = [rgb[0]; 3];
-            }
-            Ok(rgb)
-        })
-        .collect()
+        }
+        if colors == 1 {
+            rgb = [rgb[0]; 3];
+        }
+        Ok(rgb)
+    })
+}
+
+#[pyfunction]
+fn image_focus_measure(py: Python<'_>, image: &Image) -> PyResult<f64> {
+    py.detach(|| {
+        validate_mode(image)?;
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        if width < 3 || height < 3 {
+            return Err(PyValueError::new_err("focus measure requires an image at least 3x3"));
+        }
+        let mut luma = reserved(width * height)?;
+        let grayscale = image.pixel_mode().channels() < 3;
+        for rgb in normalized(image, image.raw_data()?) {
+            let [r, g, b] = rgb?;
+            luma.push(if grayscale { r } else { 0.299 * r + 0.587 * g + 0.114 * b });
+        }
+        Ok(laplacian_variance(&luma, width, height))
+    })
+}
+
+fn laplacian_variance(luma: &[f64], width: usize, height: usize) -> f64 {
+    let mut count = 0_usize;
+    let mut mean = 0.0;
+    let mut squared_deviations = 0.0;
+    for y in 1..height - 1 {
+        let [above, row, below] = std::array::from_fn(|i| &luma[(y - 1 + i) * width..(y + i) * width]);
+        for x in 1..width - 1 {
+            let center = row[x];
+            let value = (row[x - 1] - center) + (row[x + 1] - center) + (above[x] - center) + (below[x] - center);
+            // Welford's update avoids cancellation for nearly constant responses.
+            count += 1;
+            let delta = value - mean;
+            mean += delta / count as f64;
+            squared_deviations += delta * (value - mean);
+        }
+    }
+    squared_deviations / count as f64
 }
 
 fn gaussian() -> [f64; WINDOW] {
@@ -251,8 +288,8 @@ pub fn score(reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<
     validate_dimensions(reference, algorithm)?;
     let width = reference.width() as usize;
     let height = reference.height() as usize;
-    let a = normalized(reference, a)?;
-    let b = normalized(distorted, b)?;
+    let a = normalized(reference, a).collect::<PyResult<Vec<_>>>()?;
+    let b = normalized(distorted, b).collect::<PyResult<Vec<_>>>()?;
     if algorithm != "ssimulacra2" {
         return Ok(structural(a, b, width, algorithm));
     }

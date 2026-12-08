@@ -72,7 +72,8 @@ runtime is missing. See setup and diagnostics in the
   checkpoint counter. For `save()` and `encode()`, set it on the compressor.
   If tqdm is unavailable, the operation proceeds without a display.
 - **Quality scoring.** Native SSIM, MS-SSIM, and SSIMULACRA2 through
-  `ImageMetrics`, preserving integer sample depth.
+  `ImageMetrics`, preserving integer sample depth. Use
+  `ImageMetrics.focus_measure` to rank frames by local sharpness.
 - **Find the near-duplicates.** `ImageHash` provides average, difference,
   perceptual, color-distribution, and crop-resistant local-texture hashes with
   hexadecimal serialization and Hamming distance. Use

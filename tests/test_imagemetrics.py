@@ -6,10 +6,79 @@ import numpy as np
 import pytest
 from helpers import image_buffer
 
-from blanket import Image, ImageMetrics
+from blanket import Image, ImageFilter, ImageMetrics
 from blanket._blanket import image_metric
 
 METRICS = [ImageMetrics.ssim, ImageMetrics.ms_ssim, ImageMetrics.ssimulacra2]
+
+
+def test_focus_measure_uses_population_variance_of_interior() -> None:
+    source = Image.new("L", (4, 3))
+    source.putpixel((1, 1), 255)
+    source.putpixel((0, 0), 255)
+    assert ImageMetrics.focus_measure(source) == 6.25
+    assert ImageMetrics.focus_measure(Image.new("L", (3, 3), 127)) == 0
+    assert ImageMetrics.focus_measure(source.crop((0, 0, 3, 3))) == 0
+
+
+@pytest.mark.parametrize("depth", [8, 10, 12, 16, 32])
+def test_focus_measure_uses_normalized_luma_at_source_precision(depth: int) -> None:
+    rng = np.random.default_rng(21)
+    shape = (17, 23, 4)
+    if depth == 32:
+        pixels = rng.random(shape, dtype=np.float32)
+        colors = pixels[..., :3].astype(float)
+        pixels[..., 3] = np.nan
+        image = Image.fromarray(pixels)
+    else:
+        maximum = (1 << depth) - 1
+        pixels = rng.integers(0, maximum + 1, shape, dtype=np.uint8 if depth == 8 else np.uint16)
+        colors = pixels[..., :3].astype(float) / maximum
+        image = Image.fromarray(pixels, bit_depth=depth)
+    gray = colors @ np.array([0.299, 0.587, 0.114])
+    laplacian = gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:] - 4 * gray[1:-1, 1:-1]
+    assert ImageMetrics.focus_measure(image) == pytest.approx(laplacian.var(), rel=1e-12)
+
+
+def test_focus_measure_preserves_big_endian_grayscale_detail() -> None:
+    samples = np.full((3, 4), 1024, dtype=">u2")
+    samples[1, 1] += 1
+    source = Image.frombytes("I;16B", (4, 3), samples.tobytes())
+    assert ImageMetrics.focus_measure(source) == pytest.approx(6.25 / 65535**2, abs=0, rel=1e-10)
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_focus_measure_ranks_frames_and_preserves_state(lazy: bool) -> None:
+    pixels = np.random.default_rng(4).integers(0, 256, (32, 40), dtype=np.uint8)
+    sharp = Image.fromarray(pixels)
+    blurry = sharp.filter(ImageFilter.GaussianBlur(2))
+    stream = image_buffer(blurry, "PNG", save_all=True, append_images=[sharp])
+    source = Image.open(stream, lazy=lazy)
+    blurred_score = ImageMetrics.focus_measure(source)
+    source.seek(1)
+    source.info["custom"] = "keep"
+    before = source.tobytes(), source.info.copy()
+    assert blurred_score < ImageMetrics.focus_measure(source) == ImageMetrics.focus_measure(sharp)
+    assert source.tell() == 1
+    assert (source.tobytes(), source.info) == before
+    source.close()
+    with pytest.raises(ValueError, match="closed"):
+        ImageMetrics.focus_measure(source)
+
+
+def test_focus_measure_rejects_invalid_images_and_samples() -> None:
+    with pytest.raises(TypeError, match="Blanket Image"):
+        ImageMetrics.focus_measure(None)
+    with pytest.raises(ValueError, match="convert explicitly"):
+        ImageMetrics.focus_measure(Image.new("P", (3, 3)))
+    for size in ((0, 3), (3, 0), (2, 9), (9, 2)):
+        with pytest.raises(ValueError, match="at least 3x3"):
+            ImageMetrics.focus_measure(Image.new("L", size))
+    source = Image.new("F", (4, 4))
+    for value in (float("nan"), float("inf"), -0.1, 1.1):
+        source.putpixel((0, 0), value)
+        with pytest.raises(ValueError, match=r"finite.*\[0, 1\]"):
+            ImageMetrics.focus_measure(source)
 
 
 def reference_statistics(a, b):

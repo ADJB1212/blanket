@@ -1,10 +1,10 @@
-"""Native full-reference perceptual distortion metrics for SDR images.
+"""Native focus and full-reference perceptual quality metrics for SDR images.
 
-Compare current frames with matching dimensions. Supported modes are L, LA,
+Comparison metrics require current frames with matching dimensions. Supported modes are L, LA,
 RGB, RGBA (8/10/12/16-bit where available), I;16 variants, F, RGB;F, and RGBA;F.
 Integer samples are normalized by their depth; float color samples must be
-finite and in [0, 1]. Grayscale is replicated to RGB. Inputs may differ in mode
-and depth. Other modes require explicit conversion.
+finite and in [0, 1]. For comparisons, grayscale is replicated to RGB and
+inputs may differ in mode and depth. Other modes require explicit conversion.
 
 Alpha is ignored, including hidden color samples. Composite both images onto
 the same background first to score their displayed appearance. Samples are
@@ -16,9 +16,36 @@ uses XYB internally. Pixels, metadata, and frame positions are unchanged.
 from __future__ import annotations
 
 from . import Image
-from ._blanket import image_metric
+from ._blanket import image_focus_measure, image_metric
 
-__all__ = ["ms_ssim", "ssim", "ssimulacra2"]
+__all__ = ["focus_measure", "ms_ssim", "ssim", "ssimulacra2"]
+
+
+def focus_measure(image: Image.Image) -> float:
+    """Return the variance of the four-neighbor Laplacian of the current frame.
+
+    Convert normalized RGB to grayscale using weights (0.299, 0.587, 0.114).
+    Use grayscale samples directly. Compute the sum of the four orthogonal
+    neighbors minus four times the center. Take the population variance over
+    interior pixels, omitting the one-pixel border.
+
+    Higher values indicate stronger local detail. Both noise and sharper edges
+    can raise the score, so compare frames of the same scene and resolution.
+    Constant images score zero.
+
+    Args:
+        image: SDR image at least 3x3 pixels, in a supported mode.
+
+    Returns:
+        Nonnegative focus score.
+
+    Raises:
+        TypeError: The argument is not a Blanket image.
+        ValueError: The mode, dimensions, or sample values are unsupported.
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    return image_focus_measure(image._native)
 
 
 def _score(reference: Image.Image, distorted: Image.Image, algorithm: str) -> float:

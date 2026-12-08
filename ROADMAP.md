@@ -672,8 +672,8 @@ with new processing semantics exposed explicitly.
 
 - [x] **Color and crop-resistant hashes** — additional `ImageHash` algorithms
       with the same hexadecimal form and Hamming distance
-- [ ] **Focus measure** — variance of Laplacian or Tenengrad on a grayscale
-      view, for ranking frames or rejecting blurry captures
+- [x] **Focus measure** — `ImageMetrics.focus_measure` uses variance of the
+      grayscale Laplacian to rank frames or reject blurry captures
 - [x] **Hash nearest neighbors** — group or query a list of hashes by Hamming
       ball, for duplicate detection on top of the existing hash types
 - [x] **Perceptual deduplication clustering** — two-stage pipeline combining
