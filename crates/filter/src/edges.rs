@@ -1,7 +1,8 @@
 //! Normalized luminance gradients and Canny edge masks.
 
-use std::simd::Simd;
-use std::simd::num::SimdUint;
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::num::{SimdFloat, SimdUint};
+use std::simd::{Select, Simd};
 
 use blanket_core::buffers::{reserved, reserved_buffer};
 use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
@@ -254,22 +255,82 @@ pub(super) fn suppression_direction(gx: f32, gy: f32) -> (isize, isize) {
     }
 }
 
+fn suppress_at(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, i: usize) -> f32 {
+    let (dx, dy) = suppression_direction(gx[i], gy[i]);
+    let offset = (dy * width as isize + dx) as usize;
+    if magnitude[i] > magnitude[i - offset] && magnitude[i] >= magnitude[i + offset] { magnitude[i] } else { 0.0 }
+}
+
+const SUPPRESSION_LANES: usize = 8;
+type Directions = Simd<f32, SUPPRESSION_LANES>;
+
+fn suppress_block(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, i: usize) -> [f32; SUPPRESSION_LANES] {
+    const TAN_PI_OVER_8: f32 = 0.414_213_57;
+    const BOUNDARY_TOLERANCE: f32 = 1.0e-5;
+    let x = Directions::from_slice(&gx[i..]);
+    let y = Directions::from_slice(&gy[i..]);
+    let (ax, ay) = (x.abs(), y.abs());
+    let zero = Directions::splat(0.0);
+    let center = Directions::from_slice(&magnitude[i..]);
+    let horizontal_limit = ax * Directions::splat(TAN_PI_OVER_8);
+    let vertical_limit = ay * Directions::splat(TAN_PI_OVER_8);
+    let horizontal = ay.simd_lt(horizontal_limit);
+    let vertical = ax.simd_lt(vertical_limit);
+    let diagonal = !(horizontal | vertical);
+    let opposite_signs = x.simd_lt(zero) ^ y.simd_lt(zero);
+    let keep = |offset| {
+        let before = Directions::from_slice(&magnitude[i - offset..]);
+        let after = Directions::from_slice(&magnitude[i + offset..]);
+        center.simd_gt(before) & center.simd_ge(after)
+    };
+    let retained = (horizontal & keep(1))
+        | (vertical & keep(width))
+        | (diagonal & opposite_signs & keep(width - 1))
+        | (diagonal & !opposite_signs & keep(width + 1));
+    let mut output = retained.select(center, zero).to_array();
+
+    // Preserve angle rounding at bin boundaries and with subnormal gradients.
+    let scale = ax + ay;
+    let tolerance = scale * Directions::splat(BOUNDARY_TOLERANCE);
+    let ambiguous = (ay - horizontal_limit).abs().simd_le(tolerance)
+        | (ax - vertical_limit).abs().simd_le(tolerance)
+        | scale.simd_lt(Directions::splat(f32::MIN_POSITIVE / BOUNDARY_TOLERANCE));
+    let mut fallback = (ambiguous & center.simd_gt(zero)).to_bitmask();
+    while fallback != 0 {
+        let lane = fallback.trailing_zeros() as usize;
+        output[lane] = suppress_at(gx, gy, magnitude, width, i + lane);
+        fallback &= fallback - 1;
+    }
+    output
+}
+
+fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, height: usize) -> PyResult<Vec<f32>> {
+    let mut thinned = zeros(magnitude.len())?;
+    if width < 3 || height < 3 {
+        return Ok(thinned);
+    }
+    for y in 1..height - 1 {
+        let mut x = 1;
+        while VECTOR && x + SUPPRESSION_LANES < width {
+            let i = y * width + x;
+            thinned[i..i + SUPPRESSION_LANES].copy_from_slice(&suppress_block(gx, gy, magnitude, width, i));
+            x += SUPPRESSION_LANES;
+        }
+        let start = y * width + x;
+        let end = y * width + width - 1;
+        for (i, output) in (start..end).zip(&mut thinned[start..end]) {
+            *output = suppress_at(gx, gy, magnitude, width, i);
+        }
+    }
+    Ok(thinned)
+}
+
 pub(super) fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, high: f64, sigma: f32) -> PyResult<CannyResponse> {
     let source = smooth(source, width, height, sigma)?;
     let (gx, gy) = gradients::<true>(&source, width, height, (1.0, 2.0))?;
     let mut magnitude = reserved(gx.len())?;
     magnitude.extend(gx.iter().zip(&gy).map(|(&x, &y)| x.hypot(y)));
-    let mut thinned = zeros(magnitude.len())?;
-    for y in 1..height.saturating_sub(1) {
-        for x in 1..width.saturating_sub(1) {
-            let i = y * width + x;
-            let (dx, dy) = suppression_direction(gx[i], gy[i]);
-            let offset = (dy * width as isize + dx) as usize;
-            if magnitude[i] > magnitude[i - offset] && magnitude[i] >= magnitude[i + offset] {
-                thinned[i] = magnitude[i];
-            }
-        }
-    }
+    let thinned = suppress::<true>(&gx, &gy, &magnitude, width, height)?;
     let mask = hysteresis(&thinned, width, height, low, high)?;
     Ok(CannyResponse { mask, magnitude, gx, gy })
 }
@@ -297,6 +358,49 @@ fn filter_canny(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_suppression_matches_scalar_at_angle_boundaries_and_tails() {
+        for width in [1, 2, 3, 8, 9, 10, 17, 18, 33, 81] {
+            let height = 17;
+            let count = width * height;
+            for boundary in [false, true] {
+                let mut gx = vec![42.0];
+                let mut gy = vec![42.0];
+                let mut magnitude = vec![42.0];
+                for i in 0..count {
+                    let signed = |sample: f32, bit| if i & bit == 0 { sample } else { -sample };
+                    let pair = if boundary {
+                        let ratio = f32::from_bits(0.414_213_57_f32.to_bits() + (i % 17) as u32 - 8);
+                        match i % 5 {
+                            0 => (ratio, 1.0),
+                            1 => (1.0, ratio),
+                            2 => (f32::from_bits(1), f32::from_bits(3)),
+                            3 => (1.0, 0.0),
+                            _ => (0.0, 1.0),
+                        }
+                    } else {
+                        ((i * 719 % 1009) as f32 / 1009.0, (i * 313 % 1013) as f32 / 1013.0)
+                    };
+                    gx.push(signed(pair.0, 1));
+                    gy.push(signed(pair.1, 2));
+                    magnitude.push((i * 37 % 13) as f32 / 13.0);
+                }
+                gx.push(42.0);
+                gy.push(42.0);
+                magnitude.push(42.0);
+                let input = (&gx[1..=count], &gy[1..=count], &magnitude[1..=count]);
+                assert_eq!(
+                    suppress::<true>(input.0, input.1, input.2, width, height).unwrap(),
+                    suppress::<false>(input.0, input.1, input.2, width, height).unwrap(),
+                    "{width}, boundary={boundary}"
+                );
+                for buffer in [&gx, &gy, &magnitude] {
+                    assert_eq!((buffer[0], buffer[count + 1]), (42.0, 42.0));
+                }
+            }
+        }
+    }
 
     #[test]
     fn vector_gradients_match_scalar_with_unaligned_rows_and_tails() {
