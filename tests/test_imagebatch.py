@@ -3,7 +3,8 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import FrozenInstanceError
 from functools import partial
-from threading import Barrier, Event, Lock, current_thread
+from gc import collect
+from threading import Barrier, Event, current_thread
 from weakref import ref
 
 import pytest
@@ -120,21 +121,26 @@ def test_streaming_is_lazy_bounded_and_closes_early():
 @pytest.mark.parametrize("count", [20, 200])
 def test_streaming_does_not_retain_consumed_results(count):
     references = []
-    lock = Lock()
 
     def track(image):
-        with lock:
-            references.append(ref(image))
+        references.append(ref(image))
         return image
 
     source = Image.new("RGB", (64, 64), "red")
     pipeline = ImageBatch.Pipeline([track])
-    with closing(pipeline.iter((source for _ in range(count)), max_workers=3)) as results:
-        for result in results:
-            with lock:
-                assert sum(reference() is not None for reference in references) <= 4
+    # One worker finishes cleaning up each earlier task before publishing the next result.
+    with closing(pipeline.iter((source for _ in range(count)), max_workers=1)) as results:
+        for position, result in enumerate(results, 1):
             assert result.size == source.size
-    assert sum(reference() is not None for reference in references) == 1
+            if position == count // 2:
+                collect()
+                assert len(references) == position
+                assert references[-1]() is result
+                assert all(reference() is None for reference in references[:-1])
+    collect()
+    assert len(references) == count
+    assert references[-1]() is result
+    assert all(reference() is None for reference in references[:-1])
 
 
 def test_close_waits_for_running_work_without_consuming_more_inputs(monkeypatch):

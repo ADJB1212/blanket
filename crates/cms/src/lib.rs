@@ -1,5 +1,7 @@
 #![feature(portable_simd)]
 
+mod gamut;
+
 use std::borrow::Cow;
 use std::simd::Simd;
 use std::sync::Mutex;
@@ -94,20 +96,18 @@ fn swap_samples(pixels: &mut [u8], depth: u8) {
     }
 }
 
-#[pyfunction]
-fn _cms_create_profile<'py>(py: Python<'py>, space: &str, temperature: f64) -> PyResult<Bound<'py, PyBytes>> {
-    let context = ThreadContext::new();
+fn builtin_profile(context: &ThreadContext, space: &str, temperature: f64) -> PyResult<Profile<ThreadContext>> {
     let mut profile = match space {
-        "sRGB" => Profile::new_srgb_context(&context),
+        "sRGB" => Profile::new_srgb_context(context),
         "LAB" => {
             let white = if temperature == 0.0 {
                 *CIExyY::d50()
             } else {
                 lcms2::white_point_from_temp(temperature).ok_or_else(|| error("invalid color temperature"))?
             };
-            Profile::new_lab4_context(&context, &white).map_err(error)?
+            Profile::new_lab4_context(context, &white).map_err(error)?
         }
-        "XYZ" => Profile::new_xyz_context(&context),
+        "XYZ" => Profile::new_xyz_context(context),
         "Adobe RGB" | "Display P3" => {
             let p3 = space == "Display P3";
             let xy = |x, y| CIExyY { x, y, Y: 1.0 };
@@ -121,7 +121,7 @@ fn _cms_create_profile<'py>(py: Python<'py>, space: &str, temperature: f64) -> P
             } else {
                 ToneCurve::new(563.0 / 256.0)
             };
-            Profile::new_rgb_context(&context, &xy(0.3127, 0.3290), &primaries, &[&curve, &curve, &curve]).map_err(error)?
+            Profile::new_rgb_context(context, &xy(0.3127, 0.3290), &primaries, &[&curve, &curve, &curve]).map_err(error)?
         }
         _ => return Err(error("unsupported color space")),
     };
@@ -130,6 +130,13 @@ fn _cms_create_profile<'py>(py: Python<'py>, space: &str, temperature: f64) -> P
         description.set_text(space, Locale::new("en_US"));
         profile.write_tag(TagSignature::ProfileDescriptionTag, Tag::MLU(&description));
     }
+    Ok(profile)
+}
+
+#[pyfunction]
+fn _cms_create_profile<'py>(py: Python<'py>, space: &str, temperature: f64) -> PyResult<Bound<'py, PyBytes>> {
+    let context = ThreadContext::new();
+    let profile = builtin_profile(&context, space, temperature)?;
     Ok(PyBytes::new(py, &profile.icc().map_err(error)?))
 }
 
@@ -342,6 +349,7 @@ impl CmsTransform {
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    gamut::register(module)?;
     module.add_class::<CmsTransform>()?;
     module.add_function(wrap_pyfunction!(_cms_create_profile, module)?)?;
     module.add_function(wrap_pyfunction!(_cms_profile_info, module)?)?;

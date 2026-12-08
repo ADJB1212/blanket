@@ -318,3 +318,97 @@ def test_wide_transform_chunk_boundary(depth, mode, raw):
     result = ImageCms.profileToProfile(image, profile, profile)
     assert result is not None
     assert result.tobytes() == image.tobytes()
+
+
+def test_gamut_mask_uses_embedded_profile_named_targets_and_source_override():
+    image = Image.new("RGB", (6, 1))
+    image.putdata([(255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 0, 0), (255, 255, 255), (127, 127, 127)])
+    assert ImageCms.gamut_mask(image).tobytes() == bytes(6)
+    assert ImageCms.gamut_mask(image, "display-p3").tobytes() == bytes(6)
+    image.info["icc_profile"] = ImageCms.createProfile("Display P3").tobytes()
+    mask = ImageCms.gamut_mask(image)
+    assert_image_properties(mask, mode="L", size=image.size, bit_depth=8, pixels=bytes([255, 255, 255, 0, 0, 0]))
+    assert "icc_profile" not in mask.info
+    assert ImageCms.gamut_mask(image, "Display P3").tobytes() == bytes(6)
+    assert ImageCms.gamut_mask(image, source="sRGB").tobytes() == bytes(6)
+
+
+def test_gamut_mask_accepts_a_target_icc_file_and_distinguishes_in_gamut_colors(tmp_path: Path):
+    path = tmp_path / "target.icc"
+    path.write_bytes(ImageCms.createProfile("sRGB").tobytes())
+    image = Image.new("RGB", (4, 1))
+    image.putdata([(0, 255, 0), (127, 127, 127), (0, 0, 0), (255, 255, 255)])
+    assert ImageCms.gamut_mask(image, path, source="Display P3").tobytes() == bytes([255, 0, 0, 0])
+    with path.open("rb") as target:
+        assert ImageCms.gamut_mask(image, target).tobytes() == bytes(4)
+
+
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+def test_gamut_warning_preserves_wide_samples_alpha_and_source_metadata(depth):
+    maximum = (1 << depth) - 1
+    image = Image.new("RGBA", (1025, 1)).convert("RGBA", bit_depth=depth)
+    visible = (maximum, 0, 0, 17)
+    hidden = (maximum, 0, 0, 0)
+    neutral = (13, 13, 13, maximum)
+    image.putdata([visible, hidden, *([neutral] * 1022), visible])
+    p3 = ImageCms.createProfile("Display P3")
+    image.info["custom"] = "preserved"
+    original = image.tobytes()
+    mask = ImageCms.gamut_mask(image, source=p3)
+    assert mask.tobytes() == bytes([255, *([0] * 1023), 255])
+    warning = ImageCms.gamut_warning(image, source=p3, color="#0080ff")
+    marker = (0, (128 * maximum + 127) // 255, maximum, 17)
+    assert warning.getdata() == [marker, hidden, *([neutral] * 1022), marker]
+    assert (warning.mode, warning.bit_depth, warning.size) == (image.mode, depth, image.size)
+    assert warning.info == {"custom": "preserved", "icc_profile": p3.tobytes()}
+    assert image.info == {"custom": "preserved"}
+    assert image.tobytes() == original
+
+
+def test_gamut_warning_expands_color_keys_on_the_current_lazy_frame():
+    first = Image.new("RGB", (2, 1), (127, 127, 127))
+    second = Image.new("RGB", (2, 1))
+    second.putdata([(255, 0, 0), (0, 255, 0)])
+    stream = image_buffer(first, "PNG", save_all=True, append_images=[second], duration=20)
+    with Image.open(stream, lazy=True) as image:
+        image.seek(1)
+        image.info["transparency"] = (255, 0, 0)
+        assert ImageCms.gamut_mask(image, source="Display P3").tobytes() == bytes([0, 255])
+        warning = ImageCms.gamut_warning(image, source="Display P3")
+        assert warning.getdata() == [(255, 0, 0, 0), (255, 0, 255, 255)]
+        assert "transparency" not in warning.info
+        assert image.tell() == 1
+        assert image.tobytes() == second.tobytes()
+        image.seek(0)
+        assert image.tobytes() == first.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["RGB;F", "RGBA;F"])
+def test_named_gamut_checks_extended_float_values_before_clipping(mode):
+    image = Image.new(mode, (5, 1))
+    colors = [(-0.01, 0.5, 0.5), (1.01, 0.5, 0.5), (0.5, 0.5, 0.5), (1.0, 0.0, 0.0), (1.000001, 0.0, 0.0)]
+    alpha = (0.25,) if mode == "RGBA;F" else ()
+    image.putdata([(*color, *alpha) for color in colors])
+    assert ImageCms.gamut_mask(image).tobytes() == bytes([255, 255, 0, 0, 0])
+    warning = ImageCms.gamut_warning(image)
+    assert warning.mode == mode
+    assert warning.getdata() == [(1.0, 0.0, 1.0, *alpha)] * 2 + image.getdata()[2:]
+    with pytest.raises(ImageCms.PyCMSError, match=r"requires visible RGB samples in \[0, 1\]"):
+        ImageCms.gamut_mask(image, ImageCms.createProfile("sRGB"))
+
+
+def test_gamut_mask_rejects_nonfinite_visible_colors_and_invalid_profiles():
+    image = Image.new("RGBA;F", (1, 1))
+    image.putdata([(float("nan"), 0.0, 0.0, -0.0)])
+    assert ImageCms.gamut_mask(image).tobytes() == b"\0"
+    image.putdata([(float("inf"), 0.0, 0.0, 1.0)])
+    with pytest.raises(ImageCms.PyCMSError, match="must be finite"):
+        ImageCms.gamut_mask(image)
+    with pytest.raises(ImageCms.PyCMSError, match="require RGB"):
+        ImageCms.gamut_mask(Image.new("L", (1, 1)))
+    with pytest.raises(ImageCms.PyCMSError):
+        ImageCms.gamut_mask(image, BytesIO(b"invalid profile"))
+    with pytest.raises(ImageCms.PyCMSError, match="target ICC profile must describe"):
+        ImageCms.gamut_mask(image, ImageCms.createProfile("LAB"))
+    with pytest.raises(ImageCms.PyCMSError, match="warning color must be opaque"):
+        ImageCms.gamut_warning(image, color="#0000")

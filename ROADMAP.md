@@ -533,8 +533,9 @@ with new processing semantics exposed explicitly.
 - [x] **Split-toning and color wheels** — `ImageOps.color_wheels` and
       `ImageOps.split_tone` apply per-channel lift/gamma/gain and smooth
       shadow/highlight tinting in linear light on 8/10/12/16-bit RGB and RGBA
-- [ ] **Gamut warning and out-of-gamut mask** — highlight pixels that clip or
-      fall outside a target ICC profile or sRGB/Display P3 gamut
+- [x] **Gamut warning and out-of-gamut mask** — `ImageCms.gamut_warning` and
+      `ImageCms.gamut_mask` mark pixels outside sRGB, Display P3, or a target
+      ICC profile's proofing gamut
 - [ ] **Automated white-balance and exposure heuristics** — gray-world,
       white-patch, and percentile auto-levels with configurable clipping limits
 

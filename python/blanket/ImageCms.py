@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Protocol
 
 from . import Image
-from ._blanket import _cms_create_profile, _cms_profile_info, _CmsTransform
+from ._blanket import _cms_create_profile, _cms_gamut, _cms_profile_info, _CmsTransform
+from ._color import _rgb
 
 
 class PyCMSError(Exception):
@@ -188,6 +189,108 @@ def createProfile(colorSpace: str, colorTemp: float = 0) -> ImageCmsProfile:
         return ImageCmsProfile(BytesIO(_cms_create_profile(aliases.get(colorSpace, colorSpace), temperature)))
     except (ValueError, TypeError, OverflowError) as error:
         raise PyCMSError(str(error)) from error
+
+
+def gamut_mask(image: Image.Image, target: _Profile = "sRGB", *, source: _Profile | None = None) -> Image.Image:
+    """Mark out-of-gamut pixels in the current frame with a binary L mask.
+
+    Accept RGB and RGBA at 8, 10, 12, or 16 bits and RGB;F and RGBA;F.
+    With a named target, test unclipped relative-colorimetric linear RGB
+    against [0, 1], allowing 0.0001 for colorant and transform roundoff.
+    ICC targets use LittleCMS's sampled relative-colorimetric proofing check
+    and require visible samples in [0, 1]. Visible colors must be finite.
+    Pixels with zero alpha or matching an RGB color key receive zero.
+
+    Args:
+        image: Source image to inspect.
+        target: "sRGB", "Display P3", or an ICC profile object, path, or binary stream.
+        source: Override the embedded ICC profile with a built-in space name,
+            profile object, path, or stream. Untagged inputs default to sRGB.
+
+    Returns:
+        An 8-bit L image with 255 for out-of-gamut pixels and zero elsewhere.
+
+    Raises:
+        PyCMSError: An image or profile is incompatible with the gamut check.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageCms
+
+        image = Image.new("RGB", (8, 8), (255, 0, 0))
+        mask = ImageCms.gamut_mask(image, "sRGB", source="Display P3")
+        ```
+    """
+    return _gamut(image, target, source, None)
+
+
+def gamut_warning(image: Image.Image, target: _Profile = "sRGB", *, source: _Profile | None = None, color: str = "magenta") -> Image.Image:
+    """Highlight the pixels selected by gamut_mask in a copy of the current frame.
+
+    Retain the source sample depth, alpha, and metadata. Expand an RGB color
+    key to explicit alpha. An explicit source profile is embedded in the
+    result. Interpret the warning color's RGB components as sample values in
+    the source encoding. The target only controls detection.
+
+    Args:
+        image: Source image to inspect.
+        target: "sRGB", "Display P3", or an ICC profile object, path, or binary stream.
+        source: Override the embedded ICC profile with a built-in space name,
+            profile object, path, or stream. Untagged inputs default to sRGB.
+        color: An opaque CSS color used to replace marked RGB samples.
+
+    Returns:
+        A new image with the marked colors replaced and original alpha preserved.
+
+    Raises:
+        PyCMSError: An image or profile is incompatible, or the warning color is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageCms
+
+        image = Image.new("RGB", (8, 8), (255, 0, 0))
+        preview = ImageCms.gamut_warning(image, "sRGB", source="Display P3", color="cyan")
+        ```
+    """
+    try:
+        rgb = _rgb(color)
+        if len(rgb) == 4 and rgb[3] != 255:
+            raise ValueError("warning color must be opaque")
+    except (TypeError, ValueError) as error:
+        raise PyCMSError(str(error)) from error
+    return _gamut(image, target, source, rgb[:3])
+
+
+def _gamut_space(value: _Profile) -> str | None:
+    """Recognize the two named RGB gamuts before treating strings as paths."""
+    if isinstance(value, str):
+        return {"srgb": "sRGB", "display p3": "Display P3", "display-p3": "Display P3"}.get(value.casefold())
+    return None
+
+
+def _gamut(image: Image.Image, target: _Profile, source: _Profile | None, warning: tuple[int, ...] | None) -> Image.Image:
+    """Resolve profile sources and wrap the native gamut diagnostic."""
+    if not isinstance(image, Image.Image):
+        raise PyCMSError("image must be a Blanket Image")
+    try:
+        if image.mode == "RGB" and image.info.get("transparency") is not None:
+            image = image.convert("RGBA")
+        if source is None:
+            source_data = image.info.get("icc_profile")
+        else:
+            space = _gamut_space(source)
+            source_data = (createProfile(space) if space is not None else _profile(source)).tobytes()
+        target_space = _gamut_space(target)
+        target_data = _profile(target).tobytes() if target_space is None else None
+        result = Image.Image(_cms_gamut(image._native, source_data, target_space, target_data, warning))
+    except (ValueError, TypeError, OverflowError) as error:
+        raise PyCMSError(str(error)) from error
+    if warning is not None:
+        result.info.update(image._metadata_info())
+        if source is not None:
+            result.info["icc_profile"] = source_data
+    return result
 
 
 def getProfileName(profile: _Profile) -> str:
