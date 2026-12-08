@@ -8,7 +8,7 @@ import pytest
 from helpers import assert_raises, image_buffer
 from PIL import Image as PillowImage
 
-from blanket import Image, ImageHash
+from blanket import Image, ImageHash, ImageMetrics
 
 HASHERS = [ImageHash.average_hash, ImageHash.dhash, ImageHash.phash]
 
@@ -160,6 +160,89 @@ def test_group_hashes_connects_transitive_matches_in_input_order() -> None:
     assert ImageHash.group_hashes(hashes, 0) == [[0, 5], [1, 4], [2], [3], [6]]
     assert ImageHash.group_hashes(hashes, 4) == [[0, 1, 2, 3, 4, 5, 6]]
     assert ImageHash.group_hashes([], 1) == []
+
+
+def test_cluster_images_verifies_collision_and_groups_transitive_matches() -> None:
+    a, bridge, b, unrelated = (Image.new("RGB", (32, 24), (value,) * 3) for value in (80, 100, 120, 230))
+    other_size = Image.new("RGB", (24, 32), (80,) * 3)
+    assert ImageHash.phash(a) == ImageHash.phash(unrelated)
+    assert ImageMetrics.ssim(a, b) < 0.95
+    assert ImageHash.cluster_images(iter([a, unrelated, b, other_size, bridge, a]), 0) == [[0, 2, 4, 5], [1], [3]]
+
+
+def test_cluster_images_requires_both_inclusive_thresholds() -> None:
+    black, white = (Image.new("L", (32, 24), value) for value in (0, 255))
+    floor = ImageMetrics.ssim(black, white)
+    assert ImageHash.phash(black) - ImageHash.phash(white) == 1
+    assert ImageHash.cluster_images([black, white], 0, min_score=floor) == [[0], [1]]
+    assert ImageHash.cluster_images([black, white], 1, min_score=floor) == [[0, 1]]
+    assert ImageHash.cluster_images([black, white], 1, min_score=floor + 1e-6) == [[0], [1]]
+    assert ImageHash.cluster_images([black, white], 1 << 100, min_score=floor) == [[0, 1]]
+
+
+def test_cluster_images_ssimulacra2_is_symmetric() -> None:
+    raw = np.random.default_rng(8).integers(32, 192, (24, 32), dtype=np.uint8)
+    a, b = Image.fromarray(raw), Image.fromarray(raw + 25)
+    low, high = sorted((ImageMetrics.ssimulacra2(a, b), ImageMetrics.ssimulacra2(b, a)))
+    assert low < high
+    for images in ([a, b], [b, a]):
+        assert ImageHash.cluster_images(images, 64, metric="ssimulacra2", min_score=low) == [[0, 1]]
+        assert ImageHash.cluster_images(images, 64, metric="ssimulacra2", min_score=(low + high) / 2) == [[0], [1]]
+    assert ImageHash.cluster_images([a, a], metric="ssimulacra2") == [[0, 1]]
+
+
+def test_cluster_images_scores_original_high_depth_samples() -> None:
+    a, b = (Image.new("I;16", (32, 24), value) for value in (256, 257))
+    assert a.convert("L", bit_depth=8).tobytes() == b.convert("L", bit_depth=8).tobytes()
+    assert ImageHash.cluster_images([a, b], 0, min_score=1) == [[0], [1]]
+
+
+def test_cluster_images_uses_current_frame() -> None:
+    frames = [Image.new("L", (24, 24), value) for value in (80, 230)]
+    stream = image_buffer(frames[0], "PNG", save_all=True, append_images=frames[1:])
+    with Image.open(stream) as image:
+        image.seek(1)
+        image.info["custom"] = "keep"
+        before = image.tobytes(), image.info.copy()
+        assert ImageHash.cluster_images([image, *frames], 0) == [[0, 2], [1]]
+        assert image.tell() == 1
+        assert (image.tobytes(), image.info) == before
+    image.close()
+    with pytest.raises(ValueError, match="closed"):
+        ImageHash.cluster_images([image])
+
+
+@pytest.mark.parametrize(
+    "options,error,match",
+    [
+        ({"max_distance": -1}, ValueError, "max_distance"),
+        ({"max_distance": True}, TypeError, "max_distance"),
+        ({"metric": 1}, TypeError, "metric"),
+        ({"metric": "ms_ssim"}, ValueError, "metric"),
+        ({"min_score": True}, TypeError, "min_score"),
+        ({"min_score": float("nan")}, ValueError, "finite"),
+        ({"min_score": float("inf")}, ValueError, "finite"),
+        ({"min_score": 1.01}, ValueError, "min_score"),
+        ({"metric": "ssimulacra2", "min_score": 101}, ValueError, "min_score"),
+    ],
+)
+def test_cluster_images_rejects_invalid_options(options, error, match) -> None:
+    with pytest.raises(error, match=match):
+        ImageHash.cluster_images([], **options)
+
+
+def test_cluster_images_validates_inputs() -> None:
+    tiny = Image.new("RGB", (8, 8))
+    assert ImageHash.cluster_images([]) == []
+    assert ImageHash.cluster_images([tiny], metric="ssimulacra2") == [[0]]
+    with pytest.raises(ValueError, match="11x11"):
+        ImageHash.cluster_images([tiny])
+    with pytest.raises(ValueError, match="empty"):
+        ImageHash.cluster_images([Image.new("L", (0, 24))])
+    with pytest.raises(ValueError, match="convert explicitly"):
+        ImageHash.cluster_images([Image.new("P", (24, 24))])
+    with pytest.raises(TypeError, match="Blanket Image"):
+        ImageHash.cluster_images([None])
 
 
 def test_group_hashes_large_radius_one_search() -> None:

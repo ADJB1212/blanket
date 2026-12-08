@@ -20,7 +20,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-fn validate_mode(image: &Image) -> PyResult<()> {
+pub(super) fn validate_mode(image: &Image) -> PyResult<()> {
     if image.palette().is_some()
         || !matches!(
             image.pixel_mode(),
@@ -226,14 +226,21 @@ fn image_metric(py: Python<'_>, reference: &Image, distorted: &Image, algorithm:
     py.detach(|| score(reference, distorted, algorithm))
 }
 
-/// Score normalized SDR images using the same contract as ImageMetrics.
-pub fn score(reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<f64> {
+pub(super) fn validate_dimensions(image: &Image, algorithm: &str) -> PyResult<()> {
     let minimum = match algorithm {
         "ssim" => WINDOW,
         "ms_ssim" => (WINDOW - 1) * 16 + 1,
         "ssimulacra2" => 8,
         _ => return Err(PyValueError::new_err("unknown perceptual metric")),
     };
+    if (image.width() as usize) < minimum || (image.height() as usize) < minimum {
+        return Err(PyValueError::new_err(format!("{algorithm} requires images at least {minimum}x{minimum}")));
+    }
+    Ok(())
+}
+
+/// Score normalized SDR images using the same contract as ImageMetrics.
+pub fn score(reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<f64> {
     validate_mode(reference)?;
     validate_mode(distorted)?;
     let a = reference.raw_data()?;
@@ -241,11 +248,9 @@ pub fn score(reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<
     if reference.size() != distorted.size() {
         return Err(PyValueError::new_err("metric image dimensions must match"));
     }
+    validate_dimensions(reference, algorithm)?;
     let width = reference.width() as usize;
     let height = reference.height() as usize;
-    if width < minimum || height < minimum {
-        return Err(PyValueError::new_err(format!("{algorithm} requires images at least {minimum}x{minimum}")));
-    }
     let a = normalized(reference, a)?;
     let b = normalized(distorted, b)?;
     if algorithm != "ssimulacra2" {

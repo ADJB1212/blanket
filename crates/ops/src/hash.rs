@@ -16,6 +16,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(histogram::image_histogram_hash_native, module)?)?;
     module.add_function(wrap_pyfunction!(search::hash_nearest_neighbors, module)?)?;
     module.add_function(wrap_pyfunction!(search::hash_group, module)?)?;
+    module.add_function(wrap_pyfunction!(search::hash_cluster_images, module)?)?;
     Ok(())
 }
 

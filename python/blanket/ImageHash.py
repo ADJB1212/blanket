@@ -14,16 +14,16 @@ __lazy_modules__ = {"math", "string"}
 import string
 from contextlib import ExitStack
 from dataclasses import dataclass
-from math import isqrt
+from math import isfinite, isqrt
 from typing import TYPE_CHECKING
 
 from . import Image
-from ._blanket import hash_group, hash_nearest_neighbors, image_hash_native, image_histogram_hash_native
+from ._blanket import hash_cluster_images, hash_group, hash_nearest_neighbors, image_hash_native, image_histogram_hash_native
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-__all__ = ["ImageHash", "average_hash", "colorhash", "crop_resistant_hash", "dhash", "group_hashes", "hex_to_hash", "nearest_neighbors", "phash"]
+__all__ = ["ImageHash", "average_hash", "cluster_images", "colorhash", "crop_resistant_hash", "dhash", "group_hashes", "hex_to_hash", "nearest_neighbors", "phash"]
 
 
 def _size(hash_size: int) -> int:
@@ -177,6 +177,63 @@ def group_hashes(hashes: Iterable[ImageHash], max_distance: int) -> list[list[in
     if not packed:
         return []
     return hash_group(packed, width, min(max_distance, width * 8))
+
+
+def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metric: str = "ssim", min_score: float | None = None) -> list[list[int]]:
+    """Group images connected by pairs that pass both pHash and metric checks.
+
+    Compute the default 64-bit pHash of each current frame. Verify pairs of
+    equal dimensions within the Hamming radius using the selected native
+    metric at the original sample depth. SSIMULACRA2 must pass in both
+    directions. Modes, minimum dimensions, and color interpretation follow
+    ``ImageMetrics``. Color samples are validated when a pair is scored.
+
+    Groups are connected components, so two members may be linked through
+    intermediate images. Include singletons and repeated input positions.
+    Indices within each group and groups by their first index follow input
+    order. The search may examine every pair of equal-sized images.
+
+    Args:
+        images: Blanket images with modes and dimensions accepted by the metric.
+        max_distance: Inclusive Hamming radius. Use 64 to verify all equal-sized candidates.
+        metric: "ssim" or "ssimulacra2".
+        min_score: Inclusive score floor. Defaults to 0.95 for SSIM and 80
+            for SSIMULACRA2. Must be finite and within the metric's range.
+
+    Returns:
+        Groups of zero-based input positions.
+
+    Raises:
+        TypeError: An image or option has an invalid type.
+        ValueError: An image or option falls outside its supported range.
+    """
+    _validate_max_distance(max_distance)
+    if not isinstance(metric, str):
+        raise TypeError("metric must be a string")
+    if metric not in ("ssim", "ssimulacra2"):
+        raise ValueError("metric must be 'ssim' or 'ssimulacra2'")
+    if min_score is None:
+        min_score = 0.95 if metric == "ssim" else 80.0
+    elif isinstance(min_score, bool) or not isinstance(min_score, (int, float)):
+        raise TypeError("min_score must be a real number")
+    try:
+        min_score = float(min_score)
+    except OverflowError as exc:
+        raise ValueError("min_score must be finite") from exc
+    if not isfinite(min_score):
+        raise ValueError("min_score must be finite")
+    if metric == "ssim" and not -1 <= min_score <= 1:
+        raise ValueError("min_score for SSIM must be between -1 and 1")
+    if metric == "ssimulacra2" and min_score > 100:
+        raise ValueError("min_score for SSIMULACRA2 must be at most 100")
+
+    rasters = []
+    fingerprints = bytearray()
+    for image in images:
+        fingerprint = phash(image)
+        fingerprints.extend(int.to_bytes(fingerprint.value, 8, "big"))
+        rasters.append(image._native)
+    return hash_cluster_images(rasters, bytes(fingerprints), min(max_distance, 64), metric, min_score)
 
 
 def _hash(image: Image.Image, hash_size: int, side: int, algorithm: str) -> ImageHash:

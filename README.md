@@ -78,6 +78,8 @@ runtime is missing. See setup and diagnostics in the
   hexadecimal serialization and Hamming distance. Use
   `ImageHash.nearest_neighbors` to find matches within a Hamming radius and
   `ImageHash.group_hashes` to group hashes connected by matches.
+  Use `ImageHash.cluster_images` to verify pHash candidates with native SSIM
+  or SSIMULACRA2 before grouping images.
 - **Set up the edit once.** Give `ImageBatch.Pipeline` a stack of images or file
   paths. It can run transforms in parallel and stream results in input order,
   with a cap on pending work. For training batches, compose random resized crop,

@@ -676,7 +676,7 @@ with new processing semantics exposed explicitly.
       view, for ranking frames or rejecting blurry captures
 - [x] **Hash nearest neighbors** — group or query a list of hashes by Hamming
       ball, for duplicate detection on top of the existing hash types
-- [ ] **Perceptual deduplication clustering** — two-stage pipeline combining
+- [x] **Perceptual deduplication clustering** — two-stage pipeline combining
       fast hash Hamming-ball prefiltering with native SSIM/SSIMULACRA2
       verification to cluster near-duplicate image sets
 - [ ] **Template matching** — normalized cross-correlation (NCC) and SAD/SSD
