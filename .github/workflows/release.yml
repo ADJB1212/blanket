@@ -22,6 +22,14 @@ env:
   HOMEBREW_NO_DEPRECATED_WARNINGS: "1"
   MACOSX_DEPLOYMENT_TARGET: "26.0"
   LCMS2_STATIC: "1"
+  DAV1D_STATIC: "1"
+  LIBHEIF_STATIC: "1"
+  LIBJXL_STATIC: "1"
+  LIBJXL_CMS_STATIC: "1"
+  LIBJXL_THREADS_STATIC: "1"
+  LIBWEBP_STATIC: "1"
+  LIBWEBPDEMUX_STATIC: "1"
+  LIBWEBPMUX_STATIC: "1"
 
 permissions:
   contents: write
@@ -185,7 +193,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.target }}-source-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libwebp-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.target }}-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libwebp-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "latest"
@@ -206,51 +214,49 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/aom
-          key: licenses-v1-aom-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.aom-version }}
+          key: static-v1-aom-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.aom-version }}
           fail-on-cache-miss: true
       - name: Restore x265
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/x265
-          key: licenses-v1-x265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.x265-version }}
+          key: static-v1-x265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.x265-version }}
           fail-on-cache-miss: true
       - name: Restore libde265
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libde265
-          key: licenses-v1-libde265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libde265-version }}
+          key: static-v1-libde265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libde265-version }}
           fail-on-cache-miss: true
       - name: Restore dav1d
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/dav1d
-          key: licenses-v1-dav1d-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.dav1d-version }}
+          key: static-v1-dav1d-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
       - name: Restore libheif
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libheif
-          key: licenses-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
+          key: static-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
       - name: Restore libwebp
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libwebp
-          key: licenses-v1-libwebp-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libwebp-version }}
+          key: static-v1-libwebp-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libwebp-version }}
           fail-on-cache-miss: true
       - name: Restore libjxl
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libjxl
-          key: licenses-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
+          key: static-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
           fail-on-cache-miss: true
 
       - name: Setup codec paths
         run: |
           echo "PKG_CONFIG_PATH=$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/x265/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libwebp/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libwebp:$HOME/deps/libjxl" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/deps/dav1d/lib:$HOME/deps/x265/lib:$HOME/deps/libheif/lib:$HOME/deps/libwebp/lib:$HOME/deps/libjxl/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=$HOME/deps/dav1d/lib:$HOME/deps/x265/lib:$HOME/deps/libheif/lib:$HOME/deps/libwebp/lib:$HOME/deps/libjxl/lib" >> "$GITHUB_ENV"
       - name: Verify codec versions
         run: |
           pkg-config --modversion dav1d
@@ -264,16 +270,9 @@ jobs:
         run: bash scripts/prepare_release_licenses.sh
       - name: Build wheels
         id: build-wheel
-        env:
-          TUNE_ARGS: >-
-            ${{ case(
-              runner.arch == 'X64', '-C target-cpu=x86-64',
-              runner.arch == 'ARM64', '-C target-cpu=generic',
-              ''
-            ) }}
         run: |
           uv sync --no-install-project --only-group test --python /opt/python/cp314-cp314/bin/python
-          maturin build --release --out dist --features default,gpu-cuda,static-lcms2 -i python3.15t python3.15 python3.14t python3.14 python3.13 python3.12 --strip --target ${{ matrix.target }} --compatibility manylinux_2_28 --auditwheel=repair --compression-level 9 -- -C linker=clang -C link-arg=-fuse-ld=lld $TUNE_ARGS
+          maturin build --release --out dist --features default,gpu-cuda,static-lcms2 -i python3.15t python3.15 python3.14t python3.14 python3.13 python3.12 --strip --target ${{ matrix.target }} --compatibility manylinux_2_28 --auditwheel=repair --compression-level 9 -Z build-std=std,panic_abort -- -C linker=clang -C link-arg=-fuse-ld=lld $TUNE_ARGS
       - name: Save Rust Cache
         if: steps.rust-cache-restore.outputs.cache-hit != 'true' && steps.build-wheel.outcome == 'success'
         uses: actions/cache/save@v6
@@ -286,6 +285,7 @@ jobs:
           key: ${{ steps.rust-cache-restore.outputs.cache-primary-key }}
       - name: Audit bundled wheels
         run: |
+          bash scripts/verify_release_codec_links.sh dist/*.whl
           for wheel in dist/*.whl; do
             auditwheel show "$wheel"
             auditwheel repair --plat manylinux_2_28_${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }} "$wheel" -w "$RUNNER_TEMP/audited"
@@ -322,7 +322,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-source-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libwebp-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libwebp-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
@@ -365,50 +365,48 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/aom
-          key: licenses-v1-aom-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.aom-version }}
+          key: static-v1-aom-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.aom-version }}
           fail-on-cache-miss: true
       - name: Restore x265
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/x265
-          key: licenses-v1-x265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.x265-version }}
+          key: static-v1-x265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.x265-version }}
           fail-on-cache-miss: true
       - name: Restore libde265
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libde265
-          key: licenses-v1-libde265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libde265-version }}
+          key: static-v1-libde265-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libde265-version }}
           fail-on-cache-miss: true
       - name: Restore dav1d
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/dav1d
-          key: licenses-v1-dav1d-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.dav1d-version }}
+          key: static-v1-dav1d-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
       - name: Restore libheif
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libheif
-          key: licenses-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
+          key: static-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
       - name: Restore libwebp
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libwebp
-          key: licenses-v1-libwebp-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libwebp-version }}
+          key: static-v1-libwebp-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libwebp-version }}
           fail-on-cache-miss: true
       - name: Restore libjxl
         uses: actions/cache/restore@v6
         with:
           path: ~/deps/libjxl
-          key: licenses-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
+          key: static-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
           fail-on-cache-miss: true
       - name: Setup codec paths
         run: |
           echo "PKG_CONFIG_PATH=$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/x265/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libwebp/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libwebp:$HOME/deps/libjxl" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/deps/dav1d/lib:$HOME/deps/x265/lib:$HOME/deps/libheif/lib:$HOME/deps/libwebp/lib:$HOME/deps/libjxl/lib" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=$HOME/deps/dav1d/lib:$HOME/deps/x265/lib:$HOME/deps/libheif/lib:$HOME/deps/libwebp/lib:$HOME/deps/libjxl/lib" >> "$GITHUB_ENV"
       - name: Verify codec versions
         run: |
           pkg-config --modversion dav1d
@@ -424,7 +422,7 @@ jobs:
         id: build-wheel
         run: |
           uv sync --no-install-project --only-group test --managed-python --python 3.14
-          maturin build --release --out dist-unrepaired --features default,gpu-metal,static-lcms2 -i python3.15t python3.15 python3.14t python3.14 python3.13 python3.12 --strip --auditwheel=skip --compression-level 9 -- -C linker=clang -C link-arg=-fuse-ld=lld -C link-arg=-Wl,-O3 -C target-cpu=apple-m1
+          maturin build --release --out dist-unrepaired --features default,gpu-metal,static-lcms2 -i python3.15t python3.15 python3.14t python3.14 python3.13 python3.12 --strip --auditwheel=skip --compression-level 9 -Z build-std=std,panic_abort -- -C linker=clang -C link-arg=-fuse-ld=lld -C link-arg=-Wl,-O3 -C target-cpu=apple-m1
       - name: Save Rust Cache
         if: steps.rust-cache-restore.outputs.cache-hit != 'true' && steps.build-wheel.outcome == 'success'
         uses: actions/cache/save@v6
@@ -436,7 +434,9 @@ jobs:
             target
           key: ${{ steps.rust-cache-restore.outputs.cache-primary-key }}
       - name: Repair macOS wheels
-        run: delocate-wheel --require-archs=arm64 -v -w dist dist-unrepaired/*.whl
+        run: |
+          delocate-wheel --require-archs=arm64 -v -w dist dist-unrepaired/*.whl
+          bash scripts/verify_release_codec_links.sh dist/*.whl
       - name: Install and verify wheels
         run: |
           uv pip install --compile-bytecode dist/*-cp314-cp314-*.whl

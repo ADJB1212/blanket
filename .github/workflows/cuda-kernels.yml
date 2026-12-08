@@ -54,7 +54,7 @@ jobs:
             code_flags+=("--generate-code=arch=compute_${architecture},code=sm_${architecture}")
           done
           code_flags+=("--generate-code=arch=compute_${architectures[0]},code=compute_${architectures[0]}")
-          "$NVCC" --fatbin --std=c++17 --fmad=false --threads=4 -O3 --use_fast_math -DNDEBUG \
+          "$NVCC" --fatbin --std=c++17 --fmad=false --threads=4 -O3 --use_fast_math -DNDEBUG --compress-mode=size \
             "${code_flags[@]}" crates/gpu-cuda/src/kernels.cu \
             --output-file "$RUNNER_TEMP/blanket.fatbin"
           test -s "$RUNNER_TEMP/blanket.fatbin"

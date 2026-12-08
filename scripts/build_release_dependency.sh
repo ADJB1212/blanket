@@ -5,10 +5,6 @@ name=$1
 version=$2
 prefix="$HOME/deps/$name"
 source_dir="$RUNNER_TEMP/$name"
-shared_ext=so
-if [[ $RUNNER_OS == macOS ]]; then
-	shared_ext=dylib
-fi
 case "$RUNNER_ARCH" in
 X64)
 	export CFLAGS="${CFLAGS:-} -O3"
@@ -90,7 +86,8 @@ x265)
 	done
 	cmake -S "$source_dir/source" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-		-DCMAKE_INSTALL_LIBDIR=lib -DENABLE_SHARED=ON -DENABLE_CLI=OFF \
+		-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIB_INSTALL_DIR=lib \
+		-DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
 		-DHIGH_BIT_DEPTH=OFF -DLINKED_10BIT=ON -DLINKED_12BIT=ON \
 		-DEXTRA_LIB="$source_dir/build-10/libx265.a;$source_dir/build-12/libx265.a" \
 		"${x265_neon_flag[@]}"
@@ -98,7 +95,7 @@ x265)
 dav1d)
 	meson setup "$source_dir/build" "$source_dir" \
 		-Denable_tools=false -Denable_tests=false -Denable_docs=false \
-		--prefix="$prefix" --libdir=lib --buildtype=release --default-library=shared
+		--prefix="$prefix" --libdir=lib --buildtype=release --default-library=static -Db_staticpic=true
 	;;
 aom)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
@@ -113,16 +110,13 @@ libde265)
 		-DENABLE_DECODER=OFF -DENABLE_SDL=OFF -DENABLE_SHERLOCK265=OFF
 	;;
 libheif)
-	for archive in "$HOME/deps/libde265/lib/libde265.a" "$HOME/deps/aom/lib/libaom.a"; do
-		test -s "$archive"
+	for dependency in libde265 aom x265 dav1d; do
+		test -s "$HOME/deps/$dependency/lib/lib${dependency#lib}.a"
 	done
-	libheif_link_flags=()
-	if [[ $RUNNER_OS == Linux ]]; then
-		libheif_link_flags=(-DCMAKE_SHARED_LINKER_FLAGS="${LDFLAGS:-} -Wl,--no-undefined")
-	fi
 	cmake --preset=release-noplugins -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-		-DCMAKE_INSTALL_LIBDIR=lib -DWITH_DAV1D=ON -DBUILD_SHARED_LIBS=ON \
+		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+		-DWITH_DAV1D=ON \
 		-DENABLE_MULTITHREADING_SUPPORT=ON -DENABLE_PARALLEL_TILE_DECODING=ON \
 		-DWITH_LIBSHARPYUV=OFF -DWITH_X264=OFF -DBUILD_TESTING=OFF \
 		-DWITH_EXAMPLES=OFF -DBUILD_DOCUMENTATION=OFF \
@@ -131,16 +125,16 @@ libheif)
 		-DLIBDE265_INCLUDE_DIR="$HOME/deps/libde265/include" \
 		-DLIBDE265_LIBRARY="$HOME/deps/libde265/lib/libde265.a" \
 		-DX265_INCLUDE_DIR="$HOME/deps/x265/include" \
-		-DX265_LIBRARY="$HOME/deps/x265/lib/libx265.$shared_ext" \
+		-DX265_LIBRARY="$HOME/deps/x265/lib/libx265.a" \
 		-DDAV1D_INCLUDE_DIR="$HOME/deps/dav1d/include" \
-		-DDAV1D_LIBRARY="$HOME/deps/dav1d/lib/libdav1d.$shared_ext" \
+		-DDAV1D_LIBRARY="$HOME/deps/dav1d/lib/libdav1d.a" \
 		-DAOM_INCLUDE_DIR="$HOME/deps/aom/include" \
-		-DAOM_LIBRARY="$HOME/deps/aom/lib/libaom.a" "${libheif_link_flags[@]}"
+		-DAOM_LIBRARY="$HOME/deps/aom/lib/libaom.a"
 	;;
 libwebp)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON \
+		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 		-DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
 		-DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF \
 		-DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
@@ -158,7 +152,8 @@ libjxl)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DBUILD_TESTING=OFF \
 		-DCMAKE_INSTALL_LIBDIR=lib \
-		-DBUILD_SHARED_LIBS=ON -DJPEGXL_ENABLE_TOOLS=OFF \
+		-DCMAKE_PROJECT_LIBJXL_INCLUDE="$PWD/scripts/release_jxl_cms.cmake" \
+		-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DJPEGXL_ENABLE_TOOLS=OFF \
 		-DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF \
 		-DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF \
 		-DJPEGXL_ENABLE_JNI=OFF -DJPEGXL_ENABLE_SJPEG=OFF \
@@ -175,22 +170,46 @@ if [[ $name == dav1d ]]; then
 	ninja -C "$source_dir/build" install
 else
 	cmake --build "$source_dir/build" --parallel
-	cmake --install "$source_dir/build" --strip
+	cmake --install "$source_dir/build"
 fi
-find "$prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) -exec llvm-strip --strip-debug {} +
 
-if [[ $name == libheif ]]; then
+if [[ $name == x265 ]]; then
+	# CMake links the extra depths into shared builds but does not merge static archives.
+	llvm-ar qcLs "$source_dir/libx265.a" "$source_dir/build/libx265.a" \
+		"$source_dir/build-10/libx265.a" "$source_dir/build-12/libx265.a"
+	mv "$source_dir/libx265.a" "$prefix/lib/libx265.a"
+fi
+
+test -s "$prefix/lib/lib${name#lib}.a"
+case "$name" in
+libde265)
+	if [[ $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]; then
+		# Resolve Clang's x86 CPU detection symbols when rustc links without default libraries.
+		gcc_runtime=$("${CC:-clang}" --print-libgcc-file-name)
+		cpu_features="$source_dir/de265_cpu_features.o"
+		ld.lld -r --undefined=__cpu_indicator_init --undefined=__cpu_model "$gcc_runtime" -o "$cpu_features"
+		llvm-ar rcs "$prefix/lib/libde265.a" "$cpu_features"
+	fi
+	;;
+libwebp)
+	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists libwebp libwebpmux libwebpdemux
+	;;
+libjxl)
+	# Keep JPEG XL's vendored Little CMS separate from Blanket's Little CMS.
+	lcms_archive="$source_dir/build/third_party/liblcms2.a"
+	cms_archive="$prefix/lib/libjxl_cms.a"
+	symbols="$source_dir/lcms-symbols.txt"
+	symbol_prefix=blanket_jxl_
 	if [[ $RUNNER_OS == macOS ]]; then
-		dependencies=$(otool -L "$prefix/lib/libheif.dylib")
-	else
-		dependencies=$(readelf -d "$prefix/lib/libheif.so")
+		symbol_prefix=_blanket_jxl
 	fi
-	if [[ $dependencies =~ lib(aom|de265)[.-] ]]; then
-		echo "libheif still links dynamically to aom or libde265:" >&2
-		printf '%s\n' "$dependencies" >&2
-		exit 1
-	fi
-fi
-if [[ $name == libwebp ]]; then
-	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --exists libwebp libwebpmux libwebpdemux
-fi
+	llvm-nm --extern-only --defined-only --just-symbol-name "$lcms_archive" |
+		awk -v prefix="$symbol_prefix" 'NF == 1 && $1 !~ /:$/ {print $1, prefix $1}' >"$symbols"
+	test -s "$symbols"
+	llvm-objcopy --redefine-syms="$symbols" "$lcms_archive" "$source_dir/liblcms2.a"
+	llvm-objcopy --redefine-syms="$symbols" "$cms_archive" "$source_dir/libjxl_cms_objects.a"
+	llvm-ar qcLs "$source_dir/libjxl_cms.a" "$source_dir/libjxl_cms_objects.a" "$source_dir/liblcms2.a"
+	mv "$source_dir/libjxl_cms.a" "$cms_archive"
+	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists libjxl libjxl_threads libjxl_cms
+	;;
+esac

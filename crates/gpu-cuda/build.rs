@@ -24,7 +24,7 @@ fn main() {
     architectures.dedup();
     let nvcc = std::env::var_os("NVCC").unwrap_or_else(|| "nvcc".into());
     let mut command = Command::new(nvcc);
-    command.args(["--fatbin", "--std=c++17", "--fmad=false", "--threads=4", "-O3", "--use_fast_math", "-DNDEBUG"]);
+    command.args(["--fatbin", "--std=c++17", "--fmad=false", "--threads=4", "-O3", "--use_fast_math", "-DNDEBUG", "--compress-mode=size"]);
     for architecture in &architectures {
         command.arg(format!("--generate-code=arch=compute_{architecture},code=sm_{architecture}"));
     }
