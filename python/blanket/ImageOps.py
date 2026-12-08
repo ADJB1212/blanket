@@ -28,6 +28,7 @@ from ._blanket import (
     ops_autocontrast,
     ops_autocontrast_lut,
     ops_canvas,
+    ops_color_wheels,
     ops_colorize_stops,
     ops_contain_size,
     ops_cover_size,
@@ -41,6 +42,7 @@ from ._blanket import (
     ops_scale_size,
     ops_smart_crop_box,
     ops_smart_crop_size,
+    ops_split_tone,
     ops_tone_lut,
     ops_transpose,
     palette_lut,
@@ -53,6 +55,7 @@ __all__ = [
     "SupportsGetMesh",
     "autocontrast",
     "color_transfer",
+    "color_wheels",
     "colorize",
     "contain",
     "cover",
@@ -73,6 +76,7 @@ __all__ = [
     "scale",
     "smart_crop",
     "solarize",
+    "split_tone",
 ]
 
 Color = str | int | tuple[int, ...]
@@ -239,6 +243,91 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
     if reference_key:
         reference = reference.convert("LA" if reference.mode == "L" and not reference_wide_gray else "RGBA")
     return _result(image, ops_reference_transfer(image._native, reference._native, mode, method))
+
+
+def color_wheels(
+    image: Image.Image, *, lift: tuple[float, float, float] = (0.0, 0.0, 0.0), gamma: tuple[float, float, float] = (1.0, 1.0, 1.0), gain: tuple[float, float, float] = (1.0, 1.0, 1.0), transfer: Literal["srgb", "linear"] = "srgb"
+) -> Image.Image:
+    """Adjust lift, gamma, and gain independently for each RGB channel.
+
+    For a normalized linear sample ``x``, compute
+    ``max(0, x + (1 - x) * lift) ** (1 / gamma) * gain``.
+    Lift has its strongest effect at black, gamma controls the midtones,
+    and gain scales the result, setting the white point. Clip the result
+    to [0, 1], then encode it with the input transfer and round to its depth.
+
+    Accept unsigned RGB and RGBA at 8, 10, 12, or 16 bits. Process the
+    current frame and retain its geometry, depth, alpha and metadata. RGB
+    color keys expand to RGBA, and fully transparent pixels keep their
+    original colors. Transfer is explicit and independent of metadata.
+
+    Args:
+        image: Source image, processed without editing it.
+        lift: RGB offsets in [-1, 1]. Zero is neutral.
+        gamma: Positive finite RGB gamma values. One is neutral.
+        gain: Nonnegative finite RGB gains. One is neutral.
+        transfer: Use "srgb" for encoded samples or "linear" for linear samples.
+
+    Returns:
+        A new image with the adjusted colors.
+
+    Raises:
+        ValueError: The image mode or grading parameters are unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        image = Image.new("RGB", (8, 8), (40, 80, 120))
+        result = ImageOps.color_wheels(image, lift=(0.0, 0.01, 0.02), gamma=(1.1, 1.0, 1.0))
+        ```
+    """
+    source = _grading_source(image)
+    return _result(source, ops_color_wheels(source._native, lift, gamma, gain, transfer))
+
+
+def split_tone(image: Image.Image, *, shadows: tuple[float, float, float] = (0.0, 0.0, 0.0), highlights: tuple[float, float, float] = (0.0, 0.0, 0.0), pivot: float = 0.5, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
+    """Apply separate linear RGB tints to shadows and highlights.
+
+    Measure the original pixel's linear Rec.709 luminance. Each tint
+    contributes its full offset at its endpoint (black for shadows, white
+    for highlights) and fades to zero at the pivot. The fade uses smoothstep
+    ``t * t * (3 - 2 * t)``, where ``t`` is the fractional distance from the
+    pivot to the endpoint. Clip to [0, 1], encode and round to the input depth.
+    The modes, transparency and metadata handling are the same as color_wheels.
+
+    Args:
+        image: Source image, processed without editing it.
+        shadows: Signed RGB offsets in [-1, 1] below the pivot.
+        highlights: Signed RGB offsets in [-1, 1] above the pivot.
+        pivot: Untinted linear luminance, strictly between zero and one.
+        transfer: Use "srgb" for encoded samples or "linear" for linear samples.
+
+    Returns:
+        A new image with the applied tints.
+
+    Raises:
+        ValueError: The image mode or grading parameters are unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        image = Image.new("RGB", (8, 8), (40, 80, 120))
+        result = ImageOps.split_tone(image, shadows=(0.0, 0.0, 0.03), highlights=(0.0, -0.02, -0.06))
+        ```
+    """
+    source = _grading_source(image)
+    return _result(source, ops_split_tone(source._native, shadows, highlights, pivot, transfer))
+
+
+def _grading_source(image: Image.Image) -> Image.Image:
+    """Expand an RGB color key before grading changes sample values."""
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    if image.mode == "RGB" and image.info.get("transparency") is not None:
+        return image.convert("RGBA")
+    return image
 
 
 def _result(image: Image.Image, native: _Image) -> Image.Image:

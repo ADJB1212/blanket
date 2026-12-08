@@ -530,8 +530,9 @@ with new processing semantics exposed explicitly.
       interpolation as an explicit option
 - [ ] **Color-vision-deficiency preview** — protan, deutan, and tritan
       simulation as a viewing transform, separate from any correction
-- [ ] **Split-toning and color wheels** — lift/gamma/gain and shadow/highlight
-      tinting in linear or perceptual space with smooth luminance rolloff
+- [x] **Split-toning and color wheels** — `ImageOps.color_wheels` and
+      `ImageOps.split_tone` apply per-channel lift/gamma/gain and smooth
+      shadow/highlight tinting in linear light on 8/10/12/16-bit RGB and RGBA
 - [ ] **Gamut warning and out-of-gamut mask** — highlight pixels that clip or
       fall outside a target ICC profile or sRGB/Display P3 gamut
 - [ ] **Automated white-balance and exposure heuristics** — gray-world,
