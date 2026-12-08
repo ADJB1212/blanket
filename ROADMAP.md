@@ -347,6 +347,11 @@ with new processing semantics exposed explicitly.
       and worker limits for applications handling many images concurrently
 - [ ] **Reusable processing plans** — combine compatible operations to reduce
       intermediate allocations while preserving rounding and operation order
+- [ ] **Tiled and chunked image pyramids** — generate Deep Zoom (DZI) or
+      slippy-map tile trees from large rasters or `open_region` sources without
+      materializing full-canvas intermediates
+- [ ] **Disk-backed swap storage** — spill oversized temporary rasters or batch
+      intermediates to bounded temporary files when decoded pixel budgets are tight
 
 #### Format and Sequence Extensions
 
@@ -358,6 +363,11 @@ with new processing semantics exposed explicitly.
       and expose TIFF pyramid levels without treating them as animation frames
 - [x] **OpenEXR support** — read and write half/float RGB and alpha samples,
       building on floating-point color storage
+- [ ] **Streaming sequence transcoding** — convert between animated GIF, APNG,
+      and animated WebP by streaming frames through disposal normalization and
+      timing rounding without holding every decoded frame in memory
+- [ ] **Farbfeld and KTX2 container support** — read and write 16-bit RGBA
+      Farbfeld, and read KTX2 texture headers and uncompressed mip levels
 
 #### Drawing and Analysis
 
@@ -388,6 +398,15 @@ with new processing semantics exposed explicitly.
 - [x] **Batched data augmentation** — `ImageBatch.Pipeline` composes random resized
       crop, affine, color jitter, and erase with native pixel operations and
       reproducible per-input randomness across training workers
+- [ ] **Letterbox and aspect-preserving model preprocessing** — fused resize,
+      padded letterboxing, color conversion, and CHW normalization in a single
+      native pass for detector and VLM inputs
+- [ ] **Patchify and sliding-window tiling** — extract overlapping tiles with
+      halo padding directly into batched NumPy/PyTorch tensors and reassemble
+      predictions with Hann or feather blending
+- [ ] **Geometry-aware augmentation replay** — return sampled transform
+      parameters (crop box, affine matrix, jitter factors) alongside augmented
+      images so bounding boxes, keypoints, and masks transform identically
 
 #### Codec Controls and Inspection
 
@@ -434,6 +453,16 @@ with new processing semantics exposed explicitly.
       PNG bitmap glyphs, with outline fallback for unsupported representations.
 - [x] **Distance-field masks** — `ImageFilter.distance_field` builds signed
       Euclidean distance fields from bilevel, grayscale, and alpha masks.
+- [ ] **Porter-Duff compositing operators** — expose `src_in`, `src_out`,
+      `src_atop`, `dst_in`, `dst_out`, `xor`, and `plus` alongside
+      `alpha_composite`, with explicit premultiplied and straight-alpha contracts
+- [ ] **Drop shadow and outer glow layer effects** — fast separable blur,
+      offset, and tint helpers for masks, text runs, and alpha cutouts
+- [ ] **Dithered and ordered halftoning** — Bayer ordered dithering, blue-noise
+      thresholding, and Stucki/Atkinson error diffusion for `1`, `L`, and `P`
+      outputs
+- [ ] **Nine-patch and slice-preserving scaling** — stretch UI and sprite
+      assets while preserving corner and border thickness across target sizes
 
 #### Filtering and Restoration
 
@@ -452,6 +481,22 @@ with new processing semantics exposed explicitly.
 - [x] **Lens correction and remapping** — `Image.lens_correct` and reusable
       `Image.lens_map` / `Image.remap` coordinate maps, with nearest, bilinear,
       or bicubic interpolation and constant, clamp, reflect, or wrap borders
+- [ ] **Frequency-domain filtering** — 2D FFT/IFFT, power spectra, and notch or
+      bandpass masks on float images for periodic noise removal and spectral
+      analysis
+- [ ] **Guided and domain-transform filters** — edge-aware smoothing and joint
+      upsampling guided by a reference image in linear time with respect to
+      radius
+- [ ] **Non-local means denoising** — patch-based luminance and chroma
+      denoising with configurable patch size, search window, and noise strength
+- [ ] **Chromatic aberration and vignetting estimation** — fit radial
+      lens-falloff and channel-scale parameters from edge or flat-field samples
+      to feed `Image.lens_correct`
+- [ ] **Focus stacking** — align and blend a bracket of partially focused
+      frames using per-pixel focus measures and multi-band pyramid blending
+- [ ] **Exposure fusion (Mertens)** — combine an exposure bracket directly into
+      an SDR image using contrast, saturation, and well-exposedness weights
+      without requiring HDR calibration
 
 #### Compression and Animation Optimization
 
@@ -485,6 +530,12 @@ with new processing semantics exposed explicitly.
       interpolation as an explicit option
 - [ ] **Color-vision-deficiency preview** — protan, deutan, and tritan
       simulation as a viewing transform, separate from any correction
+- [ ] **Split-toning and color wheels** — lift/gamma/gain and shadow/highlight
+      tinting in linear or perceptual space with smooth luminance rolloff
+- [ ] **Gamut warning and out-of-gamut mask** — highlight pixels that clip or
+      fall outside a target ICC profile or sRGB/Display P3 gamut
+- [ ] **Automated white-balance and exposure heuristics** — gray-world,
+      white-patch, and percentile auto-levels with configurable clipping limits
 
 #### Gain Maps and Auxiliary Images
 
@@ -515,6 +566,15 @@ with new processing semantics exposed explicitly.
 - [ ] **Single-frame DICOM** — decode uncompressed and baseline-JPEG pixel
       data and apply a window/level into 8- or 16-bit grayscale; no network
       stack and no diagnostic presentation states
+- [ ] **False-color colormaps** — apply perceptually uniform scientific
+      colormaps (such as Viridis, Magma, Turbo, and RdBu) to `F`, `I`, `I;16`,
+      and `L` rasters with explicit min/max normalization and NaN coloring
+- [ ] **Radon transform and Hough detection** — sinogram projection and Hough
+      line/circle detection on edge masks, returning parameters and confidence
+      scores
+- [ ] **2D histogram and vectorscope** — compute joint channel histograms, RGB
+      parade, and chroma scatter distributions for color grading and scientific
+      inspection
 
 #### Geometry and Restoration
 
@@ -530,6 +590,14 @@ with new processing semantics exposed explicitly.
       as float images
 - [ ] **Border and alpha trim** — return the bounding box of non-border or
       non-transparent samples and the cropped image
+- [ ] **Content-aware deskew and document rectification** — detect dominant
+      text/grid skew angles or quadrilateral page boundaries and warp to an
+      upright rectangular canvas
+- [ ] **Homography estimation and image stitching** — match features or dense
+      patches to estimate projective warps and blend overlapping panoramas with
+      feathering or seam masks
+- [ ] **Subpixel contour and corner extraction** — extract edges, Harris/FAST
+      corners, and marching-squares isolines as `ImagePath.Path` polylines
 
 #### Text Layout Details
 
@@ -560,6 +628,14 @@ with new processing semantics exposed explicitly.
       metadata policy as embedded XMP
 - [x] **Clean aperture and pixel aspect** — report TIFF, JPEG, and HEIF
       aperture boxes and pixel aspect without applying them
+- [ ] **C2PA Content Credentials inspection** — parse and report JUMBF/C2PA
+      manifest presence, signer metadata, and assertions in JPEG, PNG, WebP, and
+      HEIF without modifying signed payloads
+- [ ] **Steganographic and LSB diagnostics** — bit-plane visualization and
+      explicit LSB payload inspection/embedding for provenance testing
+- [ ] **Privacy redaction presets** — pixelate, blur, or solid-fill sensitive
+      regions while stripping identifying EXIF, XMP, and ICC fields in a single
+      safe-export call
 
 #### Runtime Control
 
@@ -573,6 +649,12 @@ with new processing semantics exposed explicitly.
       to copy first
 - [ ] **Decode profiles** — `strict` rejects truncated streams and unusual
       optional chunks; `permissive` keeps the current recovery behavior
+- [ ] **Async I/O stream wrappers** — non-blocking stream adapters that feed
+      completed byte chunks to Rust codecs without blocking `asyncio` event
+      loops
+- [ ] **Structured telemetry and memory profiling hooks** — optional
+      per-operation counters for peak scratch bytes, SIMD/scalar fallback paths,
+      and codec decode timings
 
 #### Interoperability
 
@@ -592,6 +674,12 @@ with new processing semantics exposed explicitly.
       view, for ranking frames or rejecting blurry captures
 - [x] **Hash nearest neighbors** — group or query a list of hashes by Hamming
       ball, for duplicate detection on top of the existing hash types
+- [ ] **Perceptual deduplication clustering** — two-stage pipeline combining
+      fast hash Hamming-ball prefiltering with native SSIM/SSIMULACRA2
+      verification to cluster near-duplicate image sets
+- [ ] **Template matching** — normalized cross-correlation (NCC) and SAD/SSD
+      sliding-window search to locate a template inside a larger image,
+      returning peak coordinates and confidence scores
 
 ---
 
@@ -751,6 +839,141 @@ silent CPU fallback when a kernel is missing.
 - [ ] **Platform still decode** — accept a VideoToolbox or NVDEC surface for
       still JPEG and WebP through the direct-surface import path, so the
       pixels are not uploaded a second time
+- [ ] **Multi-image GPU batching for `ImageBatch.Pipeline`** — route
+      compatible resize, crop, jitter, and normalize pipelines onto `ImageGpu`
+      when a device is selected, overlapping transfers with kernel execution
+- [ ] **GPU bilateral and guided filtering** — resident edge-preserving
+      smoothing and joint upsampling kernels on Metal and CUDA for
+      high-resolution photography and mask refinement
+- [ ] **GPU optical flow and block matching** — dense motion vector estimation
+      between consecutive frames on Metal and CUDA to support animation
+      stabilization and temporal denoising
+
+---
+
+## New Horizons
+
+Transformative directions that expand Blanket from a fast Pillow replacement
+into a full-spectrum visual computing platform.
+
+### Lazy Execution, Compilers, and Distributed Pipelines
+
+- [ ] **Demand-driven DAG execution engine** — build lazy, non-materializing
+      operation graphs (inspired by libvips and Halide) that fuse, tile, and
+      stream pixels end-to-end with bounded memory on arbitrarily large images
+- [ ] **Portable user-kernel JIT** — compile a safe expression/neighborhood DSL
+      or WGSL subset directly to both native CPU SIMD and Metal/CUDA/WebGPU
+      kernels without writing Rust or C++
+- [ ] **Differentiable imaging pipelines** — reverse-mode autodiff through
+      selected Blanket color, filter, and warp kernels for inverse imaging,
+      camera calibration, and end-to-end ML loss optimization
+- [ ] **Cloud-native byte-range I/O** — stream tiles directly from S3, GCS,
+      and HTTP range requests (COG, Zarr, JXL, TIFF) without downloading full
+      objects to local disk
+- [ ] **Distributed graph execution** — serialize and schedule imaging DAGs
+      across worker pools or clusters with Arrow/IPC transport and deterministic
+      tile partitioning
+- [ ] **Apache Arrow, Polars, and DuckDB integration** — first-class Arrow
+      image/tensor column adapters so DataFrames and analytical SQL engines can
+      filter, transform, and aggregate media natively
+
+### Built-In Neural & Computational Photography
+
+- [ ] **Zero-dependency neural runtime** — embed lightweight ONNX/Candle/Burn
+      inference on CPU, Metal, CUDA, and NPU backends for super-resolution,
+      background matting, monocular depth, and denoising
+- [ ] **Computational photography burst stack** — raw burst alignment,
+      handheld super-resolution drizzle, synthetic bokeh from depth maps, and
+      rolling-shutter correction
+- [ ] **Photogrammetry and multi-view geometry** — feature matching, bundle
+      adjustment, dense stereo disparity, and orthographic texture-atlas
+      projection from multi-camera captures
+- [ ] **Physically based camera/sensor simulator** — realistic shot/read noise,
+      Bayer CFA mosaicing, hot pixels, motion blur, and optical aberration
+      synthesis for ML robustness testing and synthetic dataset generation
+- [ ] **Document intelligence engine** — native OCR, table/column layout
+      analysis, 3D page dewarping, and searchable PDF/A generation
+
+### Video, Live Streams, and Audio-Visual
+
+- [ ] **Native video timeline engine** — frame-accurate demux, decode, and
+      encode (AV1/HEVC/H.264/ProRes) with keyframe-indexed scrubbing, temporal
+      denoising, and optical-flow retiming
+- [ ] **Zero-copy camera and screen ingestion** — ingest live frames from
+      AVFoundation, ScreenCaptureKit, V4L2, PipeWire, and MediaFoundation
+      directly into `ImageGpu`
+- [ ] **Audio-visual spectrogram round-trips** — STFT/mel-spectrogram image
+      synthesis and Griffin-Lim / phase-vocoder reconstruction for visual audio
+      editing and ML audio pipelines
+
+### Generative, 2.5D, and PBR Graphics
+
+- [ ] **Procedural synthesis engine** — deterministic Perlin/Simplex/Worley/FBM
+      noise, reaction-diffusion, Voronoi diagrams, L-systems, and 2D SDF
+      boolean modeling
+- [ ] **Non-destructive layer and scene graph** — live layer stacks with
+      adjustment layers, blend modes, vector masks, and resolution-independent
+      smart objects
+- [ ] **2.5D relighting canvas** — treat height, normal, albedo, and roughness
+      maps as relightable surfaces with analytical area/point lights and soft
+      shadows
+- [ ] **PBR material and environment-map baker** — equirectangular/cubemap/
+      octahedral convolutions, irradiance/specular mipmap prefiltering, and
+      normal/AO/curvature synthesis from heightfields
+
+### Color Science, Print, and Scientific Domains
+
+- [ ] **OpenColorIO (OCIO) and spectral color** — `.ocio` config parsing,
+      ACES2/AgX display transforms, spectral reflectance/illuminant math, and
+      invertible 3D LUT fitting
+- [ ] **Prepress and RIP screening engine** — stochastic FM halftoning,
+      total-area-coverage (TAC) ink limiting, spot-color separations, trapping,
+      and PDF/X imposition
+- [ ] **Bioimaging and volumetric OME-Zarr/NIfTI** — 3D/4D/5D (`XYZCT`)
+      chunked volume slicing, orthogonal projections, and multi-scale pyramidal
+      overlay inspection
+- [ ] **Geospatial Earth-observation toolkit** — pan-sharpening, spectral
+      index math (NDVI/NDWI), CRS reprojection, orthorectification, and
+      vector-tile rasterization
+
+### Trust, Provenance, and Media Infrastructure
+
+- [ ] **End-to-end C2PA signing and redactable proofs** — sign, verify, and
+      cryptographically attest edits (crops, blurs, redactions) so downstream
+      consumers can verify authenticity even after privacy redactions
+- [ ] **Content-addressed media store (CAS)** — deduplicated storage keyed by
+      cryptographic and perceptual hashes with delta-encoded edit recipes and
+      on-the-fly variant serving
+- [ ] **Visual regression and perceptual CI runner** — golden-image diffing
+      with semantic ignore masks, SSIMULACRA2 gates, and self-contained HTML
+      triage reports
+
+### Ecosystem, Tooling, and Multi-Platform Reach
+
+- [ ] **Multi-language native SDKs** — first-class C ABI, Node.js (N-API),
+      Swift, Go, and WebAssembly/WebGPU bindings sharing the exact same Rust
+      engine
+- [ ] **Standalone CLI and pipeline DSL** — zero-install `blanket` binary with
+      a composable YAML/expression pipeline language, watch mode, and stdin/stdout
+      streaming
+- [ ] **Shared-memory studio daemon** — local IPC server over POSIX shared
+      memory and Unix sockets so polyglot processes can manipulate live images
+      without serialization copies
+- [ ] **Interactive terminal and notebook inspector** — native Kitty/Sixel/iTerm2
+      graphics output and a Jupyter widget with pan/zoom, pixel probing, and
+      channel/gamut overlays
+- [ ] **Visual pipeline debugger and profiler** — export step-by-step DAG
+      thumbnails, memory high-water marks, SIMD/GPU utilization, and timeline
+      flamegraphs
+- [ ] **Accessibility auditing and tactile export** — automated WCAG contrast
+      checking across rendered text/UI screenshots, readability heatmaps, and
+      embossed tactile/Braille heightmap export
+- [ ] **WebGPU browser studio runtime** — compile Blanket's core, codecs, and
+      WGSL shaders to Wasm + WebGPU for zero-server, client-side creative and
+      scientific tools
+- [ ] **Neural-codec and generative-compression bridge** — pluggable learned
+      image/latent compression backends for ultra-low-bitrate archival and
+      semantic thumbnailing
 
 ---
 
