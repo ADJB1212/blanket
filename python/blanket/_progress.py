@@ -37,7 +37,7 @@ def _bar_format(indicator: str) -> str:
 
 
 @contextmanager
-def progress_display(progress: ProgressCallback | None, *, show_progress: bool, description: str) -> Generator[ProgressCallback | None, None, None]:
+def progress_display(progress: ProgressCallback | None, *, show_progress: bool, description: str, total: int | None = None, unit: str = "checkpoint") -> Generator[ProgressCallback | None, None, None]:
     """Yield a callback that reports checkpoints and close the display on exit."""
     tqdm = None
     if show_progress:
@@ -52,7 +52,11 @@ def progress_display(progress: ProgressCallback | None, *, show_progress: bool, 
 
         @contextmanager
         def display_bar() -> Generator[_ProgressDisplay, None, None]:
-            with tqdm(desc=description, unit="checkpoint", bar_format=_bar_format(_BAR_MARKER.ljust(_BAR_WIDTH))) as display:
+            if total is not None:
+                with tqdm(desc=description, total=total, unit=unit) as display:
+                    yield display
+                return
+            with tqdm(desc=description, unit=unit, bar_format=_bar_format(_BAR_MARKER.ljust(_BAR_WIDTH))) as display:
                 yield display
                 display.bar_format = _bar_format("=" * _BAR_WIDTH)
 
@@ -60,9 +64,10 @@ def progress_display(progress: ProgressCallback | None, *, show_progress: bool, 
             nonlocal bar
             if bar is None:
                 bar = stack.enter_context(display_bar())
-            if completed:
-                offset = completed % (_BAR_WIDTH - len(_BAR_MARKER) + 1)
-                bar.bar_format = _bar_format((" " * offset + _BAR_MARKER).ljust(_BAR_WIDTH))
+            if completed and (total is None or completed <= total):
+                if total is None:
+                    offset = completed % (_BAR_WIDTH - len(_BAR_MARKER) + 1)
+                    bar.bar_format = _bar_format((" " * offset + _BAR_MARKER).ljust(_BAR_WIDTH))
                 bar.update(1)
             return progress(completed) if progress is not None else None
 

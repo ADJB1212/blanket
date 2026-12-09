@@ -5,15 +5,20 @@ import shutil
 import subprocess
 from fractions import Fraction
 from io import BytesIO
-from typing import TYPE_CHECKING
+from random import Random
+from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import pytest
 
-from blanket import Image, Video
+from blanket import Image, OperationCancelledError, Video
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
     from typing import Literal
+
+    from blanket._typing import ProgressCallback
 
 
 @pytest.mark.parametrize(("codec", "box"), [("hevc", b"hvcC"), ("av1", b"av1C"), ("vvc", b"vvcC")])
@@ -44,6 +49,22 @@ def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc
         ftyp_size = int.from_bytes(data[:4], "big")
         assert b"vvc1" in data[16:ftyp_size]
     assert second.read_bytes() == data
+
+
+@pytest.mark.parametrize("codec", list(Video.Codec))
+@pytest.mark.parametrize(("dtype", "shape"), [("uint16", (3, 64, 128)), ("uint8", (3, 64, 128, 3))])
+def test_encode_and_write_frame_arrays(codec: Video.Codec, dtype: str, shape: tuple[int, ...]) -> None:
+    frames = np.arange(np.prod(shape), dtype=np.int64).astype(dtype).reshape(shape)[::-1, :, ::2]
+    expected = Video.encode([Image.fromarray(frame) for frame in frames], codec=codec)
+
+    encoded = Video.encode(frames, codec=codec)
+    assert encoded.frame_count == 3
+    assert encoded.size == (64, 64)
+    assert bytes(encoded) == bytes(expected)
+
+    with BytesIO() as stream:
+        written = Video.write(frames, stream, codec=codec)
+        assert stream.getvalue() == bytes(written) == bytes(expected)
 
 
 @pytest.mark.parametrize(("codec", "tag"), [("hevc", "hvc1"), ("av1", "av01"), ("vvc", "vvc1")])
@@ -94,6 +115,10 @@ def test_encode_hevc_rejects_invalid_input() -> None:
     image = Image.new("RGB", (64, 64))
     with pytest.raises(ValueError, match="at least one"):
         Video.encode([])
+    with pytest.raises(ValueError, match="at least one"):
+        Video.encode(np.zeros((0, 64, 64), dtype=np.uint8))
+    with pytest.raises(TypeError, match="frame 1 must be a Blanket Image or pixel array"):
+        Video.encode([image, None])
     with pytest.raises(ValueError, match="even dimensions"):
         Video.encode([Image.new("RGB", (65, 64))])
     with pytest.raises(ValueError, match="at least 64"):
@@ -143,8 +168,90 @@ def test_write_to_binary_streams() -> None:
         assert not stream.closed
         assert stream.getvalue() == b"prefix" + video.tobytes()
     with BytesIO() as stream:
-        video.write(stream)
+        checkpoints: list[int] = []
+        video.write(stream, progress=checkpoints.append)
         assert stream.getvalue() == bytes(video)
+        assert checkpoints == [0]
+
+
+@pytest.mark.parametrize("codec", list(Video.Codec))
+def test_encode_progress_reports_submission_and_finalization(codec: Video.Codec) -> None:
+    image = Image.new("RGB", (64, 64))
+    checkpoints: list[int] = []
+
+    def frames() -> Iterator[Image]:
+        for position in range(3):
+            assert checkpoints == list(range(position + 1))
+            yield image
+
+    video = Video.encode(frames(), codec=codec, progress=checkpoints.append)
+    assert checkpoints == list(range(len(checkpoints)))
+    assert len(checkpoints) >= 5
+    assert bytes(video) == bytes(Video.encode([image] * 3, codec=codec))
+
+
+def test_write_progress_continues_after_encoding() -> None:
+    frames = [Image.new("RGB", (64, 64))] * 3
+    encoding: list[int] = []
+    Video.encode(frames, codec=Video.Codec.AV1, progress=encoding.append)
+
+    checkpoints: list[int] = []
+    with BytesIO() as stream:
+        video = Video.write(frames, stream, codec=Video.Codec.AV1, progress=checkpoints.append)
+        assert stream.getvalue() == bytes(video)
+    assert checkpoints == [*encoding, len(encoding)]
+
+
+def test_video_progress_cancellation_and_errors_preserve_destination(tmp_path: Path) -> None:
+    image = Image.new("RGB", (64, 64))
+    path = tmp_path / "existing.mp4"
+    path.write_bytes(b"original")
+    video = Video.encode([image], codec=Video.Codec.AV1)
+    encoding: list[int] = []
+    Video.encode([image], codec=Video.Codec.AV1, progress=encoding.append)
+    for stop in (0, 1, 2, len(encoding)):
+        consumed: list[Image] = []
+
+        def frames() -> Iterator[Image]:
+            consumed.append(image)
+            yield image
+
+        with pytest.raises(OperationCancelledError):
+            Video.write(frames(), path, codec=Video.Codec.AV1, progress=lambda completed: completed < stop)
+        assert consumed == ([image] if stop else [])
+        assert path.read_bytes() == b"original"
+
+    error = RuntimeError("callback failed")
+
+    def fail(_completed: int) -> None:
+        raise error
+
+    with pytest.raises(RuntimeError) as raised:
+        video.write(path, progress=fail)
+    assert raised.value is error
+    assert path.read_bytes() == b"original"
+
+    with pytest.raises(TypeError, match="progress must be callable"):
+        Video.encode([image], progress=cast("ProgressCallback", 1))
+
+
+def test_write_progress_can_cancel_between_chunks(tmp_path: Path) -> None:
+    size = (1024, 1024)
+    image = Image.frombytes("L", size, Random(0).randbytes(size[0] * size[1]))
+    video = Video.encode([image], codec=Video.Codec.AV1, crf=0)
+    data = bytes(video)
+    path = tmp_path / "partial.mp4"
+
+    with BytesIO() as stream:
+        for destination in (path, stream):
+            with pytest.raises(OperationCancelledError):
+                video.write(destination, progress=lambda completed: completed == 0)
+        partial = stream.getvalue()
+        assert partial == path.read_bytes()
+    assert 0 < len(partial) < len(data)
+    assert data.startswith(partial)
+    video.write(path, progress=lambda _: None)
+    assert path.read_bytes() == data
 
 
 @pytest.mark.parametrize(

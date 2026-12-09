@@ -2,7 +2,7 @@ use std::ffi::CString;
 use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -134,8 +134,10 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self) -> PyResult<Video> {
-        while self.encode(null_mut())? {}
+    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
+        while self.encode(null_mut())? {
+            progress.checkpoint()?;
+        }
         self.writer.finish()
     }
 }

@@ -4,7 +4,7 @@ use std::ptr::{null, null_mut};
 use std::slice;
 
 use aom_sys as ffi;
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -136,13 +136,14 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self) -> PyResult<Video> {
+    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
         loop {
             // SAFETY: A null image flushes delayed frames from the live context.
             check(unsafe { ffi::aom_codec_encode(&raw mut *self.context.0, null_mut(), 0, 0, 0) })?;
             if !self.collect_packets()? {
                 break;
             }
+            progress.checkpoint()?;
         }
         self.writer.ok_or_else(|| PyOSError::new_err("libaom returned no AV1 frames"))?.finish()
     }

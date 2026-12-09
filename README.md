@@ -60,11 +60,17 @@ runtime is missing. See setup and diagnostics in the
   reflect, or wrap borders.
 - **Flip through frames and pages.** Read GIF, WebP, APNG, and TIFF all at once
   or on demand. Write animations and multi-page PDFs.
-- **Encode H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images to
-  `Video.encode(frames, fps=30).write("clip.mp4")` to create a playable MP4.
+- **Encode H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
+  a stacked pixel array to `Video.encode(frames, fps=30).write("clip.mp4")`.
+  Stack arrays along the first axis in display order.
   Set `codec=Video.Codec.VVC` for H.266 or `codec=Video.Codec.AV1` for AV1. Pass a `Fraction` for
   an exact fractional frame rate. The returned video can also write to a
-  binary stream or return MP4 bytes with `tobytes()`. Source builds look up
+  binary stream or return MP4 bytes with `tobytes()`. Use
+  `Video.write(frames, "clip.mp4", show_progress=True)` to display progress with
+  tqdm. `Video.encode()` and `Video.write()` show a frame total when the input
+  has a length. The encoded video's `write()` method also accepts
+  `show_progress=True`. Pass `progress=callback` to
+  receive checkpoints and return `False` to cancel. Source builds look up
   x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 via pkg-config. If libvvenc 1.14.0
   is unavailable, the build fetches it with Git and compiles it with CMake and a
   C++ compiler.
@@ -77,7 +83,7 @@ runtime is missing. See setup and diagnostics in the
 - **Progress and cancellation.** Pass `progress=callback` to receive checkpoint
   numbers starting at zero. Set `show_progress=True` on `open()`, `decode()`,
   `open_region()`, `load()`, `seek()`, `resize()`, or `seam_carve()` to show a tqdm
-  checkpoint counter. For `save()` and `encode()`, set it on the compressor.
+  checkpoint counter. For `Image.save()` and `Image.encode()`, set it on the compressor.
   If tqdm is unavailable, the operation proceeds without a display.
 - **Quality scoring.** Native SSIM, MS-SSIM, and SSIMULACRA2 through
   `ImageMetrics`, preserving integer sample depth. Use

@@ -8,11 +8,12 @@ from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 from zlib import compress
 
+import numpy as np
 import pytest
 from helpers import assert_pixels_equal, encode_image, png_chunk
 from PIL import Image as Pillow
 
-from blanket import Compressor, Image, OperationCancelledError
+from blanket import Compressor, Image, OperationCancelledError, Video
 
 
 @pytest.mark.parametrize("mode", ["1", "P", "RGB", "I;16"])
@@ -232,6 +233,72 @@ def test_compressor_progress_when_tqdm_is_missing(monkeypatch, capsys):
     reported = []
     assert encode_image(image, "PNG", compressor=Compressor.LosslessImageCompressor(effort=1, show_progress=True), progress=reported.append) == baseline
     assert reported == seen
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(("operation", "description"), [("encode", "Encoding video"), ("write", "Encoding and writing video"), ("write_encoded", "Writing video")])
+def test_video_tqdm_progress(operation, description, mock_tqdm):
+    tqdm, bar = mock_tqdm
+    image = Image.new("RGB", (64, 64), "red")
+    frames = [image] * 3
+    baseline = Video.encode(frames, codec=Video.Codec.AV1)
+
+    def run(destination, **options):
+        if operation == "encode":
+            return bytes(Video.encode(iter(frames), codec=Video.Codec.AV1, **options))
+        if operation == "write":
+            Video.write(iter(frames), destination, codec=Video.Codec.AV1, **options)
+        else:
+            baseline.write(destination, **options)
+        return destination.getvalue()
+
+    assert run(BytesIO()) == bytes(baseline)
+    tqdm.assert_not_called()
+
+    seen = []
+    assert run(BytesIO(), progress=seen.append, show_progress=True) == bytes(baseline)
+    assert seen and seen == list(range(len(seen)))
+    tqdm.assert_called_once_with(desc=description, unit="checkpoint", bar_format=ANY)
+    assert bar.update.call_args_list == [call(1)] * (len(seen) - 1)
+    bar.close.assert_called_once_with()
+
+    tqdm.reset_mock()
+    bar.reset_mock()
+    destination = BytesIO(b"original")
+    with pytest.raises(OperationCancelledError):
+        run(destination, progress=lambda _: False, show_progress=True)
+    assert destination.getvalue() == b"original"
+    bar.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(("operation", "description"), [("encode", "Encoding video"), ("write", "Encoding and writing video")])
+@pytest.mark.parametrize("stacked", [False, True])
+def test_video_tqdm_uses_frame_count(operation, description, stacked, mock_tqdm):
+    tqdm, bar = mock_tqdm
+    frames = np.zeros((3, 64, 64), dtype=np.uint8) if stacked else [Image.new("L", (64, 64))] * 3
+    seen = []
+    options = {"codec": Video.Codec.AV1, "progress": seen.append, "show_progress": True}
+    if operation == "encode":
+        Video.encode(frames, **options)
+    else:
+        Video.write(frames, BytesIO(), **options)
+
+    tqdm.assert_called_once_with(desc=description, total=len(frames), unit="frame")
+    assert bar.update.call_args_list == [call(1)] * len(frames)
+    assert seen == list(range(len(seen)))
+    assert seen[-1] > len(frames)
+    bar.close.assert_called_once_with()
+
+
+def test_video_show_progress_when_tqdm_is_missing(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "tqdm", None)
+    frames = [Image.new("RGB", (64, 64))]
+    stream = BytesIO()
+    video = Video.write(frames, stream, codec=Video.Codec.AV1, show_progress=True)
+    assert stream.getvalue() == bytes(video)
+    stream.seek(0)
+    video.write(stream, show_progress=True)
+    assert stream.getvalue() == bytes(video)
     assert capsys.readouterr() == ("", "")
 
 

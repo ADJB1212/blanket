@@ -6,17 +6,18 @@ use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 use pyo3::types::PyIterator;
 
-use crate::{FrameRate, Video};
+use crate::{FrameRate, Progress, Video};
 
 /// Encode 8-bit, interleaved YCbCr frames with a fixed size and frame rate.
 pub trait FrameEncoder {
     fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()>;
-    fn finish(self) -> PyResult<Video>;
+    fn finish(self, progress: &Progress) -> PyResult<Video>;
 }
 
 /// Consume a Python frame iterator and feed one converted raster at a time to the encoder.
 pub fn encode_frames<E: FrameEncoder + Ungil>(
-    py: Python<'_>, mut frames: Bound<'_, PyIterator>, rate: (i64, i64), init: impl FnOnce(u32, u32, FrameRate) -> PyResult<E> + Ungil,
+    py: Python<'_>, mut frames: Bound<'_, PyIterator>, rate: (i64, i64), progress: Option<Py<PyAny>>,
+    init: impl FnOnce(u32, u32, FrameRate) -> PyResult<E> + Ungil,
 ) -> PyResult<Video> {
     let positive_term = |term| {
         u32::try_from(term)
@@ -25,6 +26,8 @@ pub fn encode_frames<E: FrameEncoder + Ungil>(
             .ok_or_else(|| PyValueError::new_err("fps must have a positive 32-bit numerator and denominator"))
     };
     let rate = FrameRate { numerator: positive_term(rate.0)?, denominator: positive_term(rate.1)? };
+    let progress = Progress::new(py, progress)?;
+    progress.checkpoint()?;
     let first = frames.next().ok_or_else(|| PyValueError::new_err("at least one video frame is required"))??;
     let (width, height) = {
         let image = first.cast::<Image>()?.try_borrow()?;
@@ -32,22 +35,27 @@ pub fn encode_frames<E: FrameEncoder + Ungil>(
     };
     let mut encoder = py.detach(|| init(width, height, rate))?;
     for (index, frame) in std::iter::once(Ok(first)).chain(frames).enumerate() {
-        let image = frame?.cast_into::<Image>()?;
-        let image = image.try_borrow()?;
-        if (image.width(), image.height()) != (width, height) {
-            return Err(PyValueError::new_err(format!("frame {index} has size {}x{}; expected {width}x{height}", image.width(), image.height())));
+        {
+            let image = frame?.cast_into::<Image>()?;
+            let image = image.try_borrow()?;
+            if (image.width(), image.height()) != (width, height) {
+                return Err(PyValueError::new_err(format!("frame {index} has size {}x{}; expected {width}x{height}", image.width(), image.height())));
+            }
+            let converted;
+            let image = if image.pixel_mode() == PixelMode::YCbCr && image.bit_depth() == 8 {
+                &*image
+            } else {
+                converted = blanket_image_ops::convert::convert(py, &image, "YCbCr", Some(8))?;
+                &converted
+            };
+            let pixels = image.pixel_data()?;
+            py.detach(|| encoder.push(pixels, index as i64))?;
         }
-        let converted;
-        let image = if image.pixel_mode() == PixelMode::YCbCr && image.bit_depth() == 8 {
-            &*image
-        } else {
-            converted = blanket_image_ops::convert::convert(py, &image, "YCbCr", Some(8))?;
-            &converted
-        };
-        let pixels = image.pixel_data()?;
-        py.detach(|| encoder.push(pixels, index as i64))?;
+        progress.checkpoint()?;
     }
-    py.detach(|| encoder.finish())
+    let video = py.detach(|| encoder.finish(&progress))?;
+    progress.checkpoint()?;
+    Ok(video)
 }
 
 /// Reusable planar 4:2:0 storage with tightly packed Y, Cb, and Cr planes.

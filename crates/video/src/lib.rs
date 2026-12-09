@@ -2,14 +2,19 @@ mod frames;
 mod mp4;
 
 use std::fmt;
+use std::fs::File;
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
+pub use blanket_core::progress::Progress;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 pub use self::frames::{FrameEncoder, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, Mp4Writer, VideoSample};
+
+const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 
 /// A positive, exact number of frames per second.
 #[derive(Debug, Clone, Copy)]
@@ -97,12 +102,46 @@ impl Video {
     }
 
     /// Write the playable MP4 to a filesystem path or an open binary stream.
-    fn write(&self, py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<()> {
+    ///
+    /// The optional callback receives checkpoints starting at zero before any
+    /// output, then between chunks. Returning False raises
+    /// OperationCancelledError. Cancellation between writes can leave a partial MP4.
+    /// Set show_progress=True to display checkpoints when tqdm is installed.
+    #[pyo3(signature = (path, *, progress=None, show_progress=false))]
+    fn write(slf: Bound<'_, Self>, py: Python<'_>, path: &Bound<'_, PyAny>, progress: Option<Py<PyAny>>, show_progress: bool) -> PyResult<()> {
+        if show_progress {
+            py.import("blanket.Video")?.call_method1("_write_with_progress", (&slf, path, progress))?;
+            return Ok(());
+        }
+        let video = slf.try_borrow()?;
+        let progress = Progress::new(py, progress)?;
+        progress.checkpoint()?;
         if path.hasattr("write")? {
-            py.import("blanket._io")?.call_method1("write_all", (path, self.tobytes(py)))?;
+            let write_all = py.import("blanket._io")?.getattr("write_all")?;
+            video.write_chunks(&progress, |chunk| {
+                write_all.call1((path, PyBytes::new(py, chunk)))?;
+                Ok(())
+            })?;
             return Ok(());
         }
         let path = path.extract::<PathBuf>()?;
-        py.detach(|| std::fs::write(path, &self.mp4).map_err(PyErr::from))
+        let video = &*video;
+        py.detach(|| {
+            let mut file = File::create(path)?;
+            video.write_chunks(&progress, |chunk| file.write_all(chunk).map_err(PyErr::from))
+        })
+    }
+}
+
+impl Video {
+    fn write_chunks(&self, progress: &Progress, mut write: impl FnMut(&[u8]) -> PyResult<()>) -> PyResult<()> {
+        let chunk_size = if progress.enabled() { WRITE_CHUNK_SIZE } else { self.mp4.len().max(1) };
+        for (index, chunk) in self.mp4.chunks(chunk_size).enumerate() {
+            if index > 0 {
+                progress.checkpoint()?;
+            }
+            write(chunk)?;
+        }
+        Ok(())
     }
 }

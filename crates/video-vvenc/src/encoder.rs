@@ -1,7 +1,7 @@
 use std::ffi::CStr;
 use std::ptr::{NonNull, null_mut};
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use vvenc_sys as ffi;
@@ -155,8 +155,10 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self) -> PyResult<Video> {
-        while !self.encode(null_mut())? {}
+    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
+        while !self.encode(null_mut())? {
+            progress.checkpoint()?;
+        }
         self.writer.finish()
     }
 }
