@@ -234,6 +234,7 @@ dependencies = [
  "blanket-stat",
  "blanket-video",
  "blanket-video-aom",
+ "blanket-video-vvenc",
  "blanket-video-x265",
  "pyo3",
  "roxmltree",
@@ -756,6 +757,16 @@ dependencies = [
  "aom-sys",
  "blanket-video",
  "pyo3",
+]
+
+[[package]]
+name = "blanket-video-vvenc"
+version = "0.8.0"
+dependencies = [
+ "blanket-video",
+ "memchr",
+ "pyo3",
+ "vvenc-sys",
 ]
 
 [[package]]
@@ -2594,6 +2605,13 @@ dependencies = [
  "bit-vec",
  "flo_curves",
  "num-traits",
+]
+
+[[package]]
+name = "vvenc-sys"
+version = "0.0.1"
+dependencies = [
+ "pkg-config",
 ]
 
 [[package]]

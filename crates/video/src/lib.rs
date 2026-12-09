@@ -46,7 +46,7 @@ impl fmt::Debug for Video {
 
 #[pymethods]
 impl Video {
-    /// The encoded video codec, either `hevc` or `av1`.
+    /// The encoded video codec, `hevc`, `av1`, or `vvc`.
     #[getter]
     fn codec(&self) -> &'static str {
         self.codec

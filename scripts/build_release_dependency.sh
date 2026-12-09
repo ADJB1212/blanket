@@ -32,6 +32,10 @@ x265)
 	repository=https://github.com/Multicorewareinc/x265.git
 	clone_flags=(--depth 1)
 	;;
+vvenc)
+	repository=https://github.com/fraunhoferhhi/vvenc.git
+	clone_flags=(--depth 1)
+	;;
 libde265)
 	repository=https://github.com/strukturag/libde265.git
 	clone_flags=(--depth 1)
@@ -98,6 +102,12 @@ dav1d)
 		-Denable_tools=false -Denable_tests=false -Denable_docs=false \
 		--prefix="$prefix" --libdir=lib --buildtype=release --default-library=static -Db_staticpic=true
 	;;
+vvenc)
+	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DVVENC_LIBRARY_ONLY=ON \
+		-DVVENC_ENABLE_LINK_TIME_OPT=OFF -DVVENC_ENABLE_WERROR=OFF -DVVENC_OPT_TARGET_ARCH=ON
+	;;
 aom)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -120,7 +130,7 @@ libheif)
 	test -s "$x265_libdir/libx265.a"
 	test -s "$x265_includedir/x265.h"
 	PKG_CONFIG_PATH="$x265_pkg_config${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
-	cmake --preset=release-noplugins -S "$source_dir" -B "$source_dir/build" -G Ninja \
+		cmake --preset=release-noplugins -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 		-DWITH_DAV1D=ON \
@@ -188,12 +198,14 @@ if [[ $name == x265 ]]; then
 	mv "$source_dir/libx265.a" "$prefix/lib/libx265.a"
 fi
 
-if [[ $name == aom || $name == x265 ]]; then
+if [[ $name == aom || $name == x265 || $name == vvenc ]]; then
 	# Let the Rust bindings request the archive and its private link dependencies.
-	codec_pc="$prefix/lib/pkgconfig/$name.pc"
+	codec_pkg=$name
+	if [[ $name == vvenc ]]; then codec_pkg=libvvenc; fi
+	codec_pc="$prefix/lib/pkgconfig/$codec_pkg.pc"
 	test -s "$codec_pc"
 	printf '\nblanket_static=1\n' >>"$codec_pc"
-	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists "$name"
+	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists "$codec_pkg"
 fi
 
 test -s "$prefix/lib/lib${name#lib}.a"
