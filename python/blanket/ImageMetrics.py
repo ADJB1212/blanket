@@ -42,6 +42,14 @@ def focus_measure(image: Image.Image) -> float:
     Raises:
         TypeError: The argument is not a Blanket image.
         ValueError: The mode, dimensions, or sample values are unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetrics
+
+        with Image.open("photo.jpg") as image:
+            score = ImageMetrics.focus_measure(image)
+        ```
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -72,6 +80,15 @@ def ssim(reference: Image.Image, distorted: Image.Image) -> float:
     Raises:
         TypeError: Either argument is not a Blanket image.
         ValueError: A mode, depth, size, or sample value is unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetrics
+
+        reference = Image.new("RGB", (64, 64), "navy")
+        distorted = Image.new("RGB", reference.size, "royalblue")
+        score = ImageMetrics.ssim(reference, distorted)
+        ```
     """
     return _score(reference, distorted, "ssim")
 
@@ -96,6 +113,15 @@ def ms_ssim(reference: Image.Image, distorted: Image.Image) -> float:
     Raises:
         TypeError: Either argument is not a Blanket image.
         ValueError: A mode, depth, size, or sample value is unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetrics
+
+        reference = Image.new("RGB", (192, 192), "navy")
+        distorted = Image.new("RGB", reference.size, "royalblue")
+        score = ImageMetrics.ms_ssim(reference, distorted)
+        ```
     """
     return _score(reference, distorted, "ms_ssim")
 
@@ -118,5 +144,14 @@ def ssimulacra2(reference: Image.Image, distorted: Image.Image) -> float:
     Raises:
         TypeError: Either argument is not a Blanket image.
         ValueError: A mode, depth, size, or sample value is unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetrics
+
+        reference = Image.new("RGB", (64, 64), "navy")
+        distorted = Image.new("RGB", reference.size, "royalblue")
+        score = ImageMetrics.ssimulacra2(reference, distorted)
+        ```
     """
     return _score(reference, distorted, "ssimulacra2")

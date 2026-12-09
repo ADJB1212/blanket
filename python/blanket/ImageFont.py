@@ -91,6 +91,14 @@ class ImageFont:
 
         Returns:
             ``(ascent, descent)`` in pixels.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.load_default()
+            ascent, descent = font.getmetrics()
+            ```
         """
         return self._ascent, self._descent
 
@@ -170,6 +178,14 @@ class ImageFont:
         Raises:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text has more than one line, exceeds ``MAX_STRING_LENGTH``, or the layout is unsupported.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.load_default()
+            advance = font.getlength("Label")
+            ```
         """
         del mode
         return self._layout(_text(text), direction, features, language, False)[0]
@@ -196,6 +212,14 @@ class ImageFont:
         Raises:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text, stroke width, anchor, or layout is invalid.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.load_default()
+            bounds = font.getbbox("Label", anchor="lt")
+            ```
         """
         stroke = _stroke_width(stroke_width)
         advance, bounds, _ = self._layout(_text(text), direction, features, language, False, foreground=(0, 0, 0, 255) if mode == "RGBA" else None)
@@ -240,6 +264,14 @@ class ImageFont:
         Raises:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text, mask mode, stroke width, anchor, or layout is invalid.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.load_default()
+            mask, offset = font.getmask2("Label")
+            ```
         """
         del ink, stroke_filled
         if mode not in ("", "1", "L"):
@@ -274,6 +306,14 @@ class ImageFont:
         Raises:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text, mask mode, stroke width, anchor, or layout is invalid.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.load_default()
+            mask = font.getmask("Label")
+            ```
         """
         return self.getmask2(text, mode, direction, features, language, stroke_width, anchor)[0]
 
@@ -345,6 +385,14 @@ class TrueTypeFont(ImageFont):
 
         Returns:
             ``(family, style)``.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.truetype("DejaVuSans.ttf", size=16)
+            family, style = font.getname()
+            ```
         """
         if self._name is None:
             self._name = self._native.name()
@@ -367,6 +415,14 @@ class TrueTypeFont(ImageFont):
         Raises:
             TypeError: ``text`` is not a string or bytes.
             ValueError: The text has more than one line or exceeds ``MAX_STRING_LENGTH``.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.truetype("DejaVuSans.ttf", size=16)
+            advance = font.getlength("AV", features=["-kern"])
+            ```
         """
         del mode
         return self._native.layout(_text(text), self.size, direction, [] if features is None else list(features), language, False, (0, 0), True)[0]
@@ -387,6 +443,14 @@ class TrueTypeFont(ImageFont):
         Raises:
             ValueError: A replacement size, index, or encoding is unsupported.
             OSError: A replacement path or font is unreadable.
+
+        Examples:
+            ```python
+            from blanket import ImageFont
+
+            font = ImageFont.truetype("DejaVuSans.ttf", size=16)
+            heading_font = font.font_variant(size=24)
+            ```
         """
         from io import BytesIO
 
@@ -418,6 +482,13 @@ def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, 
     Raises:
         ValueError: The size, index, or encoding is unsupported.
         OSError: A path cannot be read, or the font bytes are invalid.
+
+    Examples:
+        ```python
+        from blanket import ImageFont
+
+        font = ImageFont.truetype("DejaVuSans.ttf", size=16)
+        ```
     """
     return TrueTypeFont(font, size, index, encoding, layout_engine)
 
@@ -430,6 +501,13 @@ def load_default(size: float | None = None) -> ImageFont:
 
     Returns:
         The built-in bitmap font.
+
+    Examples:
+        ```python
+        from blanket import ImageFont
+
+        font = ImageFont.load_default(size=16)
+        ```
     """
     return ImageFont(size)
 
@@ -448,6 +526,13 @@ def load(filename: str | bytes | os.PathLike[str]) -> ImageFont:
 
     Raises:
         OSError: The metrics or atlas file is missing, truncated, or invalid.
+
+    Examples:
+        ```python
+        from blanket import ImageFont
+
+        font = ImageFont.load("legacy.pil")
+        ```
     """
     path = Path(os.fsdecode(filename))
     with path.open("rb") as stream:

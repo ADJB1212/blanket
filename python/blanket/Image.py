@@ -193,6 +193,13 @@ def getmodebandnames(mode: str) -> tuple[str, ...]:
 
     Raises:
         KeyError: ``mode`` is unknown.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        bands = Image.getmodebandnames("RGBA")
+        ```
     """
     return _MODE_BANDS[mode]
 
@@ -208,6 +215,13 @@ def getmodebands(mode: str) -> int:
 
     Raises:
         KeyError: ``mode`` is unknown.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        channels = Image.getmodebands("RGBA")
+        ```
     """
     return len(getmodebandnames(mode))
 
@@ -223,6 +237,13 @@ def getmodebase(mode: str) -> str:
 
     Raises:
         KeyError: ``mode`` is unknown.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        base = Image.getmodebase("RGBA")
+        ```
     """
     bands = getmodebandnames(mode)
     if mode == "P":
@@ -241,6 +262,13 @@ def getmodetype(mode: str) -> str:
 
     Raises:
         KeyError: ``mode`` is unknown.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        storage = Image.getmodetype("F")
+        ```
     """
     getmodebandnames(mode)
     if mode in ("F", "RGB;F", "RGBA;F"):
@@ -304,6 +332,13 @@ def registered_extensions() -> dict[str, str]:
 
     Returns:
         A copy of the extension-to-format map. Keys include the leading dot.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        format_name = Image.registered_extensions()[".png"]
+        ```
     """
     return _EXTENSIONS.copy()
 
@@ -3923,6 +3958,14 @@ class ImageHeader:
 
         Returns:
             The width reported by the header.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            header = Image.inspect("photo.jpg")
+            width = header.width
+            ```
         """
         return self.size[0]
 
@@ -3932,6 +3975,14 @@ class ImageHeader:
 
         Returns:
             The height reported by the header.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            header = Image.inspect("photo.jpg")
+            height = header.height
+            ```
         """
         return self.size[1]
 
@@ -4519,6 +4570,15 @@ def from_pillow(image: object, *, copy: bool = False) -> Image:
     Raises:
         ImportError: Pillow is not installed.
         TypeError: ``image`` is not a Pillow image, or ``copy`` is not a bool.
+
+    Examples:
+        ```python
+        from PIL import Image as PillowImage
+        from blanket import Image
+
+        source = PillowImage.new("RGB", (32, 32), "navy")
+        converted = Image.from_pillow(source)
+        ```
     """
     if not isinstance(copy, bool):
         raise TypeError("copy must be a boolean")

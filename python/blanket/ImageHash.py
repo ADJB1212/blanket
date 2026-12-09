@@ -89,6 +89,13 @@ def hex_to_hash(hexstr: str, hash_size: int | None = None) -> ImageHash:
     Raises:
         TypeError: ``hexstr`` is not a string, or ``hash_size`` is not an integer.
         ValueError: The text is not hexadecimal, or its length does not match the side.
+
+    Examples:
+        ```python
+        from blanket import ImageHash
+
+        restored = ImageHash.hex_to_hash("00000000000000ff", hash_size=8)
+        ```
     """
     if not isinstance(hexstr, str):
         raise TypeError("hexstr must be a string")
@@ -141,6 +148,15 @@ def nearest_neighbors(query: ImageHash, hashes: Iterable[ImageHash], max_distanc
     Raises:
         TypeError: ``query`` or an entry is not an ``ImageHash``, or ``max_distance`` is not an integer.
         ValueError: A hash size differs from the query, or ``max_distance`` is negative.
+
+    Examples:
+        ```python
+        from blanket import ImageHash
+
+        query = ImageHash.hex_to_hash("0", hash_size=2)
+        candidates = [ImageHash.hex_to_hash(value, hash_size=2) for value in ("1", "f")]
+        matches = ImageHash.nearest_neighbors(query, candidates, max_distance=1)
+        ```
     """
     _validate_max_distance(max_distance)
     if not isinstance(query, ImageHash):
@@ -171,6 +187,14 @@ def group_hashes(hashes: Iterable[ImageHash], max_distance: int) -> list[list[in
     Raises:
         TypeError: An entry is not an ``ImageHash``, or ``max_distance`` is not an integer.
         ValueError: Hash sizes differ, or ``max_distance`` is negative.
+
+    Examples:
+        ```python
+        from blanket import ImageHash
+
+        hashes = [ImageHash.hex_to_hash(value, hash_size=2) for value in ("0", "1", "f")]
+        groups = ImageHash.group_hashes(hashes, max_distance=1)
+        ```
     """
     _validate_max_distance(max_distance)
     packed, width = _pack_hashes(hashes)
@@ -206,6 +230,14 @@ def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metr
     Raises:
         TypeError: An image or option has an invalid type.
         ValueError: An image or option falls outside its supported range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        reference = Image.new("RGB", (64, 64), "navy")
+        groups = ImageHash.cluster_images([reference, reference.copy()], min_score=0.98)
+        ```
     """
     _validate_max_distance(max_distance)
     if not isinstance(metric, str):
@@ -267,6 +299,14 @@ def average_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
     Raises:
         TypeError: ``image`` is not a Blanket image, or ``hash_size`` is not an integer.
         ValueError: The image is empty, or ``hash_size`` is outside 2 through 64.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        with Image.open("photo.jpg") as image:
+            average = ImageHash.average_hash(image)
+        ```
     """
     size = _size(hash_size)
     return _hash(image, size, size, "average")
@@ -322,6 +362,14 @@ def colorhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
     Raises:
         TypeError: ``image`` is not a Blanket image, or ``hash_size`` is not an integer.
         ValueError: The image is empty, or ``hash_size`` is outside 2 through 64.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        with Image.open("photo.jpg") as image:
+            colors = ImageHash.colorhash(image)
+        ```
     """
     return _histogram_hash(image, hash_size, "color", "RGB")
 
@@ -354,6 +402,14 @@ def crop_resistant_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
     Raises:
         TypeError: ``image`` is not a Blanket image, or ``hash_size`` is not an integer.
         ValueError: The image is smaller than 3x3, or ``hash_size`` is outside 2 through 64.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        with Image.open("photo.jpg") as image:
+            texture = ImageHash.crop_resistant_hash(image)
+        ```
     """
     return _histogram_hash(image, hash_size, "crop-resistant", "L")
 
@@ -373,6 +429,14 @@ def dhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
     Raises:
         TypeError: ``image`` is not a Blanket image, or ``hash_size`` is not an integer.
         ValueError: The image is empty, or ``hash_size`` is outside 2 through 64.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        with Image.open("photo.jpg") as image:
+            difference = ImageHash.dhash(image)
+        ```
     """
     size = _size(hash_size)
     return _hash(image, size, size, "difference")
@@ -398,6 +462,14 @@ def phash(image: Image.Image, hash_size: int = 8, highfreq_factor: int = 4) -> I
     Raises:
         TypeError: ``image`` is not a Blanket image, or a size argument is not an integer.
         ValueError: The image is empty, or a size argument is outside its allowed range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHash
+
+        with Image.open("photo.jpg") as image:
+            perceptual = ImageHash.phash(image)
+        ```
     """
     size = _size(hash_size)
     if isinstance(highfreq_factor, bool) or not isinstance(highfreq_factor, int):

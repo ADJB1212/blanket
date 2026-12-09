@@ -29,6 +29,16 @@ class GpuUnsignedImage:
 
     Results are independent resident images. CPU export restores unsigned
     sample values; tensor export and statistics use normalized working units.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageGpu
+
+        samples = (4096).to_bytes(2, "little") * (64 * 64)
+        image = Image.frombytes("L", (64, 64), samples, bit_depth=16)
+        gpu = ImageGpu.from_image(image, backend="metal")
+        thumbnail = gpu.resize((32, 32)).to_image()
+        ```
     """
 
     def __init__(self, image: GpuImage, mode: str, depth: int) -> None:
@@ -48,22 +58,46 @@ class GpuUnsignedImage:
 
     @property
     def size(self) -> tuple[int, int]:
-        """Image dimensions as (width, height)."""
+        """Image dimensions as (width, height).
+
+        Examples:
+            ```python
+            width, height = gpu.size
+            ```
+        """
         return self._image.size
 
     @property
     def info(self) -> dict[object, object]:
-        """Mutable metadata dictionary associated with this image handle."""
+        """Mutable metadata dictionary associated with this image handle.
+
+        Examples:
+            ```python
+            gpu.info["description"] = "16-bit scan"
+            ```
+        """
         return self._image.info
 
     @property
     def runtime(self) -> str:
-        """Execution runtime: 'native', 'torch', or 'cuda'."""
+        """Execution runtime: 'native', 'torch', or 'cuda'.
+
+        Examples:
+            ```python
+            print(gpu.runtime)
+            ```
+        """
         return self._image.runtime
 
     @property
     def device(self) -> str:
-        """Execution device identifier: 'metal', 'mps', or 'cuda:<index>'."""
+        """Execution device identifier: 'metal', 'mps', or 'cuda:<index>'.
+
+        Examples:
+            ```python
+            print(gpu.device)
+            ```
+        """
         return self._image.device
 
     def _result(self, image: GpuImage, mode: str | None = None) -> GpuUnsignedImage:
@@ -84,6 +118,11 @@ class GpuUnsignedImage:
             An independent Image in the original mode and 10/12/16-bit depth,
             with copied metadata. Normalized working values are clipped and
             rounded half upward to the original integer range.
+
+        Examples:
+            ```python
+            cpu_image = gpu.to_image()
+            ```
         """
         if self.runtime == "native":
             self._image._check()
@@ -96,7 +135,13 @@ class GpuUnsignedImage:
         return result
 
     def synchronize(self) -> None:
-        """Wait for this image's pending GPU work without downloading pixels."""
+        """Wait for this image's pending GPU work without downloading pixels.
+
+        Examples:
+            ```python
+            gpu.synchronize()
+            ```
+        """
         self._image.synchronize()
 
     def record_event(self) -> Event:
@@ -104,6 +149,12 @@ class GpuUnsignedImage:
 
         Returns:
             An Event that remains valid after this image handle closes.
+
+        Examples:
+            ```python
+            event = gpu.record_event()
+            event.wait()
+            ```
         """
         return self._image.record_event()
 
@@ -117,6 +168,12 @@ class GpuUnsignedImage:
 
         Raises:
             ValueError: The image uses the PyTorch MPS runtime.
+
+        Examples:
+            ```python
+            async def download(gpu):
+                return await gpu.to_image_async()
+            ```
         """
         from ._gpu_async import submit
 
@@ -126,7 +183,13 @@ class GpuUnsignedImage:
         return submit(retained.to_image, device=self.device)
 
     def close(self) -> None:
-        """Release this handle; queued operations and retained transfers stay valid."""
+        """Release this handle; queued operations and retained transfers stay valid.
+
+        Examples:
+            ```python
+            gpu.close()
+            ```
+        """
         self._image.close()
 
     def copy(self) -> GpuUnsignedImage:
@@ -134,6 +197,11 @@ class GpuUnsignedImage:
 
         Returns:
             A GpuUnsignedImage with the same mode, size, depth, and metadata.
+
+        Examples:
+            ```python
+            duplicate = gpu.copy()
+            ```
         """
         return self._result(self._image._run(6))
 
@@ -151,6 +219,11 @@ class GpuUnsignedImage:
             A resident image in the original mode/depth. RGBA filtering uses
             premultiplied alpha; float working precision can differ from CPU
             integer filtering.
+
+        Examples:
+            ```python
+            thumbnail = gpu.resize((32, 32))
+            ```
         """
         return self._result(self._image.resize(size, resample, linear_light=linear_light))
 
@@ -163,6 +236,11 @@ class GpuUnsignedImage:
 
         Returns:
             An independent unsigned image of the requested size and original depth.
+
+        Examples:
+            ```python
+            tile = gpu.crop((8, 8, 40, 40))
+            ```
         """
         return self._result(self._image.crop(box))
 
@@ -175,6 +253,13 @@ class GpuUnsignedImage:
         Returns:
             An independent unsigned image; quarter-turn rotations and diagonal
             transposes swap its width and height.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            flipped = gpu.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            ```
         """
         return self._result(self._image.transpose(method))
 
@@ -187,6 +272,11 @@ class GpuUnsignedImage:
 
         Returns:
             An independent unsigned image with unchanged size, mode, and depth.
+
+        Examples:
+            ```python
+            shifted = gpu.offset(8, -4)
+            ```
         """
         return self._result(self._image.offset(x, y))
 
@@ -196,6 +286,11 @@ class GpuUnsignedImage:
         Returns:
             A resident image containing (2**bit_depth - 1) minus each original
             unsigned value, with mode and depth preserved.
+
+        Examples:
+            ```python
+            negative = gpu.invert()
+            ```
         """
         return self._result(self._image.invert())
 
@@ -208,6 +303,11 @@ class GpuUnsignedImage:
         Returns:
             An independent unsigned image. RGBA alpha is preserved; color samples
             saturate to the original unsigned range.
+
+        Examples:
+            ```python
+            brighter = gpu.brightness(1.2)
+            ```
         """
         return self._result(self._image.brightness(factor))
 
@@ -220,6 +320,11 @@ class GpuUnsignedImage:
 
         Returns:
             A quantized unsigned image with alpha preserved. L input is copied.
+
+        Examples:
+            ```python
+            desaturated = gpu.color(0.5)
+            ```
         """
         return self._result(self._image.color(factor))
 
@@ -232,6 +337,11 @@ class GpuUnsignedImage:
 
         Returns:
             A quantized unsigned image with alpha preserved, in the original depth.
+
+        Examples:
+            ```python
+            higher_contrast = gpu.contrast(1.3)
+            ```
         """
         return self._result(self._image.contrast(factor))
 
@@ -245,6 +355,11 @@ class GpuUnsignedImage:
         Returns:
             An unsigned image retaining border samples and RGBA alpha. Images
             smaller than 3 pixels on either axis are copied.
+
+        Examples:
+            ```python
+            sharper = gpu.sharpness(1.5)
+            ```
         """
         return self._result(self._image.sharpness(factor))
 
@@ -257,6 +372,11 @@ class GpuUnsignedImage:
         Returns:
             A resident unsigned image with replicated edges. Working passes use
             float32; quantization occurs after the complete blur.
+
+        Examples:
+            ```python
+            blurred = gpu.box_blur((2, 1))
+            ```
         """
         return self._result(self._image.box_blur(radius))
 
@@ -269,6 +389,11 @@ class GpuUnsignedImage:
         Returns:
             A resident unsigned image with replicated edges and filtered alpha.
             Quantization occurs after all float32 passes.
+
+        Examples:
+            ```python
+            blurred = gpu.gaussian_blur(radius=2)
+            ```
         """
         return self._result(self._image.gaussian_blur(radius))
 
@@ -281,6 +406,11 @@ class GpuUnsignedImage:
 
         Returns:
             A resident unsigned image with replicated edges, including alpha.
+
+        Examples:
+            ```python
+            filtered = gpu.rank_filter(size=3, rank=4)
+            ```
         """
         return self._result(self._image.rank_filter(size, rank))
 
@@ -292,6 +422,11 @@ class GpuUnsignedImage:
 
         Returns:
             An unsigned image with replicated edges and unchanged size/depth.
+
+        Examples:
+            ```python
+            filtered = gpu.min_filter(size=3)
+            ```
         """
         return self.rank_filter(size, 0)
 
@@ -303,6 +438,11 @@ class GpuUnsignedImage:
 
         Returns:
             An unsigned image with replicated edges and unchanged size/depth.
+
+        Examples:
+            ```python
+            filtered = gpu.max_filter(size=3)
+            ```
         """
         return self.rank_filter(size, size * size - 1)
 
@@ -314,6 +454,11 @@ class GpuUnsignedImage:
 
         Returns:
             An unsigned image with replicated edges and unchanged size/depth.
+
+        Examples:
+            ```python
+            denoised = gpu.median_filter(size=3)
+            ```
         """
         return self.rank_filter(size, size * size // 2)
 
@@ -328,6 +473,11 @@ class GpuUnsignedImage:
         Returns:
             A resident image quantized to the original depth after sharpening.
             Alpha is processed as a channel.
+
+        Examples:
+            ```python
+            sharpened = gpu.unsharp_mask(radius=2, percent=125, threshold=3)
+            ```
         """
         return self._result(self._image.unsharp_mask(radius, percent, threshold / ((1 << self.bit_depth) - 1)))
 
@@ -342,6 +492,12 @@ class GpuUnsignedImage:
         Returns:
             A resident unsigned image. All channels, including alpha, are filtered;
             border samples are retained.
+
+        Examples:
+            ```python
+            kernel = [0, -1, 0, -1, 5, -1, 0, -1, 0]
+            sharpened = gpu.convolve(kernel, scale=1)
+            ```
         """
         return self._result(self._image.convolve(kernel, scale=scale, offset=offset / ((1 << self.bit_depth) - 1)))
 
@@ -355,6 +511,11 @@ class GpuUnsignedImage:
         Returns:
             A resident image with every channel blended and quantized to the
             original depth, including alpha.
+
+        Examples:
+            ```python
+            crossfade = gpu.blend(other, alpha=0.25)
+            ```
         """
         return self._result(self._image.blend(self._other(other), alpha))
 
@@ -367,6 +528,11 @@ class GpuUnsignedImage:
 
         Returns:
             A resident RGBA image quantized to the original unsigned depth.
+
+        Examples:
+            ```python
+            composited = gpu.alpha_composite(overlay, linear_light=True)
+            ```
         """
         return self._result(self._image.alpha_composite(self._other(source), linear_light=linear_light))
 
@@ -383,6 +549,11 @@ class GpuUnsignedImage:
         Returns:
             An image of the background size, with every band interpolated and
             quantized to the original depth. Out-of-bounds source regions clip.
+
+        Examples:
+            ```python
+            composited = gpu.paste(tile, box=(8, 12))
+            ```
         """
         return self._result(self._image.paste(self._other(source), box, mask))
 
@@ -399,6 +570,11 @@ class GpuUnsignedImage:
 
         Raises:
             ValueError: The layout is invalid or the image is closed.
+
+        Examples:
+            ```python
+            tensor = gpu.to_torch(layout="CHW")
+            ```
         """
         return self._image.to_torch(layout=layout)
 
@@ -410,6 +586,11 @@ class GpuUnsignedImage:
 
         Returns:
             An independent L-mode GpuUnsignedImage with the original depth.
+
+        Examples:
+            ```python
+            red = gpu.getchannel("R")
+            ```
         """
         self._image._check()
         if isinstance(channel, str):
@@ -425,6 +606,11 @@ class GpuUnsignedImage:
         Returns:
             A tuple of L-mode GpuUnsignedImage objects in band order, all retaining
             the original size and sample depth.
+
+        Examples:
+            ```python
+            red, green, blue = gpu.split()
+            ```
         """
         return tuple(self._result(band, "L") for band in self._image.split())
 
@@ -441,6 +627,13 @@ class GpuUnsignedImage:
         Returns:
             A resident image quantized to the original depth. Out-of-bounds
             coordinates fill with zero; alpha is sampled independently.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            shifted = gpu.transform(gpu.size, Image.Transform.AFFINE, (1, 0, -4, 0, 1, 0))
+            ```
         """
         return self._result(self._image.transform(size, method, data, resample))
 
@@ -455,6 +648,11 @@ class GpuUnsignedImage:
         Returns:
             A resident unsigned image with zero fill outside the source.
             Interpolated samples, including alpha, quantize to the original depth.
+
+        Examples:
+            ```python
+            rotated = gpu.rotate(30, expand=True)
+            ```
         """
         return self._result(self._image.rotate(angle, resample, expand=expand))
 
@@ -469,6 +667,13 @@ class GpuUnsignedImage:
         Returns:
             An unsigned image sized like the map and quantized to the original
             depth. Nonfinite/out-of-bounds coordinates fill with zero.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            warped = gpu.remap(coordinates, resample=Image.Resampling.BILINEAR)
+            ```
         """
         return self._result(self._image.remap(coordinates, resample))
 
@@ -479,5 +684,14 @@ class GpuUnsignedImage:
             A GpuReduction with per-band extrema and moments, including alpha.
             to_cpu() reports values in 0..1 units, not original unsigned integer
             units; accumulation uses float32.
+
+        Examples:
+            ```python
+            stats = gpu.statistics()
+            try:
+                values = stats.to_cpu()
+            finally:
+                stats.close()
+            ```
         """
         return self._image.statistics()

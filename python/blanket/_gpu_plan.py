@@ -131,6 +131,17 @@ class ProcessingPlan:
             A dictionary with steps (fused dispatch count), tile_size (width,
             height), halo (horizontal, vertical), and scratch_bytes (total
             intermediate storage). Sizes and halos are measured in pixels.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            plan = ImageGpu.ProcessingPlan(gpu.size, gpu.mode, [("invert", {})])
+            try:
+                details = plan.info()
+            finally:
+                plan.close()
+            ```
         """
         resource = self._check()
         steps, tile, halo, scratch_bytes = resource.info()
@@ -146,6 +157,17 @@ class ProcessingPlan:
         Returns:
             An independent resident image in the plan's sample precision.
             Float32 plans promote float16 storage on the GPU.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            plan = ImageGpu.ProcessingPlan(gpu.size, gpu.mode, [("invert", {})])
+            try:
+                output = plan.run(gpu)
+            finally:
+                plan.close()
+            ```
         """
         return self.run_batch([image])[0]
 
@@ -165,6 +187,17 @@ class ProcessingPlan:
             TypeError: An input is not a supported GPU image type.
             ValueError: The plan is closed, the batch is too large, or an input
                 descriptor/execution context differs.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            plan = ImageGpu.ProcessingPlan(gpu.size, gpu.mode, [("invert", {})])
+            try:
+                outputs = plan.run_batch([gpu, other])
+            finally:
+                plan.close()
+            ```
         """
         from ._gpu_unsigned import GpuUnsignedImage
         from .ImageGpu import GpuImage
@@ -197,6 +230,17 @@ class ProcessingPlan:
 
         Queued commands retain their controls and scratch storage. Repeated calls
         are allowed; further execution or info queries raise ValueError.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            plan = ImageGpu.ProcessingPlan(gpu.size, gpu.mode, [("invert", {})])
+            try:
+                output = plan.run(gpu)
+            finally:
+                plan.close()
+            ```
         """
         self._resource = None
 
@@ -224,6 +268,13 @@ def configure_cache(*, image_bytes: int = 128 * 1024 * 1024, control_bytes: int 
     Raises:
         ValueError: A budget, backend, or device is invalid.
         RuntimeError: The requested backend is unavailable.
+
+    Examples:
+        ```python
+        from blanket import ImageGpu
+
+        ImageGpu.configure_cache(backend="metal", image_bytes=64 * 1024 * 1024)
+        ```
     """
     from .ImageGpu import _require
 
@@ -253,6 +304,13 @@ def cache_info(*, backend: str = "metal", device: int = 0) -> dict[str, int]:
         A dictionary of integer byte counts: image_bytes, image_limit,
         control_bytes, and control_limit. Live images and resources retained
         by submitted work are not all represented by these cache totals.
+
+    Examples:
+        ```python
+        from blanket import ImageGpu
+
+        print(ImageGpu.cache_info(backend="metal"))
+        ```
     """
     from .ImageGpu import _require
 

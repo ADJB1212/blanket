@@ -79,6 +79,15 @@ class Stat:
 
         Returns:
             Bin counts for every band.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageStat
+
+            image = Image.new("L", (4, 4), 128)
+            histogram = ImageStat.Stat(image).h
+            count = histogram[128]
+            ```
         """
         histogram = self._histogram
         if not isinstance(histogram, list):

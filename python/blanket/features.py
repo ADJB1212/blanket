@@ -287,6 +287,13 @@ def check_codec(codec: str) -> bool:
 
     Raises:
         ValueError: ``codec`` is not one of the Pillow codec identifiers.
+
+    Examples:
+        ```python
+        from blanket import features
+
+        print(features.check_codec("jpg"))
+        ```
     """
     if codec not in ("jpg", "jpg_2000", "zip", "libtiff"):
         raise ValueError(f"Unknown codec {codec}")
@@ -304,6 +311,13 @@ def version_codec(codec: str) -> str | None:
 
     Raises:
         ValueError: ``codec`` is not one of the Pillow codec identifiers.
+
+    Examples:
+        ```python
+        from blanket import features
+
+        print(features.version_codec("jpg"))
+        ```
     """
     if not check_codec(codec):
         return None
@@ -379,6 +393,13 @@ def check_feature(feature: str) -> bool | None:
 
     Raises:
         ValueError: ``feature`` is not a known Pillow feature flag.
+
+    Examples:
+        ```python
+        from blanket import features
+
+        print(features.check_feature("libjpeg_turbo"))
+        ```
     """
     if feature not in ("raqm", "fribidi", "harfbuzz", "libjpeg_turbo", "mozjpeg", "zlib_ng", "libimagequant", "xcb"):
         raise ValueError(f"Unknown feature {feature}")
@@ -396,6 +417,13 @@ def check_module(feature: str) -> bool:
 
     Raises:
         ValueError: ``feature`` is not a known module name.
+
+    Examples:
+        ```python
+        from blanket import features
+
+        print(features.check_module("webp"))
+        ```
     """
     canonical = feature.lower().replace("-", "_")
     if canonical in ("pil", "tkinter", "tk", "freetype2", "freetype", "raqm", "fribidi"):

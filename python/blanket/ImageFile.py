@@ -47,6 +47,16 @@ class Parser:
 
         Returns:
             An independent image once a progressive pass is available, otherwise None.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageFile
+
+            data = Image.new("RGB", (32, 32), "navy").encode("JPEG")
+            parser = ImageFile.Parser()
+            parser.feed(data)
+            preview = parser.image
+            ```
         """
         if self._closed or self._decoder is None:
             return self._image
@@ -63,6 +73,17 @@ class Parser:
             ValueError: The parser is already closed.
             UnidentifiedImageError: The prefix is neither JPEG nor JPEG XL.
             OSError: The chunk is malformed.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageFile
+
+            data = Image.new("RGB", (32, 32), "navy").encode("JPEG")
+            parser = ImageFile.Parser()
+            for offset in range(0, len(data), 256):
+                parser.feed(data[offset : offset + 256])
+            image = parser.close()
+            ```
         """
         if self._closed:
             raise ValueError("closed image parser")
@@ -109,6 +130,16 @@ class Parser:
         Raises:
             ValueError: The parser was already closed without an image.
             OSError: The header or image data is incomplete.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageFile
+
+            data = Image.new("RGB", (32, 32), "navy").encode("JPEG")
+            parser = ImageFile.Parser()
+            parser.feed(data)
+            image = parser.close()
+            ```
         """
         if self._closed:
             if self._image is None:
@@ -164,13 +195,37 @@ class PngWriter:
 
         Raises:
             ValueError: The writer is closed or the rows exceed the image.
+
+        Examples:
+            ```python
+            from io import BytesIO
+            from blanket import ImageFile
+
+            output = BytesIO()
+            with ImageFile.PngWriter(output, "L", (3, 2)) as writer:
+                writer.write(bytes([0, 128, 255]))
+                writer.write(bytes([255, 128, 0]))
+            ```
         """
         if self._writer is None:
             raise ValueError("closed PNG writer")
         self._writer.write(data if isinstance(data, bytes) else memoryview(data).tobytes())
 
     def close(self) -> None:
-        """Finish PNG output and close owned files; reject missing rows."""
+        """Finish PNG output and close owned files; reject missing rows.
+
+        Examples:
+            ```python
+            from io import BytesIO
+            from blanket import ImageFile
+
+            output = BytesIO()
+            writer = ImageFile.PngWriter(output, "L", (1, 1))
+            writer.write(bytes([128]))
+            writer.close()
+            png = output.getvalue()
+            ```
+        """
         writer, self._writer = self._writer, None
         try:
             if writer is not None:

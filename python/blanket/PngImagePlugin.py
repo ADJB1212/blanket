@@ -32,6 +32,14 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
 
     Returns:
         Sanitized bytes, an exception to raise when a later frame is unreadable, and the frame count when known.
+
+    Examples:
+        ```python
+        from pathlib import Path
+        from blanket.PngImagePlugin import sanitize_apng
+
+        result = sanitize_apng(Path("animation.png").read_bytes())
+        ```
     """
     if not data.startswith(_MAGIC):
         return data, None, None
@@ -241,6 +249,15 @@ def putchunk(fp: Writable, cid: bytes, *data: bytes) -> None:
         fp: Binary stream that accepts ``write``.
         cid: Four-byte chunk type.
         data: Chunk payload pieces, concatenated in order.
+
+    Examples:
+        ```python
+        from io import BytesIO
+        from blanket.PngImagePlugin import putchunk
+
+        buffer = BytesIO()
+        putchunk(buffer, b"tEXt", b"Title\\x00Example")
+        ```
     """
     payload = b"".join(data)
     checksum = zlib.crc32(payload, zlib.crc32(cid))
@@ -255,6 +272,15 @@ def verify_png(data: bytes) -> None:
 
     Raises:
         OSError: A chunk is truncated, has a bad checksum, or the file has no valid IEND.
+
+    Examples:
+        ```python
+        from blanket import Image
+        from blanket.PngImagePlugin import verify_png
+
+        data = Image.new("L", (4, 4)).encode("PNG")
+        verify_png(data)
+        ```
     """
     view = memoryview(data)
     position = 8
@@ -304,6 +330,16 @@ class PngInfo:
 
         Raises:
             ValueError: ``cid`` is not a valid ancillary chunk type.
+
+        Examples:
+            ```python
+            from blanket import Image
+            from blanket.PngImagePlugin import PngInfo
+
+            metadata = PngInfo()
+            metadata.add(b"vpAg", b"private data")
+            Image.new("RGB", (32, 32)).save("tagged.png", pnginfo=metadata)
+            ```
         """
         if cid not in (b"tEXt", b"zTXt", b"iTXt") and (len(cid) != 4 or not cid.isalpha() or not cid[:1].islower() or not cid[2:3].isupper()):
             raise ValueError("PNG chunk must have a valid ancillary identifier")
@@ -319,6 +355,16 @@ class PngInfo:
 
         Raises:
             ValueError: ``key`` is empty, longer than 79 bytes, or contains a null.
+
+        Examples:
+            ```python
+            from blanket import Image
+            from blanket.PngImagePlugin import PngInfo
+
+            metadata = PngInfo()
+            metadata.add_text("Title", "Sunset")
+            Image.new("RGB", (32, 32)).save("titled.png", pnginfo=metadata)
+            ```
         """
         if isinstance(value, iTXt):
             self.add_itxt(key, value, value.lang, value.tkey, zip)
@@ -343,6 +389,16 @@ class PngInfo:
 
         Raises:
             ValueError: ``key`` is empty, longer than 79 bytes, or contains a null.
+
+        Examples:
+            ```python
+            from blanket import Image
+            from blanket.PngImagePlugin import PngInfo
+
+            metadata = PngInfo()
+            metadata.add_itxt("Description", "Crep\\u00fasculo", lang="es")
+            Image.new("RGB", (32, 32)).save("captioned.png", pnginfo=metadata)
+            ```
         """
         raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
         fields = self._keyword(key) + b"\0" + bytes((int(zip), 0)) + lang.encode("ascii") + b"\0" + tkey.encode("utf-8") + b"\0"

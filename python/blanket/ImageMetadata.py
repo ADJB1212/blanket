@@ -261,6 +261,13 @@ def get_iptc(fp: _File) -> tuple[tuple[int, int, bytes], ...]:
 
     Raises:
         ValueError: An IPTC record is malformed.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        fields = ImageMetadata.get_iptc("press-photo.jpg")
+        ```
     """
     data = read_bytes(fp, restore_position=True)
     return tuple(_get_iptc(data))
@@ -286,6 +293,14 @@ def rewrite_iptc(fp: _File, datasets: Iterable[tuple[int, int, bytes]], output: 
     Raises:
         TypeError: A dataset value is not bytes.
         ValueError: A record is missing or invalid, or the streams are not distinct.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        # The source JPEG already contains an IPTC record.
+        ImageMetadata.rewrite_iptc("press-photo.jpg", [(2, 120, b"Updated caption")], "captioned.jpg")
+        ```
     """
     if output is fp and hasattr(fp, "read"):
         raise ValueError("input and output streams must be distinct")
@@ -328,6 +343,13 @@ def read_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], *,
     Raises:
         TypeError: ``policy`` is not a ``MetadataPolicy``.
         OSError: The sidecar exists but cannot be read.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        packet = ImageMetadata.read_xmp_sidecar("photo.jpg")
+        ```
     """
     if policy is not None and not isinstance(policy, MetadataPolicy):
         raise TypeError("policy must be a MetadataPolicy or None")
@@ -353,6 +375,15 @@ def write_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], x
 
     Raises:
         TypeError: ``policy`` or ``xmp`` has the wrong type.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        packet = ImageMetadata.read_xmp_sidecar("original.jpg")
+        if packet is not None:
+            ImageMetadata.write_xmp_sidecar("copy.jpg", packet)
+        ```
     """
     raw = _sidecar_packet(_bytes(xmp, "xmp"), policy)
     return Path(_write_xmp_sidecar(os.fsdecode(fp), raw or b""))
@@ -409,6 +440,13 @@ def get_c2pa(fp: _File) -> ContentCredentials | None:
     Raises:
         OSError: The source cannot be read or identified.
         ValueError: The format is unsupported or a container or credential structure is malformed.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        credentials = ImageMetadata.get_c2pa("photo.jpg")
+        ```
     """
     report = _get_c2pa(read_bytes(fp, restore_position=True))
     if report is None:
@@ -440,6 +478,13 @@ def get_geometry(fp: _File) -> ImageGeometry:
 
     Raises:
         ValueError: An aperture field is malformed.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        geometry = ImageMetadata.get_geometry("scan.tiff")
+        ```
     """
     data = read_bytes(fp, restore_position=True)
     format, _, _, _ = _inspect(data, None)

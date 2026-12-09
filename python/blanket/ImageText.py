@@ -59,6 +59,14 @@ class Text[T: (str, bytes)]:
 
         Raises:
             ValueError: The text mode is outside RGB and RGBA.
+
+        Examples:
+            ```python
+            from blanket.ImageText import Text
+
+            label = Text("A caption for the image")
+            label.embed_color()
+            ```
         """
         if self.mode not in ("RGB", "RGBA"):
             raise ValueError("Embedded color supported only in RGB and RGBA modes")
@@ -70,6 +78,14 @@ class Text[T: (str, bytes)]:
         Args:
             width: Outline thickness in pixels. Zero clears the outline.
             fill: Outline ink. Defaults to the text fill supplied when drawing.
+
+        Examples:
+            ```python
+            from blanket.ImageText import Text
+
+            label = Text("A caption for the image")
+            label.stroke(width=1, fill="black")
+            ```
         """
         self.stroke_width = width
         self.stroke_fill = fill
@@ -84,6 +100,14 @@ class Text[T: (str, bytes)]:
         Raises:
             ValueError: The text spans multiple lines or the font cannot
                 measure it with the selected layout options.
+
+        Examples:
+            ```python
+            from blanket.ImageText import Text
+
+            label = Text("A caption for the image")
+            advance = label.get_length()
+            ```
         """
         multiline = "\n" in self.text if isinstance(self.text, str) else b"\n" in self.text
         if multiline:
@@ -109,6 +133,14 @@ class Text[T: (str, bytes)]:
         Raises:
             ValueError: An anchor, alignment, spacing, stroke, or shaping
                 option is invalid for this layout.
+
+        Examples:
+            ```python
+            from blanket.ImageText import Text
+
+            label = Text("A caption for the image")
+            bounds = label.get_bbox((8, 8), anchor="lt")
+            ```
         """
         boxes = []
         for (x, y), line, line_anchor in self._layout(xy, anchor, align, embedded_color=embedded_color):
@@ -193,6 +225,14 @@ class Text[T: (str, bytes)]:
             ValueError: The writing direction is unsupported, a word is too
                 wide without scaling, or the requested scaling cannot fit the
                 text within the supplied dimensions and size limit.
+
+        Examples:
+            ```python
+            from blanket.ImageText import Text
+
+            label = Text("A caption for the image")
+            label.wrap(96)
+            ```
         """
         if self.direction not in (None, "ltr"):
             raise ValueError("Only ltr direction supported")

@@ -20,6 +20,9 @@ from itertools import product
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 
+from . import Image, ImagePath
+from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_corners, filter_distance_field, filter_edge_paths, filter_gradients, filter_isolines, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from typing import Protocol, Self, SupportsInt
@@ -42,10 +45,6 @@ if TYPE_CHECKING:
         def copy(self) -> Self: ...
 
         def reshape(self, size: int, /) -> Self: ...
-
-
-from . import Image, ImagePath
-from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_corners, filter_distance_field, filter_edge_paths, filter_gradients, filter_isolines, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
@@ -289,6 +288,16 @@ def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: f
 
     Returns:
         Polylines with pixel centers at integer coordinates, x right and y down.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageDraw, ImageFilter
+
+        image = Image.new("L", (64, 64))
+        ImageDraw.Draw(image).rectangle((16, 16, 47, 47), fill=255)
+        paths = ImageFilter.edge_paths(image, low_threshold=0.1, high_threshold=0.2)
+        vertices = paths[0].tolist()
+        ```
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -313,6 +322,15 @@ def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
 
     Returns:
         Polylines with pixel centers at integer coordinates, x right and y down.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        gradient = Image.linear_gradient("L")
+        curves = ImageFilter.isolines(gradient, level=0.5)
+        midpoint_curve = curves[0].tolist()
+        ```
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -339,6 +357,15 @@ def corners(image: Image.Image, *, method: str = "harris", threshold: float | No
     Returns:
         A path containing independent points, strongest first. Pixel centers
         have integer coordinates, with x right and y down.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageDraw, ImageFilter
+
+        image = Image.new("L", (64, 64))
+        ImageDraw.Draw(image).rectangle((16, 16, 47, 47), fill=255)
+        points = ImageFilter.corners(image, method="harris").tolist()
+        ```
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -381,6 +408,19 @@ class Filter(ABC):
 
         Raises:
             NotImplementedError: The subclass does not implement filtering.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageFilter
+
+
+            class IdentityFilter(ImageFilter.Filter):
+                def filter(self, image):
+                    return image
+
+
+            result = Image.linear_gradient("L").filter(IdentityFilter())
+            ```
         """
         raise NotImplementedError
 

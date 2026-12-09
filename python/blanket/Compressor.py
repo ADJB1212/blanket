@@ -134,6 +134,14 @@ class LossyImageCompressor:
 
         Returns:
             ``ssim``, ``ms_ssim``, ``ssimulacra2``, or None when no metric is set.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LossyImageCompressor
+
+            compressor = LossyImageCompressor(metric="ssim", min_score=0.98)
+            print(compressor.metric)
+            ```
         """
         return self._native.metric
 
@@ -143,6 +151,14 @@ class LossyImageCompressor:
 
         Returns:
             The minimum accepted score for ``metric``, or None when no metric is set.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LossyImageCompressor
+
+            compressor = LossyImageCompressor(metric="ssim", min_score=0.98)
+            print(compressor.min_score)
+            ```
         """
         return self._native.min_score
 
@@ -152,12 +168,29 @@ class LossyImageCompressor:
 
         Returns:
             The maximum encoded size in bytes, or None when no budget is set.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LossyImageCompressor
+
+            compressor = LossyImageCompressor(target_size=65536)
+            print(compressor.target_size)
+            ```
         """
         return self._target_size
 
     @property
     def return_report(self) -> bool:
-        """Whether save() and encode() include a compression report."""
+        """Whether save() and encode() include a compression report.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LossyImageCompressor
+
+            compressor = LossyImageCompressor(return_report=True)
+            print(compressor.return_report)
+            ```
+        """
         return self._return_report
 
     @property
@@ -289,7 +322,16 @@ class LosslessImageCompressor:
 
     @property
     def return_report(self) -> bool:
-        """Whether save() and encode() include a compression report."""
+        """Whether save() and encode() include a compression report.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LosslessImageCompressor
+
+            compressor = LosslessImageCompressor(return_report=True)
+            print(compressor.return_report)
+            ```
+        """
         return self._return_report
 
     @property
@@ -298,6 +340,14 @@ class LosslessImageCompressor:
 
         Returns:
             The maximum encoded size in bytes, or None when no budget is set.
+
+        Examples:
+            ```python
+            from blanket.Compressor import LosslessImageCompressor
+
+            compressor = LosslessImageCompressor(target_size=65536)
+            print(compressor.target_size)
+            ```
         """
         return self._target_size
 

@@ -142,6 +142,14 @@ class Path:
 
         Raises:
             ValueError: The path is being mapped.
+
+        Examples:
+            ```python
+            from blanket import ImagePath
+
+            path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
+            removed = path.compact(distance=2)
+            ```
         """
         if self._mapping:
             raise ValueError("Path compacted during mapping")
@@ -152,6 +160,14 @@ class Path:
 
         Returns:
             The axis-aligned bounds of the vertices.
+
+        Examples:
+            ```python
+            from blanket import ImagePath
+
+            path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
+            bounds = path.getbbox()
+            ```
         """
         return self._points.getbbox()
 
@@ -160,6 +176,14 @@ class Path:
 
         Args:
             function: Callable receiving ``x`` and ``y`` and returning a new pair.
+
+        Examples:
+            ```python
+            from blanket import ImagePath
+
+            path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
+            path.map(lambda x, y: (x * 2, y * 2))
+            ```
         """
         previous = self._mapping
         self._mapping = True
@@ -176,6 +200,14 @@ class Path:
 
         Returns:
             A copy of the coordinates.
+
+        Examples:
+            ```python
+            from blanket import ImagePath
+
+            path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
+            coordinates = path.tolist(flat=True)
+            ```
         """
         return self._points.tolist(truth(flat))
 
@@ -185,6 +217,14 @@ class Path:
         Args:
             matrix: Six coefficients ``(a, b, c, d, e, f)``.
             wrap: Period used to wrap x with ``fmod``. Zero leaves x unwrapped.
+
+        Examples:
+            ```python
+            from blanket import ImagePath
+
+            path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
+            path.transform((1, 0, 8, 0, 1, 4))
+            ```
         """
         a, b, c, d, e, f = (self._number(value) for value in matrix)
         self._points.transform((a, b, c, d, e, f), float(wrap))

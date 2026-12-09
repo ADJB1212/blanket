@@ -105,6 +105,14 @@ class Pipeline:
         Raises:
             ValueError: ``max_workers`` is less than 1.
             TypeError: A source or step result is not an image.
+
+        Examples:
+            ```python
+            from blanket import ImageBatch, ImageOps
+
+            pipeline = ImageBatch.Pipeline([ImageOps.grayscale])
+            results = pipeline.map(["first.png", "second.png"], max_workers=2)
+            ```
         """
         return list(self.iter(sources, max_workers=max_workers))
 
@@ -137,6 +145,15 @@ class Pipeline:
         Raises:
             ValueError: ``max_workers`` is less than 1.
             TypeError: A source or step result is not an image.
+
+        Examples:
+            ```python
+            from blanket import ImageBatch, ImageOps
+
+            pipeline = ImageBatch.Pipeline([ImageOps.grayscale])
+            for image in pipeline.iter(["first.png", "second.png"], max_workers=2):
+                print(image.size)
+            ```
         """
         workers = min(32, os.cpu_count() or 1) if max_workers is None else index(max_workers)
         if workers < 1:

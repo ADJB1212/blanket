@@ -121,6 +121,13 @@ class Event:
 
         Returns:
             True once the retained GPU work has completed, otherwise False.
+
+        Examples:
+            ```python
+            event = gpu.record_event()
+            if event.done():
+                print("GPU work is complete")
+            ```
         """
         if self.runtime == "native":
             return cast("MetalImage", self._resource).done()
@@ -137,6 +144,12 @@ class Event:
 
         Returns:
             None. Pixels remain resident; backend execution errors propagate.
+
+        Examples:
+            ```python
+            event = gpu.record_event()
+            event.wait()
+            ```
         """
         if self.runtime == "torch":
             cast("MpsEvent", self._event).synchronize()
@@ -209,6 +222,16 @@ class Stream:
 
         Raises:
             ValueError: Stream and event execution contexts differ.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            event = gpu.record_event()
+            with ImageGpu.Stream("cuda", device=0) as stream:
+                stream.wait_event(event)
+                result = gpu.invert()
+            ```
         """
         expected = f"cuda:{self.device}" if self.backend == "cuda" else "metal"
         if event.device != expected or (self.backend == "metal" and event.runtime != "native"):
@@ -226,6 +249,15 @@ class Stream:
         Returns:
             None. Metal waits for its shared native queue; CUDA waits for this
             stream. Backend execution errors propagate.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            with ImageGpu.Stream("cuda", device=0) as stream:
+                result = gpu.invert()
+                stream.synchronize()
+            ```
         """
         if self._stream is not None:
             from ._gpu_cuda import cupy

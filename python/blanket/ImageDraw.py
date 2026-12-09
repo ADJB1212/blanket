@@ -255,6 +255,15 @@ class ImageDraw:
 
         Returns:
             The font set on this context, or the built-in bitmap font.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            font = draw.getfont()
+            ```
         """
         if self.font is None:
             self.font = load_default()
@@ -268,6 +277,18 @@ class ImageDraw:
         bilevel values, L coverage, or LA/RGBA alpha interpolate the group's
         pixels against the destination. The mask can be reused across groups.
         The destination must be an 8-bit L, LA, RGB, or RGBA image.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            mask = Image.new("L", image.size)
+            ImageDraw.Draw(mask).ellipse((8, 8, 55, 55), fill=255)
+            with draw.clip(mask) as clipped:
+                clipped.rectangle((0, 0, 63, 63), fill="navy")
+            ```
         """
         if not isinstance(mask, Image.Image):
             raise TypeError("clip mask must be a Blanket Image")
@@ -306,6 +327,19 @@ class ImageDraw:
             shape: Closed outline to fill and stroke.
             fill: Interior ink, or None to skip the fill.
             outline: Border ink, or None to skip the outline.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            outline = ImageDraw.Outline()
+            outline.move(8, 48)
+            outline.line(32, 8)
+            outline.line(56, 48)
+            draw.shape(outline, fill="navy")
+            ```
         """
         shape.close()
         if fill is None and outline is None:
@@ -375,6 +409,15 @@ class ImageDraw:
             TypeError: If coordinates, ink, or width have incompatible types.
             ValueError: If bounds or angles are invalid, the image is closed,
                 or the ink, sample depth, or anti-aliasing mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.arc((8, 8, 55, 55), start=0, end=180, fill="navy", width=3)
+            ```
         """
         if not self.antialias:
             draw_curve(self.im._native, self._bounds(xy), start, end, index(width), "arc", False, self._ink(fill), bool(self.blend))
@@ -402,6 +445,15 @@ class ImageDraw:
             TypeError: If coordinates, inks, or width have incompatible types.
             ValueError: If bounds or angles are invalid, the image is closed,
                 or the ink, sample depth, or anti-aliasing mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.chord((8, 8, 55, 55), start=0, end=120, fill="navy")
+            ```
         """
         if not self.antialias:
             self._native_curve(xy, start, end, "chord", fill, outline, width)
@@ -420,6 +472,16 @@ class ImageDraw:
 
         Raises:
             ValueError: The mask is not mode 1, L, or RGBA.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            mask = Image.new("1", (12, 12), 1)
+            draw.bitmap((8, 8), mask, fill="navy")
+            ```
         """
         x, y = xy
         mask = bitmap.getchannel("A") if bitmap.mode == "RGBA" else bitmap
@@ -444,6 +506,15 @@ class ImageDraw:
             fill: Interior ink, or None to skip the fill.
             outline: Border ink, or None to skip the outline.
             width: Border thickness in pixels. Nonpositive values skip it.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.circle((32, 32), radius=20, outline="navy", width=2)
+            ```
         """
         x, y = xy
         self.ellipse((x - radius, y - radius, x + radius, y + radius), fill, outline, width)
@@ -505,6 +576,15 @@ class ImageDraw:
             ValueError: If coordinates are malformed, `joint` is unsupported,
                 the image is closed, or the ink, sample depth, or anti-aliasing
                 mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.line([(8, 48), (32, 8), (56, 48)], fill="navy", width=4, joint="curve")
+            ```
         """
         if joint not in (None, "curve"):
             raise ValueError(f"joint must be None or 'curve', got {joint!r}")
@@ -540,6 +620,15 @@ class ImageDraw:
                 fractional positions.
             fill: Stroke ink. `None` uses the context's default ink.
             width: Stroke thickness in pixels, with a minimum of one.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.bezier([(8, 48), (32, 4), (56, 48)], fill="navy", width=3)
+            ```
         """
         draw_bezier(self.im._native, xy, self._ink(fill), max(1, index(width)), bool(self.blend), truth(self.antialias))
 
@@ -602,6 +691,15 @@ class ImageDraw:
             TypeError: If coordinates, inks, or width have incompatible types.
             ValueError: If bounds or angles are invalid, the image is closed,
                 or the ink, sample depth, or anti-aliasing mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.pieslice((8, 8, 55, 55), start=0, end=90, fill="navy")
+            ```
         """
         if not self.antialias:
             self._native_curve(xy, start, end, "pie", fill, outline, width)
@@ -707,6 +805,15 @@ class ImageDraw:
             ValueError: If fewer than two vertices are supplied, coordinates
                 are malformed, the image is closed, or the ink, sample depth,
                 or anti-aliasing mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.polygon([(8, 48), (32, 8), (56, 48)], fill="navy")
+            ```
         """
         points = self._coords(xy)
         if len(points) < 2:
@@ -744,6 +851,15 @@ class ImageDraw:
                 incompatible types.
             ValueError: If the circle, rotation, or side count is invalid,
                 the image is closed, or drawing in the image mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.regular_polygon(((32, 32), 24), n_sides=6, fill="navy")
+            ```
         """
         points = _compute_regular_polygon_vertices(bounding_circle, n_sides, rotation)
         self.polygon(points, fill, outline, width)
@@ -828,6 +944,15 @@ class ImageDraw:
                 types.
             ValueError: If bounds, radius, or corner flags are invalid, the
                 image is closed, or drawing in the image mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle((8, 8, 55, 55), radius=8, fill="navy")
+            ```
         """
         x0, y0, x1, y1 = self._bounds(xy)
         if not isfinite(radius) or radius < 0:
@@ -1084,6 +1209,15 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If alignment, anchor, spacing, stroke width, or direction
                 is invalid, or drawing in the image mode is unsupported.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            draw.multiline_text((4, 4), "North\\nSouth", fill="navy", spacing=6)
+            ```
         """
         if isinstance(text, Text):
             self.text(xy, text, fill, anchor=anchor, align=align, embedded_color=embedded_color)
@@ -1168,6 +1302,15 @@ class ImageDraw:
         Raises:
             TypeError: If the text or font interface is incompatible.
             ValueError: If text contains newlines or the fallback size is invalid.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            advance = draw.textlength("Label")
+            ```
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)
@@ -1227,6 +1370,15 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If stroke width, font size, anchor, or multiline
                 layout options are invalid.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            bounds = draw.textbbox((8, 8), "Label", anchor="lt")
+            ```
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)
@@ -1296,6 +1448,15 @@ class ImageDraw:
             TypeError: If arguments or the font interface are incompatible.
             ValueError: If alignment, anchor, spacing, stroke width, direction,
                 or fallback size is invalid.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageDraw
+
+            image = Image.new("RGB", (64, 64), "white")
+            draw = ImageDraw.Draw(image)
+            bounds = draw.multiline_textbbox((4, 4), "North\\nSouth", spacing=6)
+            ```
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)

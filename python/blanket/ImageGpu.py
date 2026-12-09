@@ -105,6 +105,13 @@ def capabilities(backend: str = "metal", *, device: int = 0) -> dict[str, object
 
     Raises:
         ValueError: The backend name or device index is invalid.
+
+    Examples:
+        ```python
+        from blanket import ImageGpu
+
+        print(ImageGpu.capabilities("metal"))
+        ```
     """
     if backend not in ("metal", "cuda"):
         raise ValueError(f"unsupported GPU backend: {backend!r}")
@@ -250,6 +257,14 @@ def from_image(image: Image.Image, *, backend: str = "metal", runtime: str = "na
     Raises:
         ValueError: The mode, depth, dimensions, runtime, or options are invalid.
         RuntimeError: The requested backend or runtime is unavailable.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageGpu
+
+        image = Image.new("RGB", (64, 64), "navy")
+        gpu = ImageGpu.from_image(image)
+        ```
     """
     if backend not in ("metal", "cuda") or runtime not in ("native", "torch"):
         raise ValueError(f"unsupported GPU backend or runtime: backend={backend!r}, runtime={runtime!r}")
@@ -312,6 +327,15 @@ def from_image_async(image: Image.Image, *, backend: str = "metal", runtime: str
 
     Raises:
         ValueError: The runtime is not native Metal or CUDA.
+
+    Examples:
+        ```python
+        from blanket import ImageGpu
+
+
+        async def upload(image):
+            return await ImageGpu.from_image_async(image, backend="metal")
+        ```
     """
     if runtime != "native":
         raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -360,6 +384,15 @@ def from_torch(tensor: Tensor, *, layout: str, mode: str | None = None, copy: bo
     Raises:
         ValueError: Layout, dtype, channels, mode, or sample depth is unsupported.
         RuntimeError: The matching GPU backend or PyTorch support is unavailable.
+
+    Examples:
+        ```python
+        import torch
+        from blanket import ImageGpu
+
+        tensor = torch.zeros((3, 64, 64), dtype=torch.uint8, device="cuda")
+        gpu = ImageGpu.from_torch(tensor, layout="CHW")
+        ```
     """
     if runtime not in ("torch", "native"):
         raise ValueError(f"unsupported GPU runtime: {runtime!r}")
@@ -419,6 +452,16 @@ def merge(mode: str, bands: Sequence[GpuImage]) -> GpuImage:
 
     Raises:
         ValueError: The mode, band count, size, dtype, or execution context does not match.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageGpu
+
+        image = Image.new("RGB", (64, 64), "navy")
+        gpu = ImageGpu.from_image(image)
+        red, green, blue = gpu.split()
+        bgr = ImageGpu.merge("RGB", [blue, green, red])
+        ```
     """
     if mode not in _MODES or len(bands) != _MODES[mode][0]:
         raise ValueError("mode and number of bands do not match")
@@ -450,10 +493,15 @@ class GpuImage:
     values outside that range. close releases one handle; queued work and shared
     handles retain the storage they need.
 
-    Example:
-        >>> resident = ImageGpu.from_image(image)
-        >>> result = resident.resize((320, 240)).brightness(1.2)
-        >>> cpu_image = result.to_image()
+    Examples:
+        ```python
+        from blanket import Image, ImageGpu
+
+        image = Image.new("RGB", (640, 480), "navy")
+        gpu = ImageGpu.from_image(image, backend="metal")
+        result = gpu.resize((320, 240)).brightness(1.2)
+        cpu_image = result.to_image()
+        ```
     """
 
     def __init__(self, resource: MetalImage | Tensor | CudaImage, size: tuple[int, int], mode: str, runtime: str, info: dict[object, object], *, unified_memory: bool = False, half: bool = False) -> None:
@@ -488,7 +536,13 @@ class GpuImage:
 
     @property
     def dtype(self) -> str:
-        """Sample dtype of the resident storage."""
+        """Sample dtype of the resident storage.
+
+        Examples:
+            ```python
+            print(gpu.dtype)
+            ```
+        """
         return self._dtype
 
     def _check(self) -> None:
@@ -503,6 +557,11 @@ class GpuImage:
         precision, may overflow to infinity, and releases the shared CPU
         storage option on the result. Requesting the current dtype returns a
         shared handle. Use convert() for changes in sample units.
+
+        Examples:
+            ```python
+            half = gpu.convert("RGB;F").astype("float16")
+            ```
         """
         self._check()
         if dtype == self.dtype:
@@ -573,6 +632,11 @@ class GpuImage:
             An independent GPU image in the requested mode. Byte/color-float
             conversions rescale between 0..255 and 0..1. F uses raw grayscale
             units, and same-mode conversion copies the image.
+
+        Examples:
+            ```python
+            floating = gpu.convert("RGB;F")
+            ```
         """
         self._check()
         _validate(self.size, mode)
@@ -586,6 +650,15 @@ class GpuImage:
             count, extrema, sum, sum2, moments, mean, variance, and stddev.
             Values use the source's sample units, including alpha. Power sums
             accumulate in float32 and can have rounding error; NaNs propagate.
+
+        Examples:
+            ```python
+            stats = gpu.statistics()
+            try:
+                values = stats.to_cpu()
+            finally:
+                stats.close()
+            ```
         """
         return GpuReduction(self._run(29, size=(7, _MODES[self.mode][0]), mode="F"), "statistics")
 
@@ -598,6 +671,15 @@ class GpuImage:
 
         Raises:
             ValueError: The image is closed or has floating-point samples.
+
+        Examples:
+            ```python
+            histogram = gpu.histogram()
+            try:
+                counts = histogram.to_cpu()
+            finally:
+                histogram.close()
+            ```
         """
         if _MODES[self.mode][1]:
             raise ValueError("GPU histograms currently require uint8 samples")
@@ -622,6 +704,13 @@ class GpuImage:
 
         Raises:
             ValueError: The method, coefficient count, resampling filter, or fill color is invalid.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            shifted = gpu.transform(gpu.size, Image.Transform.AFFINE, (1, 0, -4, 0, 1, 0))
+            ```
         """
         self._check()
         if method not in (Image.Transform.AFFINE, Image.Transform.PERSPECTIVE):
@@ -654,6 +743,11 @@ class GpuImage:
         Returns:
             A GPU image in the same mode; size is unchanged unless expand is True.
             Interpolation and alpha handling follow transform.
+
+        Examples:
+            ```python
+            rotated = gpu.rotate(30, expand=True)
+            ```
         """
         angle = _scalar(angle) % 360
         width, height = self.size
@@ -688,6 +782,13 @@ class GpuImage:
 
         Raises:
             ValueError: The coordinate map, resampling filter, or fill color is invalid.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            warped = gpu.remap(coordinates, resample=Image.Resampling.BILINEAR)
+            ```
         """
         coordinates._check()
         if coordinates.mode != "RGB;F":
@@ -719,6 +820,11 @@ class GpuImage:
 
         Raises:
             ValueError: The source, box, or mask does not match this image.
+
+        Examples:
+            ```python
+            composited = gpu.paste(tile, box=(8, 12))
+            ```
         """
         self._check()
         source._check()
@@ -762,6 +868,11 @@ class GpuImage:
         Returns:
             An independent L image for byte input, or F image for float input.
             Float color luminance is rescaled into raw grayscale sample units.
+
+        Examples:
+            ```python
+            gray = gpu.grayscale()
+            ```
         """
         return self.convert("F" if _MODES[self.mode][1] else "L")
 
@@ -777,6 +888,11 @@ class GpuImage:
 
         Raises:
             ValueError: The band is absent or its index is out of range.
+
+        Examples:
+            ```python
+            red = gpu.getchannel("R")
+            ```
         """
         self._check()
         if isinstance(channel, str):
@@ -795,6 +911,11 @@ class GpuImage:
         Returns:
             A tuple in image band order. Byte bands use L; float bands use F.
             Sample values are preserved without rescaling.
+
+        Examples:
+            ```python
+            red, green, blue = gpu.split()
+            ```
         """
         self._check()
         return tuple(self.getchannel(channel) for channel in range(_MODES[self.mode][0]))
@@ -810,6 +931,11 @@ class GpuImage:
         Returns:
             LA for byte grayscale, RGBA for byte color, or RGBA;F for float input.
             Float grayscale is promoted to RGB color; input pixels are unchanged.
+
+        Examples:
+            ```python
+            rgba = gpu.putalpha(128)
+            ```
         """
         self._check()
         if _MODES[self.mode][1]:
@@ -852,6 +978,11 @@ class GpuImage:
         Returns:
             A new image with the same size and mode. Edges repeat the nearest
             sample; byte passes retain fixed-point rounding.
+
+        Examples:
+            ```python
+            blurred = gpu.box_blur((2, 1))
+            ```
         """
         return self._blur(radius, False)
 
@@ -865,6 +996,11 @@ class GpuImage:
         Returns:
             A resident image of the same size and mode. All channels, including
             alpha, are filtered with replicated edges.
+
+        Examples:
+            ```python
+            blurred = gpu.gaussian_blur(radius=2)
+            ```
         """
         return self._blur(radius, True)
 
@@ -883,6 +1019,11 @@ class GpuImage:
 
         Raises:
             ValueError: ``percent`` does not fit a signed 32-bit integer.
+
+        Examples:
+            ```python
+            sharpened = gpu.unsharp_mask(radius=2, percent=125, threshold=3)
+            ```
         """
         self._check()
         percent = index(percent)
@@ -907,6 +1048,11 @@ class GpuImage:
 
         Raises:
             ValueError: The size is not an odd value from 1 through 7, or the rank is invalid.
+
+        Examples:
+            ```python
+            filtered = gpu.rank_filter(size=3, rank=4)
+            ```
         """
         size, rank = index(size), index(rank)
         if size not in (1, 3, 5, 7) or not 0 <= rank < size * size:
@@ -922,6 +1068,11 @@ class GpuImage:
         Returns:
             A resident image with replicated edges. Alpha is included and float
             NaNs propagate. Equivalent to rank_filter(size, 0).
+
+        Examples:
+            ```python
+            filtered = gpu.min_filter(size=3)
+            ```
         """
         return self.rank_filter(size, 0)
 
@@ -934,6 +1085,11 @@ class GpuImage:
         Returns:
             A resident image with replicated edges. Alpha is included and float
             NaNs propagate. Equivalent to rank_filter(size, size*size - 1).
+
+        Examples:
+            ```python
+            filtered = gpu.max_filter(size=3)
+            ```
         """
         size = index(size)
         return self.rank_filter(size, size * size - 1)
@@ -947,6 +1103,11 @@ class GpuImage:
         Returns:
             A resident image with replicated edges. Alpha is included and float
             NaNs propagate. Equivalent to rank_filter(size, size*size // 2).
+
+        Examples:
+            ```python
+            denoised = gpu.median_filter(size=3)
+            ```
         """
         size = index(size)
         return self.rank_filter(size, size * size // 2)
@@ -978,6 +1139,11 @@ class GpuImage:
 
         Raises:
             ValueError: The size, resampling filter, transfer, or color mode is unsupported.
+
+        Examples:
+            ```python
+            thumbnail = gpu.resize((32, 32))
+            ```
         """
         self._check()
         _validate(size, self.mode)
@@ -1035,6 +1201,12 @@ class GpuImage:
 
         Raises:
             ValueError: The kernel is not 3x3 or 5x5, or its parameters are invalid.
+
+        Examples:
+            ```python
+            kernel = [0, -1, 0, -1, 5, -1, 0, -1, 0]
+            sharpened = gpu.convolve(kernel, scale=1)
+            ```
         """
         if size not in (3, 5) or len(kernel) != size * size:
             raise ValueError("kernel must be 3x3 or 5x5")
@@ -1056,6 +1228,11 @@ class GpuImage:
 
         Raises:
             ValueError: The crop box is not four in-range integers.
+
+        Examples:
+            ```python
+            tile = gpu.crop((8, 8, 40, 40))
+            ```
         """
         self._check()
         if len(box) != 4:
@@ -1078,6 +1255,13 @@ class GpuImage:
 
         Raises:
             ValueError: ``method`` is not a supported transpose.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            flipped = gpu.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            ```
         """
         self._check()
         method = index(method)
@@ -1097,6 +1281,11 @@ class GpuImage:
         Returns:
             An independent image with the same size and mode. Offsets are
             reduced modulo the image dimensions.
+
+        Examples:
+            ```python
+            shifted = gpu.offset(8, -4)
+            ```
         """
         self._check()
         xoffset = index(xoffset)
@@ -1113,6 +1302,11 @@ class GpuImage:
         Returns:
             A resident image with LA and RGBA alpha preserved.
             Byte samples are truncated and clipped; float colors are not clipped.
+
+        Examples:
+            ```python
+            brighter = gpu.brightness(1.2)
+            ```
         """
         return self._run(10, values=[_scalar(factor)])
 
@@ -1126,6 +1320,11 @@ class GpuImage:
         Returns:
             A new resident image with alpha preserved. Grayscale inputs copy
             unchanged; byte color results clip, while float colors remain unbounded.
+
+        Examples:
+            ```python
+            desaturated = gpu.color(0.5)
+            ```
         """
         self._check()
         factor = _scalar(factor)
@@ -1143,6 +1342,11 @@ class GpuImage:
         Returns:
             An independent resident image with LA/RGBA alpha preserved. The mean
             uses every pixel; byte results clip and float results remain unbounded.
+
+        Examples:
+            ```python
+            higher_contrast = gpu.contrast(1.3)
+            ```
         """
         self._check()
         factor = _scalar(factor)
@@ -1165,6 +1369,11 @@ class GpuImage:
         Returns:
             A resident image retaining borders and LA and RGBA alpha.
             Images smaller than 3 pixels on either axis are copied.
+
+        Examples:
+            ```python
+            sharper = gpu.sharpness(1.5)
+            ```
         """
         self._check()
         factor = _scalar(factor)
@@ -1187,6 +1396,14 @@ class GpuImage:
         Raises:
             TypeError: ``lut`` is not an ``ImageFilter.Color3DLUT``.
             ValueError: The table and image modes or dtypes are incompatible.
+
+        Examples:
+            ```python
+            from blanket import ImageFilter
+
+            lut = ImageFilter.Color3DLUT.generate(8, lambda r, g, b: (r, g * 0.9, b))
+            graded = gpu.color_lut(lut)
+            ```
         """
         from .ImageFilter import Color3DLUT
 
@@ -1213,6 +1430,11 @@ class GpuImage:
         Returns:
             255 minus each byte sample, or 1 minus each float sample. Float
             values remain unbounded, including raw-unit F samples.
+
+        Examples:
+            ```python
+            negative = gpu.invert()
+            ```
         """
         return self._run(11)
 
@@ -1229,6 +1451,11 @@ class GpuImage:
 
         Raises:
             ValueError: The source has float samples or the table is invalid.
+
+        Examples:
+            ```python
+            negative = gpu.point([255 - value for value in range(256)])
+            ```
         """
         self._check()
         channels, floating = _MODES[self.mode]
@@ -1251,6 +1478,11 @@ class GpuImage:
         Returns:
             An independent byte GPU image. Samples below threshold are copied;
             all remaining samples become 255 minus their original value.
+
+        Examples:
+            ```python
+            solarized = gpu.solarize(threshold=192)
+            ```
         """
         threshold = index(threshold)
         return self.point([v if v < threshold else 255 - v for v in range(256)])
@@ -1267,6 +1499,11 @@ class GpuImage:
 
         Raises:
             ValueError: ``bits`` is outside 0 through 8, or the image is not byte storage.
+
+        Examples:
+            ```python
+            posterized = gpu.posterize(bits=4)
+            ```
         """
         bits = index(bits)
         if bits not in range(9):
@@ -1289,6 +1526,11 @@ class GpuImage:
 
         Returns:
             A new resident image containing abs(self - other) per sample.
+
+        Examples:
+            ```python
+            delta = gpu.difference(other)
+            ```
         """
         return self._binary(other, 0)
 
@@ -1301,6 +1543,11 @@ class GpuImage:
         Returns:
             A resident image containing self*other/255 for bytes, with integer
             truncation, or self*other for floats.
+
+        Examples:
+            ```python
+            multiplied = gpu.multiply(other)
+            ```
         """
         return self._binary(other, 1)
 
@@ -1313,6 +1560,11 @@ class GpuImage:
         Returns:
             A resident image containing white - (white-self)*(white-other)/white,
             where white is 255 for bytes and 1 for floats.
+
+        Examples:
+            ```python
+            screened = gpu.screen(other)
+            ```
         """
         return self._binary(other, 2)
 
@@ -1325,6 +1577,11 @@ class GpuImage:
         Returns:
             A new resident image of channel maxima, including alpha.
             Float NaNs propagate.
+
+        Examples:
+            ```python
+            maximum = gpu.lighter(other)
+            ```
         """
         return self._binary(other, 3)
 
@@ -1337,6 +1594,11 @@ class GpuImage:
         Returns:
             A new resident image of channel minima, including alpha.
             Float NaNs propagate.
+
+        Examples:
+            ```python
+            minimum = gpu.darker(other)
+            ```
         """
         return self._binary(other, 4)
 
@@ -1351,6 +1613,11 @@ class GpuImage:
         Returns:
             A new resident image containing (self+other)/scale + offset.
             Byte results are floored and clipped; float results are not clipped.
+
+        Examples:
+            ```python
+            averaged = gpu.add(other, scale=2)
+            ```
         """
         return self._binary(other, 5, scale, offset)
 
@@ -1365,6 +1632,11 @@ class GpuImage:
         Returns:
             A new resident image containing (self-other)/scale + offset.
             Byte results are floored and clipped; float results are not clipped.
+
+        Examples:
+            ```python
+            delta = gpu.subtract(other, offset=128)
+            ```
         """
         return self._binary(other, 6, scale, offset)
 
@@ -1379,6 +1651,11 @@ class GpuImage:
         Returns:
             A new resident image with every band, including alpha, blended.
             Byte samples are floored and clipped; float samples are not clipped.
+
+        Examples:
+            ```python
+            crossfade = gpu.blend(other, alpha=0.25)
+            ```
         """
         return self._run(2, other=other, values=[_scalar(alpha)])
 
@@ -1398,6 +1675,11 @@ class GpuImage:
 
         Raises:
             ValueError: The transfer, alpha mode, size, or execution context does not match.
+
+        Examples:
+            ```python
+            composited = gpu.alpha_composite(overlay, linear_light=True)
+            ```
         """
         self._check()
         source._check()
@@ -1423,6 +1705,11 @@ class GpuImage:
         Returns:
             None. Pixels stay resident. PyTorch MPS waits for the device queue;
             native Metal and CUDA wait for this resource's completion point.
+
+        Examples:
+            ```python
+            gpu.synchronize()
+            ```
         """
         self._check()
         if self.runtime == "native":
@@ -1444,6 +1731,11 @@ class GpuImage:
 
         Raises:
             ValueError: The image is closed.
+
+        Examples:
+            ```python
+            cpu_image = gpu.to_image()
+            ```
         """
         self._check()
         if self.dtype == "float16":
@@ -1475,6 +1767,13 @@ class GpuImage:
         Returns:
             A GpuImage sharing the backend resource and pending work, with an
             independent metadata dictionary. This call does not synchronize.
+
+        Examples:
+            ```python
+            shared = gpu.share()
+            gpu.close()
+            image = shared.to_image()
+            ```
         """
         self._check()
         return GpuImage(self._resource, self.size, self.mode, self.runtime, self.info.copy(), unified_memory=self.unified_memory, half=self.dtype == "float16")
@@ -1486,6 +1785,12 @@ class GpuImage:
             An Event retaining the image resource even if this handle closes.
             Native Metal/CUDA track resource completion; PyTorch MPS records
             an event on its current stream.
+
+        Examples:
+            ```python
+            event = gpu.record_event()
+            event.wait()
+            ```
         """
         self._check()
         return Event(self._resource, self.runtime, self.device)
@@ -1501,6 +1806,12 @@ class GpuImage:
 
         Raises:
             ValueError: This image uses the PyTorch MPS runtime.
+
+        Examples:
+            ```python
+            async def download(gpu):
+                return await gpu.to_image_async()
+            ```
         """
         if self.runtime == "torch":
             raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -1516,6 +1827,14 @@ class GpuImage:
 
         Raises:
             ValueError: The handle is closed or uses CUDA/PyTorch storage.
+
+        Examples:
+            ```python
+            from blanket import ImageGpu
+
+            shared = ImageGpu.from_image(image, backend="metal", unified_memory=True)
+            pixels = shared.to_memoryview()
+            ```
         """
         self._check()
         if self.runtime != "native":
@@ -1537,6 +1856,11 @@ class GpuImage:
 
         Raises:
             ValueError: The layout is invalid or the image is closed.
+
+        Examples:
+            ```python
+            tensor = gpu.to_torch(layout="CHW")
+            ```
         """
         self._check()
         if layout not in ("HWC", "CHW", "HW") or (layout == "HW" and _MODES[self.mode][0] != 1):
@@ -1561,6 +1885,11 @@ class GpuImage:
         Queued work, exported views, and shared CPU images retain their resources.
         Repeated calls are allowed; subsequent operations on this handle raise
         ValueError. Closing does not download pixels.
+
+        Examples:
+            ```python
+            gpu.close()
+            ```
         """
         self._resource = None
 
@@ -1583,7 +1912,14 @@ class GpuReduction:
         self.kind = kind
 
     def synchronize(self) -> None:
-        """Wait for reduction completion without downloading its values."""
+        """Wait for reduction completion without downloading its values.
+
+        Examples:
+            ```python
+            stats = gpu.statistics()
+            stats.synchronize()
+            ```
+        """
         self._image.synchronize()
 
     def record_event(self) -> Event:
@@ -1591,6 +1927,13 @@ class GpuReduction:
 
         Returns:
             An Event that remains valid after the reduction handle closes.
+
+        Examples:
+            ```python
+            stats = gpu.statistics()
+            event = stats.record_event()
+            event.wait()
+            ```
         """
         return self._image.record_event()
 
@@ -1604,6 +1947,16 @@ class GpuReduction:
 
         Raises:
             ValueError: The reduction uses the PyTorch MPS runtime.
+
+        Examples:
+            ```python
+            async def read_histogram(gpu):
+                histogram = gpu.histogram()
+                try:
+                    return await histogram.to_cpu_async()
+                finally:
+                    histogram.close()
+            ```
         """
         if self._image.runtime == "torch":
             raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -1611,7 +1964,17 @@ class GpuReduction:
         return submit(retained.to_cpu, device=self._image.device)
 
     def close(self) -> None:
-        """Release this reduction handle; retained events and transfers stay valid."""
+        """Release this reduction handle; retained events and transfers stay valid.
+
+        Examples:
+            ```python
+            histogram = gpu.histogram()
+            try:
+                counts = histogram.to_cpu()
+            finally:
+                histogram.close()
+            ```
+        """
         self._image.close()
 
     def to_cpu(self) -> list[list[int]] | list[dict[str, object]]:
@@ -1624,6 +1987,15 @@ class GpuReduction:
             normalized raw moments of orders 1..4; variance is the population
             variance, clamped to zero for negative rounding error. Statistics use
             source sample units and float32 accumulation; NaNs propagate.
+
+        Examples:
+            ```python
+            stats = gpu.statistics()
+            try:
+                values = stats.to_cpu()
+            finally:
+                stats.close()
+            ```
         """
         data = self._image.to_image().tobytes()
         if self.kind == "histogram":

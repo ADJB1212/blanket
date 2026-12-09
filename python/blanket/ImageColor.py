@@ -28,6 +28,13 @@ def getrgb(color: str) -> tuple[int, ...]:
     Raises:
         TypeError: ``color`` is not a string.
         ValueError: ``color`` is not a supported absolute color.
+
+    Examples:
+        ```python
+        from blanket import ImageColor
+
+        rgb = ImageColor.getrgb("#336699")
+        ```
     """
     return _rgb(color)
 
@@ -50,6 +57,13 @@ def getcolor(color: str, mode: str) -> int | tuple[int, ...]:
     Raises:
         TypeError: ``color`` is not a string.
         ValueError: ``color`` or ``mode`` is not supported.
+
+    Examples:
+        ```python
+        from blanket import ImageColor
+
+        gray = ImageColor.getcolor("steelblue", "L")
+        ```
     """
     return color_getcolor(_rgb(color), mode)
 

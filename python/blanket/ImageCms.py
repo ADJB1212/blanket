@@ -122,6 +122,14 @@ class ImageCmsProfile:
         Returns:
             Serialized ICC data suitable for an image's info["icc_profile"]
             entry or the icc_profile save argument.
+
+        Examples:
+            ```python
+            from blanket import ImageCms
+
+            profile = ImageCms.createProfile("sRGB")
+            icc_bytes = profile.tobytes()
+            ```
         """
         return self._data
 
@@ -131,6 +139,14 @@ class ImageCmsProfile:
 
         Returns:
             The description text without a trailing newline.
+
+        Examples:
+            ```python
+            from blanket import ImageCms
+
+            profile = ImageCms.createProfile("sRGB")
+            print(profile.profile_description)
+            ```
         """
         return self._description
 
@@ -149,6 +165,13 @@ def getOpenProfile(profileFilename: _Profile) -> ImageCmsProfile:
 
     Raises:
         PyCMSError: The source cannot be read or parsed as an ICC profile.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        ```
     """
     return ImageCmsProfile(profileFilename)
 
@@ -178,6 +201,13 @@ def createProfile(colorSpace: str, colorTemp: float = 0) -> ImageCmsProfile:
     Raises:
         PyCMSError: The color space or temperature is invalid, or profile
             creation fails.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.createProfile("LAB")
+        ```
     """
     from io import BytesIO
 
@@ -305,6 +335,14 @@ def getProfileName(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        name = ImageCms.getProfileName(profile).strip()
+        ```
     """
     value = _profile(profile)
     if not (value._model or value._manufacturer):
@@ -325,6 +363,14 @@ def getProfileDescription(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        description = ImageCms.getProfileDescription(profile).strip()
+        ```
     """
     return f"{_profile(profile)._description}\n"
 
@@ -341,6 +387,14 @@ def getProfileInfo(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        info = ImageCms.getProfileInfo(profile).strip()
+        ```
     """
     value = _profile(profile)
     text = "\r\n\r\n".join(element for element in (value._description, value._copyright) if element)
@@ -358,6 +412,14 @@ def getProfileCopyright(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        copyright = ImageCms.getProfileCopyright(profile).strip()
+        ```
     """
     return f"{_profile(profile)._copyright}\n"
 
@@ -373,6 +435,14 @@ def getProfileManufacturer(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        manufacturer = ImageCms.getProfileManufacturer(profile).strip()
+        ```
     """
     return f"{_profile(profile)._manufacturer}\n"
 
@@ -388,6 +458,14 @@ def getProfileModel(profile: _Profile) -> str:
 
     Raises:
         PyCMSError: The profile cannot be loaded.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        profile = ImageCms.getOpenProfile("display.icc")
+        model = ImageCms.getProfileModel(profile).strip()
+        ```
     """
     return f"{_profile(profile)._model}\n"
 
@@ -464,6 +542,17 @@ class ImageCmsTransform:
         Raises:
             PyCMSError: An image is closed, has an incompatible mode, size, or
                 sample depth, or the transform cannot be applied.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageCms
+
+            image = Image.new("RGB", (32, 32), "navy")
+            srgb = ImageCms.createProfile("sRGB")
+            lab = ImageCms.createProfile("LAB")
+            transform = ImageCms.buildTransform(srgb, lab, "RGB", "LAB")
+            converted = transform.apply(image)
+            ```
         """
         if imOut is image:
             return self.apply_in_place(image)
@@ -498,6 +587,16 @@ class ImageCmsTransform:
         Raises:
             PyCMSError: Input and output modes differ, the image is closed or
                 incompatible, or the transform cannot be applied.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageCms
+
+            image = Image.new("RGB", (32, 32), "navy")
+            srgb = ImageCms.createProfile("sRGB")
+            transform = ImageCms.buildTransform(srgb, srgb, "RGB", "RGB")
+            transform.apply_in_place(image)
+            ```
         """
         if self.input_mode != self.output_mode:
             raise PyCMSError("in-place transforms require identical input and output modes")
@@ -566,6 +665,15 @@ def buildProofTransform(
 
     Raises:
         PyCMSError: The profiles or arguments are invalid or incompatible.
+
+    Examples:
+        ```python
+        from blanket import ImageCms
+
+        srgb = ImageCms.createProfile("sRGB")
+        printer = ImageCms.getOpenProfile("printer.icc")
+        proof = ImageCms.buildProofTransform(srgb, srgb, printer, "RGB", "RGB")
+        ```
     """
     return ImageCmsTransform(inputProfile, outputProfile, inMode, outMode, renderingIntent, proofProfile, proofRenderingIntent, flags)
 
@@ -588,6 +696,17 @@ def applyTransform(im: Image.Image, transform: ImageCmsTransform, inPlace: bool 
     Raises:
         PyCMSError: The image is closed or incompatible with the transform,
             or in-place application is requested for different modes.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageCms
+
+        image = Image.new("RGB", (32, 32), "navy")
+        srgb = ImageCms.createProfile("sRGB")
+        lab = ImageCms.createProfile("LAB")
+        transform = ImageCms.buildTransform(srgb, lab, "RGB", "LAB")
+        converted = ImageCms.applyTransform(image, transform)
+        ```
     """
     result = transform.apply_in_place(im) if inPlace else transform.apply(im)
     return None if inPlace else result

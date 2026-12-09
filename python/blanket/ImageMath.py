@@ -237,6 +237,14 @@ def lambda_eval(expression: Callable[[dict[str, object]], object], **operands: o
 
     Returns:
         The unwrapped image or scalar produced by ``expression``.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMath
+
+        gray = Image.linear_gradient("L")
+        brightened = ImageMath.lambda_eval(lambda args: args["image"] + 10, image=gray)
+        ```
     """
     return _unwrap(expression(_context(operands)))
 
@@ -256,6 +264,14 @@ def unsafe_eval(expression: str, **operands: object) -> object:
 
     Raises:
         ValueError: An operand or referenced name is not allowed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMath
+
+        gray = Image.linear_gradient("L")
+        brightened = ImageMath.unsafe_eval("image + 10", image=gray)
+        ```
     """
     for name in operands:
         if "__" in name or hasattr(builtins, name):
@@ -288,5 +304,13 @@ def eval(expression: str, **operands: object) -> object:
 
     Raises:
         ValueError: An operand or referenced name is not allowed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMath
+
+        gray = Image.linear_gradient("L")
+        brightened = ImageMath.eval("image + 10", image=gray)
+        ```
     """
     return unsafe_eval(expression, **operands)

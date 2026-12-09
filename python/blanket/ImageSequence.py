@@ -55,6 +55,14 @@ def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | 
 
     Returns:
         Independent copies of every frame, in source order.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("animation.gif") as animation:
+            frames = ImageSequence.all_frames(animation, lambda frame: frame.convert("RGB"))
+        ```
     """
     sources = (image,) if isinstance(image, Image) else image
     return [frame for source in sources for frame in _copy_frames(source, range(source.n_frames), func)]

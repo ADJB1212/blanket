@@ -29,6 +29,14 @@ def get_sampling(image: Image.Image) -> int:
 
     Returns:
         ``0`` for 4:4:4, ``1`` for 4:2:2, ``2`` for 4:2:0, or ``-1`` when unknown.
+
+    Examples:
+        ```python
+        from blanket import Image, JpegImagePlugin
+
+        with Image.open("photo.jpg") as image:
+            sampling = JpegImagePlugin.get_sampling(image)
+        ```
     """
     layer = getattr(image, "layer", ())
     if len(layer) != 3:
@@ -75,6 +83,16 @@ def transform(data: bytes | bytearray | memoryview, method: Image.Transpose | in
         TypeError: ``data``, ``method``, ``trim``, or ``crop`` has the wrong type.
         ValueError: ``metadata`` or a crop coordinate is invalid.
         OSError: The JPEG is malformed, unsupported, or the transform is imperfect and ``trim`` is false.
+
+    Examples:
+        ```python
+        from pathlib import Path
+        from blanket import Image, JpegImagePlugin
+
+        data = Path("photo.jpg").read_bytes()
+        rotated = JpegImagePlugin.transform(data, Image.Transpose.ROTATE_90, trim=True)
+        Path("rotated.jpg").write_bytes(rotated)
+        ```
     """
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("data must be JPEG bytes")

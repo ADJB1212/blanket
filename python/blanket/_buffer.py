@@ -78,7 +78,17 @@ class MappedImage(Image):
     @property
     @override
     def mode(self) -> str:
-        """Return the pixel mode without copying mapped pixels."""
+        """Return the pixel mode without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            print(mapped.mode)
+            ```
+        """
         if self._mapping is not None:
             if self.palette is not None:
                 return "P"
@@ -89,31 +99,81 @@ class MappedImage(Image):
     @property
     @override
     def bit_depth(self) -> int:
-        """Return sample depth without copying mapped pixels."""
+        """Return sample depth without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            print(mapped.bit_depth)
+            ```
+        """
         return self._raster.bit_depth
 
     @property
     @override
     def size(self) -> tuple[int, int]:
-        """Return dimensions without copying mapped pixels."""
+        """Return dimensions without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            width, height = mapped.size
+            ```
+        """
         return self._raster.size
 
     @property
     @override
     def width(self) -> int:
-        """Return width without copying mapped pixels."""
+        """Return width without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            print(mapped.width)
+            ```
+        """
         return self._raster.width
 
     @property
     @override
     def height(self) -> int:
-        """Return height without copying mapped pixels."""
+        """Return height without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            print(mapped.height)
+            ```
+        """
         return self._raster.height
 
     @property
     @override
     def format(self) -> str | None:
-        """Return format without copying mapped pixels."""
+        """Return format without copying mapped pixels.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            print(mapped.format)
+            ```
+        """
         return self._raster.format
 
     @property
@@ -146,7 +206,18 @@ class MappedImage(Image):
 
     @override
     def load(self, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> PixelAccess:
-        """Load pixel access interface for the mapped buffer."""
+        """Load pixel access interface for the mapped buffer.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            access = mapped.load()
+            value = access[1, 0]
+            ```
+        """
         if self._mapping is not None:
             validate_progress(progress, show_progress=show_progress)
             return BufferPixelAccess(self._mapping, self.palette)
@@ -159,7 +230,17 @@ class MappedImage(Image):
 
     @override
     def getpixel(self, xy: tuple[int, int] | list[int]) -> int | tuple[int, ...]:
-        """Read a pixel directly from a live buffer mapping."""
+        """Read a pixel directly from a live buffer mapping.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            value = mapped.getpixel((1, 0))
+            ```
+        """
         mapping = self._mapping
         if mapping is None:
             return super().getpixel(xy)
@@ -167,14 +248,34 @@ class MappedImage(Image):
 
     @override
     def buffer_view(self) -> memoryview:
-        """Return a read-only view retaining physical mapped rows and padding."""
+        """Return a read-only view retaining physical mapped rows and padding.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            view = mapped.buffer_view()
+            ```
+        """
         if self._mapping is None:
             return super().buffer_view()
         return self._mapping.data.toreadonly()
 
     @override
     def array_view(self) -> np.ndarray:
-        """Return mapped samples with their row padding and orientation retained."""
+        """Return mapped samples with their row padding and orientation retained.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            samples = mapped.array_view()
+            ```
+        """
         if self._mapping is None:
             return super().array_view()
         import numpy as np
@@ -192,14 +293,34 @@ class MappedImage(Image):
 
     @override
     def close(self) -> None:
-        """Release buffer mapping and close native raster."""
+        """Release buffer mapping and close native raster.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            mapped.close()
+            ```
+        """
         self._mapping = None
         super().close()
         self._raster.close()
 
     @override
     def frombytes(self, data: object, decoder_name: str = "raw", *args: object) -> None:
-        """Load pixel data from bytes into the mapped buffer or native raster."""
+        """Load pixel data from bytes into the mapped buffer or native raster.
+
+        Examples:
+            ```python
+            from blanket import Image
+
+            pixels = bytearray([0, 64, 128, 255])
+            mapped = Image.frombuffer("L", (2, 2), pixels, "raw", "L", 0, 1)
+            mapped.frombytes(bytes([255, 128, 64, 0]))
+            ```
+        """
         mapping = self._mapping
         if mapping is None or mapping.data.readonly:
             super().frombytes(data, decoder_name, *args)

@@ -26,6 +26,14 @@ def get_gps(exif: Exif) -> GPS | None:
 
     Incomplete or invalid coordinates raise ValueError. Altitude is optional
     and positive above sea level. No image pixels are decoded.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetadata
+
+        with Image.open("photo.jpg") as image:
+            location = ImageMetadata.get_gps(image.getexif())
+        ```
     """
     value = _get_gps(exif.tobytes())
     return GPS(*value) if value is not None else None
@@ -36,6 +44,14 @@ def set_gps(exif: Exif, value: GPS | None) -> None:
 
     Unrelated GPS fields are retained. Coordinates must be finite and in range.
     EXIF rationals round coordinates to microseconds of arc.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetadata
+
+        exif = Image.Exif()
+        ImageMetadata.set_gps(exif, ImageMetadata.GPS(latitude=37.77, longitude=-122.42))
+        ```
     """
     if value is not None and not isinstance(value, GPS):
         raise TypeError("value must be GPS or None")
@@ -49,6 +65,14 @@ def get_capture_time(exif: Exif, *, default_timezone: tzinfo | None = None) -> d
     Missing DateTimeOriginal returns None. A missing offset requires an explicit
     default_timezone. Subseconds truncate to microseconds. Invalid fields raise
     ValueError; the host's timezone is never assumed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageMetadata
+
+        with Image.open("photo.jpg") as image:
+            captured_at = ImageMetadata.get_capture_time(image.getexif())
+        ```
     """
     value = _get_capture_time(exif.tobytes())
     if value is None:
@@ -68,6 +92,15 @@ def set_capture_time(exif: Exif, value: datetime | None) -> None:
 
     None removes DateTimeOriginal, SubSecTimeOriginal, and OffsetTimeOriginal.
     Naive datetimes and offsets containing seconds are rejected before mutation.
+
+    Examples:
+        ```python
+        from datetime import UTC, datetime
+        from blanket import Image, ImageMetadata
+
+        exif = Image.Exif()
+        ImageMetadata.set_capture_time(exif, datetime(2025, 6, 1, 18, 30, tzinfo=UTC))
+        ```
     """
     fields = None
     if value is not None:

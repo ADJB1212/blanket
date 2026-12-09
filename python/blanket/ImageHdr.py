@@ -38,6 +38,14 @@ def tone_map(image: Image.Image, operator: str = "reinhard", *, transfer: str | 
 
     Raises:
         ValueError: The mode, cICP metadata, peak luminance, or tone-mapping options are unsupported.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageHdr
+
+        linear_hdr = Image.new("F", (32, 32), 4.0)
+        sdr = ImageHdr.tone_map(linear_hdr, operator="aces", transfer="linear")
+        ```
     """
     if image.mode not in ("L", "LA", "RGB", "RGBA", "F", "I;16", "I;16L", "I;16B", "I;16N"):
         raise ValueError("tone mapping requires L, LA, RGB, RGBA, F, or I;16 pixels")
