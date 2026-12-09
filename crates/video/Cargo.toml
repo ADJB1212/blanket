@@ -1,0 +1,19 @@
+[package]
+name = "blanket-video"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+mp4io = { version = "0.1", default-features = false }
+pyo3.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

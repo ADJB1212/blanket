@@ -3,7 +3,8 @@ set -euo pipefail
 
 name=$1
 version=$2
-prefix="$HOME/deps/$name"
+deps_dir="$HOME/deps"
+prefix="$deps_dir/$name"
 source_dir="$RUNNER_TEMP/$name"
 case "$RUNNER_ARCH" in
 X64)
@@ -111,25 +112,32 @@ libde265)
 	;;
 libheif)
 	for dependency in libde265 aom x265 dav1d; do
-		test -s "$HOME/deps/$dependency/lib/lib${dependency#lib}.a"
+		test -s "$deps_dir/$dependency/lib/lib${dependency#lib}.a"
 	done
+	x265_pkg_config="$deps_dir/x265/lib/pkgconfig"
+	x265_libdir=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$x265_pkg_config" pkg-config --variable=libdir x265)
+	x265_includedir=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$x265_pkg_config" pkg-config --variable=includedir x265)
+	test -s "$x265_libdir/libx265.a"
+	test -s "$x265_includedir/x265.h"
+	PKG_CONFIG_PATH="$x265_pkg_config${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
 	cmake --preset=release-noplugins -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 		-DWITH_DAV1D=ON \
 		-DENABLE_MULTITHREADING_SUPPORT=ON -DENABLE_PARALLEL_TILE_DECODING=ON \
 		-DWITH_LIBSHARPYUV=OFF -DWITH_X264=OFF -DBUILD_TESTING=OFF \
+		-DWITH_X265=ON -DWITH_X265_PLUGIN=OFF \
 		-DWITH_EXAMPLES=OFF -DBUILD_DOCUMENTATION=OFF \
 		-DWITH_EXAMPLE_HEIF_THUMB=OFF -DWITH_EXAMPLE_HEIF_VIEW=OFF \
 		-DWITH_GDK_PIXBUF=OFF \
-		-DLIBDE265_INCLUDE_DIR="$HOME/deps/libde265/include" \
-		-DLIBDE265_LIBRARY="$HOME/deps/libde265/lib/libde265.a" \
-		-DX265_INCLUDE_DIR="$HOME/deps/x265/include" \
-		-DX265_LIBRARY="$HOME/deps/x265/lib/libx265.a" \
-		-DDAV1D_INCLUDE_DIR="$HOME/deps/dav1d/include" \
-		-DDAV1D_LIBRARY="$HOME/deps/dav1d/lib/libdav1d.a" \
-		-DAOM_INCLUDE_DIR="$HOME/deps/aom/include" \
-		-DAOM_LIBRARY="$HOME/deps/aom/lib/libaom.a"
+		-DLIBDE265_INCLUDE_DIR="$deps_dir/libde265/include" \
+		-DLIBDE265_LIBRARY="$deps_dir/libde265/lib/libde265.a" \
+		-DX265_INCLUDE_DIR="$x265_includedir" \
+		-DX265_LIBRARY="$x265_libdir/libx265.a" \
+		-DDAV1D_INCLUDE_DIR="$deps_dir/dav1d/include" \
+		-DDAV1D_LIBRARY="$deps_dir/dav1d/lib/libdav1d.a" \
+		-DAOM_INCLUDE_DIR="$deps_dir/aom/include" \
+		-DAOM_LIBRARY="$deps_dir/aom/lib/libaom.a"
 	;;
 libwebp)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
@@ -178,6 +186,12 @@ if [[ $name == x265 ]]; then
 	llvm-ar qcLs "$source_dir/libx265.a" "$source_dir/build/libx265.a" \
 		"$source_dir/build-10/libx265.a" "$source_dir/build-12/libx265.a"
 	mv "$source_dir/libx265.a" "$prefix/lib/libx265.a"
+
+	# Let x265-sys request the archive and its private link dependencies.
+	x265_pc="$prefix/lib/pkgconfig/x265.pc"
+	test -s "$x265_pc"
+	printf '\nblanket_static=1\n' >>"$x265_pc"
+	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists x265
 fi
 
 test -s "$prefix/lib/lib${name#lib}.a"

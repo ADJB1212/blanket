@@ -225,6 +225,8 @@ dependencies = [
  "blanket-palette",
  "blanket-resample",
  "blanket-stat",
+ "blanket-video",
+ "blanket-video-x265",
  "pyo3",
  "roxmltree",
  "rustc-hash",
@@ -727,6 +729,25 @@ dependencies = [
  "blanket-core",
  "blanket-histogram",
  "pyo3",
+]
+
+[[package]]
+name = "blanket-video"
+version = "0.7.0"
+dependencies = [
+ "mp4io",
+ "pyo3",
+]
+
+[[package]]
+name = "blanket-video-x265"
+version = "0.7.0"
+dependencies = [
+ "blanket-core",
+ "blanket-image-ops",
+ "blanket-video",
+ "pyo3",
+ "x265-sys",
 ]
 
 [[package]]
@@ -1548,6 +1569,12 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "mp4io"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c488beae43628748ca13f6fd6441487e466147292b72d90596a94c26456cb848"
 
 [[package]]
 name = "mp4parse"
@@ -2643,6 +2670,13 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "x265-sys"
+version = "0.0.1"
+dependencies = [
+ "pkg-config",
+]
 
 [[package]]
 name = "y4m"

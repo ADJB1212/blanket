@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from blanket import Image, Video
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_encode_returns_video_with_metadata(tmp_path: Path) -> None:
+    image = Image.new("L", (64, 64), 128)
+    video = Video.encode(image for _ in range(6))
+    assert isinstance(video, Video.Video)
+    assert video.size == (video.width, video.height) == (64, 64)
+    assert video.fps == 30
+    assert video.frame_count == 6
+    assert video.duration == pytest.approx(0.2)
+
+    first = tmp_path / "first.mp4"
+    second = tmp_path / "second.mp4"
+    video.write(first)
+    video.write(str(second))
+    data = first.read_bytes()
+    assert data[4:8] == b"ftyp"
+    assert b"hvcC" in data
+    assert second.read_bytes() == data
+
+
+def test_encode_hevc_interoperability(tmp_path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if ffmpeg is None or ffprobe is None:
+        pytest.skip("FFmpeg and ffprobe are required")
+    size = (70, 66)
+    colors = [(220, 30, 30), (30, 220, 30), (30, 30, 220)]
+    frames = [Image.new("RGBA", size, (*colors[0], 0)), Image.new("RGB", size, colors[1]).convert("RGB", bit_depth=16), Image.new("RGB", size, colors[2]).convert("YCbCr")]
+    gray_colors = [(level,) * 3 for level in range(40, 200, 8)]
+    colors.extend(gray_colors)
+    frames.extend(Image.new("RGB", size, color) for color in gray_colors)
+    path = tmp_path / "video.mp4"
+    Video.encode(iter(frames), fps=24, crf=18).write(path)
+    probe = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_name,codec_tag_string,width,height,r_frame_rate,time_base,start_time,duration,nb_frames:frame=pict_type,pts", "-of", "json", str(path)], capture_output=True, check=True, timeout=30
+    )
+    info = json.loads(probe.stdout)
+    (stream,) = info["streams"]
+    assert (stream["codec_name"], stream["codec_tag_string"]) == ("hevc", "hvc1")
+    assert (stream["width"], stream["height"]) == size
+    assert stream["r_frame_rate"] == "24/1"
+    assert stream["time_base"] == "1/24"
+    assert stream["nb_frames"] == str(len(colors))
+    assert float(stream["start_time"]) == 0
+    assert float(stream["duration"]) == pytest.approx(len(colors) / 24)
+    assert [frame["pts"] for frame in info["frames"]] == list(range(len(colors)))
+    assert any(frame["pict_type"] == "B" for frame in info["frames"])
+    decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], capture_output=True, check=True, timeout=30).stdout
+    frame_bytes = size[0] * size[1] * 3
+    assert len(decoded) == len(colors) * frame_bytes
+    for index, color in enumerate(colors):
+        start = index * frame_bytes
+        assert tuple(decoded[start : start + 3]) == pytest.approx(color, abs=6)
+
+
+def test_encode_hevc_rejects_invalid_input() -> None:
+    image = Image.new("RGB", (64, 64))
+    with pytest.raises(ValueError, match="at least one"):
+        Video.encode([])
+    with pytest.raises(ValueError, match="even dimensions"):
+        Video.encode([Image.new("RGB", (65, 64))])
+    with pytest.raises(ValueError, match="at least 64"):
+        Video.encode([Image.new("RGB", (32, 64))])
+    with pytest.raises(ValueError, match="frame 1 has size"):
+        Video.encode([image, Image.new("RGB", (66, 64))])
+    with pytest.raises(ValueError, match="fps"):
+        Video.encode([image], fps=0)
+    with pytest.raises(ValueError, match="crf"):
+        Video.encode([image], crf=52)

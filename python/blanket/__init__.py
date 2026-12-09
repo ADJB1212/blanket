@@ -27,6 +27,7 @@ from . import (
     ImageText,
     JpegImagePlugin,
     PngImagePlugin,
+    Video,
     features,
 )
 from ._blanket import UnidentifiedImageError, __version__
@@ -66,6 +67,7 @@ __all__ = [
     "PngImagePlugin",
     "UnidentifiedImageError",
     "UnsupportedCodecError",
+    "Video",
     "__version__",
     "features",
 ]
