@@ -52,6 +52,10 @@ runtime is missing. See setup and diagnostics in the
   composite, quantize, and gather image statistics through Pillow-shaped modules.
 - **Keep the extra bits.** Selected operations preserve 10/12/16-bit samples and
   float color. Resize and composite in linear light where supported.
+- **Work with more than four bands.** `Image.stack(bands)` stores equal-sized
+  single-band images with their original sample modes and depths. Use
+  `select(indices)`, `reorder(indices)`, and `split()` to work with the planes.
+  `statistics()` returns count, extrema, mean, and population variance per band.
 - **Make room around the subject.** `image.seam_carve(size)` shrinks or enlarges
   images while favoring prominent color and alpha edges.
 - **Polar resampling.** `image.polar(size, scaling="log")` unwraps

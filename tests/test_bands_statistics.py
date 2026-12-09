@@ -12,6 +12,78 @@ from PIL import Image as PILImage
 from blanket import Image
 
 
+def test_nband_stack_preserves_modes_depths_and_pixel_snapshots() -> None:
+    source = bytearray([12, 34])
+    inputs = [
+        Image.frombuffer("L", (2, 1), source),
+        Image.new("1", (2, 1), 255),
+        Image.frombytes("L", (2, 1), struct.pack("<2H", 900, 700), bit_depth=10),
+        Image.frombytes("I;16B", (2, 1), struct.pack(">2H", 40123, 65432)),
+        Image.frombytes("I", (2, 1), struct.pack("<2i", -2147483648, 2147483647)),
+        Image.frombytes("F", (2, 1), struct.pack("<2f", -1.25, 2.5)),
+    ]
+    expected = [(plane.mode, plane.bit_depth, plane.tobytes()) for plane in inputs]
+    stack = Image.stack(iter(inputs))
+    assert stack.size == (2, 1)
+    assert len(stack) == 6
+    source[0] = 0
+    inputs[2].putpixel((0, 0), 1)
+    for plane in inputs:
+        plane.close()
+
+    for order, selected in [(range(6), stack), ([5, 2, 5], stack.select([5, 2, 5])), (range(5, -1, -1), stack.reorder(reversed(range(6))))]:
+        assert [(plane.mode, plane.bit_depth, plane.tobytes()) for plane in selected.split()] == [expected[i] for i in order]
+
+    extracted = stack.getchannel(5)
+    extracted.putpixel((0, 0), 0.0)
+    assert stack.getchannel(5).tobytes() == expected[5][2]
+    repeated = stack.select([0, 0]).split()
+    repeated[0].close()
+    assert repeated[1].tobytes() == expected[0][2]
+
+
+def test_nband_statistics_use_sample_values_in_band_order() -> None:
+    size = (4, 1)
+    stack = Image.stack(
+        [
+            Image.frombytes("1", size, b"\x90"),
+            Image.frombytes("L", size, bytes([3, 8, 15, 23])),
+            Image.frombytes("L", size, struct.pack("<4H", 1000, 1001, 1002, 1003), bit_depth=12),
+            Image.frombytes("I;16B", size, struct.pack(">4H", 60000, 60001, 60002, 60003)),
+            Image.frombytes("I", size, struct.pack("<4i", -2147483648, -3, 0, 2147483646)),
+            Image.frombytes("F", size, struct.pack("<4f", -0.25, math.nan, math.inf, 1.75)),
+        ]
+    )
+    mask = Image.frombytes("L", size, bytes([1, 0, 0, 128]))
+    stats = stack.statistics(mask)
+    assert [band.count for band in stats] == [2] * 6
+    assert [band.extrema for band in stats] == [(255, 255), (3, 23), (1000, 1003), (60000, 60003), (-2147483648, 2147483646), (-0.25, 1.75)]
+    assert [band.mean for band in stats] == [255, 13, 1001.5, 60001.5, -1, 0.75]
+    assert [band.variance for band in stats] == pytest.approx([0, 100, 2.25, 2.25, 2147483647.0**2, 1])
+    assert stack.statistics()[-1] == stats[-1]
+    assert stack.select([5, 0]).statistics(mask) == (stats[5], stats[0])
+    assert stack.statistics(Image.new("1", size)) == (Image.BandStatistics(0, None, None, None),) * 6
+    assert Image.stack([Image.new("L", (0, 2))]).statistics() == (Image.BandStatistics(0, None, None, None),)
+
+
+def test_nband_rejects_invalid_planes_indices_and_masks() -> None:
+    plane = Image.new("L", (2, 1))
+    for invalid in (Image.new("RGB", plane.size), Image.new("P", plane.size), Image.new("L", (1, 2))):
+        assert_raises(ValueError, lambda: Image.stack([plane, invalid]))
+    assert_raises(ValueError, lambda: Image.stack([]))
+    stack = Image.stack([plane] * 5)
+    assert_raises(ValueError, lambda: stack.select([]))
+    assert_raises(ValueError, lambda: stack.select([-1]))
+    assert_raises(ValueError, lambda: stack.getchannel(5))
+    assert_raises(ValueError, lambda: stack.reorder([0, 1, 1, 3, 4]))
+    assert_raises(ValueError, lambda: stack.reorder([0, 1]))
+    wide_mask = Image.frombytes("L", plane.size, bytes(4), bit_depth=16)
+    for mask in (Image.new("P", plane.size), Image.new("L", (1, 2)), wide_mask):
+        assert_raises(ValueError, lambda: stack.statistics(mask))
+    plane.close()
+    assert_raises(ValueError, lambda: Image.stack([plane]), match="closed")
+
+
 @pytest.mark.parametrize("mode,channels", [("RGB;F", 3), ("RGBA;F", 4)])
 @pytest.mark.parametrize("count", [0, 1, 3, 65537])
 def test_float_color_extrema_preserve_band_order_nan_and_signed_zero(mode: str, channels: int, count: int) -> None:

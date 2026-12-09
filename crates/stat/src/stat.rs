@@ -19,6 +19,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(stat_median, module)?)?;
     module.add_function(wrap_pyfunction!(stat_normalize, module)?)?;
     module.add_function(wrap_pyfunction!(stat_sqrt, module)?)?;
+    module.add_function(wrap_pyfunction!(crate::bands::stat_band, module)?)?;
     Ok(())
 }
 

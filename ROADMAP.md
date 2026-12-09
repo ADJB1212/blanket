@@ -559,8 +559,9 @@ with new processing semantics exposed explicitly.
 
 #### Multi-band and Scientific Images
 
-- [ ] **N-band images** — storage beyond four channels, with select, stack,
-      reorder, and per-band statistics that do not collapse bands to RGB
+- [x] **N-band images** — `Image.stack` stores any number of equally sized
+      sample bands with their original modes and depths. Select, reorder, and
+      compute statistics directly per band.
 - [ ] **GeoTIFF tags** — read pixel scale, tie points, model transformation,
       and CRS name; do not project or resample
 - [ ] **FITS image HDUs** — address later planes and image extensions

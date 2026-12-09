@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from .ImageFilter import Filter
     from .ImagePalette import ImagePalette
 
+from ._bands import BandStatistics, NBandImage
 from ._blanket import (
     UnidentifiedImageError,
     _decode_region,
@@ -3771,6 +3772,36 @@ def new(mode: str, size: tuple[int, int], color: str | float | tuple[float, ...]
     return result
 
 
+def stack(bands: Iterable[Image]) -> NBandImage:
+    """Stack equal-sized single-band images in input order.
+
+    Each band retains its sample mode and bit depth. Call `split()` on a
+    color image to extract its bands before stacking.
+
+    Args:
+        bands: Iterable of single-band images in mode `1`, `L`, `I`,
+            any `I;16` variant, or `F`. Modes and bit depths may differ.
+
+    Returns:
+        An `NBandImage` that owns independent snapshots of its input bands.
+
+    Raises:
+        ValueError: The iterable is empty, a band is closed or has an
+            unsupported mode, or the bands have different sizes.
+
+    Examples:
+        ```python
+        from blanket import Image
+
+        first = Image.new("RGB", (8, 8), (40, 100, 180))
+        second = Image.new("RGB", (8, 8), (10, 20, 30))
+        raster = Image.stack((*first.split(), *second.split()))
+        assert len(raster) == 6
+        ```
+    """
+    return NBandImage(bands)
+
+
 def merge(mode: str, bands: Sequence[Image]) -> Image:
     """Interleave L bands, or copy a matching single-band image.
 
@@ -4874,9 +4905,11 @@ __all__ = [
     "ROTATE_270",
     "TRANSPOSE",
     "TRANSVERSE",
+    "BandStatistics",
     "Exif",
     "Image",
     "ImageTransformHandler",
+    "NBandImage",
     "Resampling",
     "SupportsGetData",
     "Transform",
@@ -4894,4 +4927,5 @@ __all__ = [
     "getmodetype",
     "linear_gradient",
     "open",
+    "stack",
 ]
