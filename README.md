@@ -62,8 +62,10 @@ runtime is missing. See setup and diagnostics in the
   or on demand. Write animations and multi-page PDFs.
 - **Encode H.265 or AV1 video.** Pass an iterable of equal-sized images to
   `Video.encode(frames, fps=30).write("clip.mp4")` to create a playable MP4.
-  Set `codec="av1"` to encode with AV1. Source builds use x265 4.3 and
-  libaom 3.15.3 via pkg-config.
+  Set `codec=Video.Codec.AV1` to encode with AV1 and pass a `Fraction` for
+  an exact fractional frame rate. The returned video can also write to a
+  binary stream or return MP4 bytes with `tobytes()`. Source builds use
+  x265 4.3 and libaom 3.15.3 via pkg-config.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Make every byte count.** Tune JPEG encoding, transform coefficients without

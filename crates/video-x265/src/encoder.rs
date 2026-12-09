@@ -1,9 +1,8 @@
 use std::ffi::CString;
-use std::num::NonZeroU32;
 use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 
-use blanket_video::{DecoderConfig, FrameEncoder, Mp4Writer, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -36,7 +35,7 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn new(width: u32, height: u32, fps: NonZeroU32, crf: u8) -> PyResult<Self> {
+    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u8) -> PyResult<Self> {
         if width < 64 || height < 64 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(PyValueError::new_err(format!(
                 "video frames must have even dimensions of at least 64 pixels per side, got {width}x{height}"
@@ -60,7 +59,7 @@ impl Encoder {
             Parameters(NonNull::new(unsafe { ffi::x265_param_alloc() }).ok_or_else(|| PyOSError::new_err("could not allocate x265 parameters"))?);
         let params = parameters.0.as_ptr();
         let dimensions = CString::new(format!("{width}x{height}")).expect("dimension text has no null bytes");
-        let fps_option = CString::new(format!("{fps}/1")).expect("frame rate text has no null bytes");
+        let fps_option = CString::new(format!("{}/{}", rate.numerator, rate.denominator)).expect("frame rate text has no null bytes");
         let crf = CString::new(crf.to_string()).expect("integer text has no null bytes");
         // SAFETY: params is live and uniquely owned. The option strings are null terminated.
         unsafe {
@@ -115,7 +114,7 @@ impl Encoder {
         }
         // SAFETY: The successful call returned count NALs owned by the live encoder.
         let headers = unsafe { decoder_config(slice::from_raw_parts(nals, count as usize)) }?;
-        let writer = Mp4Writer::new(width, height, fps, DecoderConfig::Hevc(headers));
+        let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Hevc(headers));
         let planes = Yuv420::new(width, height)?;
         Ok(Self { handle, picture, reconstructed, planes, writer, sample: Vec::new() })
     }

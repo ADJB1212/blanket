@@ -1,10 +1,8 @@
-use std::num::NonZeroU32;
-
 use mp4io::{Codec, FourCC, InputSample, TrackId, TrackParams, Writer, WriterConfig};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::Video;
+use crate::{FrameRate, Video};
 
 /// Initialization data for the MP4 video sample entry.
 #[derive(Debug)]
@@ -30,36 +28,39 @@ pub struct Mp4Writer {
     track: TrackId,
     width: u16,
     height: u16,
-    fps: NonZeroU32,
+    rate: FrameRate,
+    codec: &'static str,
     frame_count: u32,
 }
 
 impl Mp4Writer {
     /// Start an MP4 track with its dimensions, frame rate, and decoder configuration.
     #[must_use]
-    pub fn new(width: u16, height: u16, fps: NonZeroU32, config: DecoderConfig) -> Self {
-        let mut container = WriterConfig { timescale: fps.get(), ..WriterConfig::default() };
-        let params = match config {
+    pub fn new(width: u16, height: u16, rate: FrameRate, config: DecoderConfig) -> Self {
+        let mut container = WriterConfig { timescale: rate.numerator.get(), ..WriterConfig::default() };
+        let (params, codec) = match config {
             DecoderConfig::Av1(headers) => {
                 container.compatible_brands.extend([FourCC(*b"iso6"), FourCC(*b"av01")]);
-                TrackParams::video(Codec::Av1, width, height).av1_config(headers)
+                (TrackParams::video(Codec::Av1, width, height).av1_config(headers), "av1")
             }
-            DecoderConfig::Hevc(headers) => TrackParams::video(Codec::H265, width, height).hevc_config(headers),
+            DecoderConfig::Hevc(headers) => (TrackParams::video(Codec::H265, width, height).hevc_config(headers), "hevc"),
         };
         let mut writer = Writer::new(container);
-        let track = writer.add_track(params.timescale(fps.get()));
-        Self { writer, track, width, height, fps, frame_count: 0 }
+        let track = writer.add_track(params.timescale(rate.numerator.get()));
+        Self { writer, track, width, height, rate, codec, frame_count: 0 }
     }
 
     /// Append a sample in decode order using its presentation time in frame ticks.
     pub fn push(&mut self, sample: VideoSample<'_>) -> PyResult<()> {
         let VideoSample { data, pts, is_sync } = sample;
+        let duration = self.rate.denominator.get();
         let composition_offset = pts
             .checked_sub(i64::from(self.frame_count))
+            .and_then(|offset| offset.checked_mul(i64::from(duration)))
             .and_then(|offset| i32::try_from(offset).ok())
             .ok_or_else(|| PyOSError::new_err("encoder returned an invalid presentation timestamp"))?;
         let next_count = self.frame_count.checked_add(1).ok_or_else(|| PyValueError::new_err("too many video frames"))?;
-        self.writer.write_sample(self.track, InputSample { data, duration: 1, composition_offset, is_sync }).map_err(mp4_error)?;
+        self.writer.write_sample(self.track, InputSample { data, duration, composition_offset, is_sync }).map_err(mp4_error)?;
         self.frame_count = next_count;
         Ok(())
     }
@@ -70,7 +71,8 @@ impl Mp4Writer {
             mp4: self.writer.finalize().map_err(mp4_error)?,
             width: u32::from(self.width),
             height: u32::from(self.height),
-            fps: self.fps.get(),
+            rate: self.rate,
+            codec: self.codec,
             frame_count: self.frame_count,
         })
     }

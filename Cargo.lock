@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-video"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-image-ops",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-video-aom"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aom-sys",
  "blanket-video",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-video-x265"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-video",
  "pyo3",

@@ -2,12 +2,21 @@ mod frames;
 mod mp4;
 
 use std::fmt;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 pub use self::frames::{FrameEncoder, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, Mp4Writer, VideoSample};
+
+/// A positive, exact number of frames per second.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameRate {
+    pub numerator: NonZeroU32,
+    pub denominator: NonZeroU32,
+}
 
 /// An encoded video with an MP4 container.
 #[pyclass(module = "blanket.Video", frozen)]
@@ -17,8 +26,8 @@ pub struct Video {
     width: u32,
     #[pyo3(get)]
     height: u32,
-    #[pyo3(get)]
-    fps: u32,
+    rate: FrameRate,
+    codec: &'static str,
     #[pyo3(get)]
     frame_count: u32,
 }
@@ -28,7 +37,8 @@ impl fmt::Debug for Video {
         formatter
             .debug_struct("Video")
             .field("size", &self.size())
-            .field("fps", &self.fps)
+            .field("rate", &self.rate)
+            .field("codec", &self.codec)
             .field("frame_count", &self.frame_count)
             .finish_non_exhaustive()
     }
@@ -36,20 +46,63 @@ impl fmt::Debug for Video {
 
 #[pymethods]
 impl Video {
+    /// The encoded video codec, either `hevc` or `av1`.
+    #[getter]
+    fn codec(&self) -> &'static str {
+        self.codec
+    }
+
+    /// The output container format.
+    #[getter]
+    fn format(&self) -> &'static str {
+        "MP4"
+    }
+
     /// The frame dimensions as (width, height).
     #[getter]
     fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// The exact frame rate as an integer or a fractions.Fraction.
+    #[getter]
+    fn fps<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let numerator = self.rate.numerator.get();
+        let denominator = self.rate.denominator.get();
+        if denominator == 1 {
+            return Ok(numerator.into_pyobject(py)?.into_any());
+        }
+        py.import("fractions")?.getattr("Fraction")?.call1((numerator, denominator))
+    }
+
     /// The playback duration in seconds.
     #[getter]
     fn duration(&self) -> f64 {
-        f64::from(self.frame_count) / f64::from(self.fps)
+        f64::from(self.frame_count) * f64::from(self.rate.denominator.get()) / f64::from(self.rate.numerator.get())
     }
 
-    /// Write the playable MP4 to a filesystem path.
-    fn write(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
+    /// The size of the complete MP4 in bytes.
+    #[getter]
+    fn nbytes(&self) -> usize {
+        self.mp4.len()
+    }
+
+    /// Return the complete MP4 file as bytes.
+    fn tobytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.mp4)
+    }
+
+    fn __bytes__<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        self.tobytes(py)
+    }
+
+    /// Write the playable MP4 to a filesystem path or an open binary stream.
+    fn write(&self, py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<()> {
+        if path.hasattr("write")? {
+            py.import("blanket._io")?.call_method1("write_all", (path, self.tobytes(py)))?;
+            return Ok(());
+        }
+        let path = path.extract::<PathBuf>()?;
         py.detach(|| std::fs::write(path, &self.mp4).map_err(PyErr::from))
     }
 }

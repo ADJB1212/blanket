@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from fractions import Fraction
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,6 +23,8 @@ def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc
     assert isinstance(video, Video.Video)
     assert video.size == (video.width, video.height) == (64, 64)
     assert video.fps == 30
+    assert video.codec == codec
+    assert video.format == "MP4"
     assert video.frame_count == 6
     assert video.duration == pytest.approx(0.2)
 
@@ -29,6 +33,8 @@ def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc
     video.write(first)
     video.write(str(second))
     data = first.read_bytes()
+    assert video.nbytes == len(data)
+    assert bytes(video) == video.tobytes() == data
     assert data[4:8] == b"ftyp"
     assert box in data
     if codec == "av1":
@@ -38,7 +44,8 @@ def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc
 
 
 @pytest.mark.parametrize(("codec", "tag"), [("hevc", "hvc1"), ("av1", "av01")])
-def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "av1"], tag: str) -> None:
+@pytest.mark.parametrize("rate", [24, Fraction(30_000, 1001)])
+def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "av1"], tag: str, rate: int | Fraction) -> None:
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
     if ffmpeg is None or ffprobe is None:
@@ -50,7 +57,9 @@ def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "a
     colors.extend(gray_colors)
     frames.extend(Image.new("RGB", size, color) for color in gray_colors)
     path = tmp_path / "video.mp4"
-    Video.encode(iter(frames), fps=24, crf=18, codec=codec).write(path)
+    video = Video.write(iter(frames), path, fps=rate, crf=18, codec=codec)
+    assert video.fps == rate
+    assert video.duration == pytest.approx(len(colors) / rate)
     probe = subprocess.run(
         [ffprobe, "-v", "error", "-show_entries", "stream=codec_name,codec_tag_string,width,height,r_frame_rate,time_base,start_time,duration,nb_frames:frame=pict_type,pts", "-of", "json", str(path)], capture_output=True, check=True, timeout=30
     )
@@ -58,12 +67,12 @@ def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "a
     (stream,) = info["streams"]
     assert (stream["codec_name"], stream["codec_tag_string"]) == (codec, tag)
     assert (stream["width"], stream["height"]) == size
-    assert stream["r_frame_rate"] == "24/1"
-    assert stream["time_base"] == "1/24"
+    assert stream["r_frame_rate"] == f"{rate.numerator}/{rate.denominator}"
+    assert stream["time_base"] == f"1/{rate.numerator}"
     assert stream["nb_frames"] == str(len(colors))
     assert float(stream["start_time"]) == 0
-    assert float(stream["duration"]) == pytest.approx(len(colors) / 24)
-    assert [frame["pts"] for frame in info["frames"]] == list(range(len(colors)))
+    assert float(stream["duration"]) == pytest.approx(len(colors) / rate)
+    assert [frame["pts"] for frame in info["frames"]] == [i * rate.denominator for i in range(len(colors))]
     if codec == "hevc":
         assert any(frame["pict_type"] == "B" for frame in info["frames"])
     decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], capture_output=True, check=True, timeout=30).stdout
@@ -99,3 +108,37 @@ def test_encode_av1_small_frame_and_invalid_options() -> None:
         Video.encode([Image.new("RGB", (17, 18))], codec="av1")
     with pytest.raises(ValueError, match="crf"):
         Video.encode([image], codec="av1", crf=64)
+
+
+def test_write_to_binary_streams() -> None:
+    image = Image.new("RGB", (64, 64))
+    with BytesIO() as stream:
+
+        class ShortWriter:
+            def write(self, data: bytes, /) -> int:
+                return stream.write(data[:7])
+
+        stream.write(b"prefix")
+        video = Video.write([image], ShortWriter(), codec=Video.Codec.AV1)
+        assert not stream.closed
+        assert stream.getvalue() == b"prefix" + video.tobytes()
+    with BytesIO() as stream:
+        video.write(stream)
+        assert stream.getvalue() == bytes(video)
+
+
+@pytest.mark.parametrize(("name", "codec"), [("av1", Video.Codec.AV1), ("hevc", Video.Codec.HEVC), ("x265", Video.Codec.HEVC), ("h265", Video.Codec.HEVC), ("H.265", Video.Codec.HEVC)])
+def test_video_codec_names(name: str, codec: Video.Codec) -> None:
+    image = Image.new("RGB", (64, 64))
+    assert Video.encode([image], codec=name).codec == codec
+
+
+def test_video_invalid_codec_and_frame_rates() -> None:
+    image = Image.new("RGB", (64, 64))
+    assert Video.encode([image], codec="AV1", fps=Fraction(48, 2)).fps == 24
+    with pytest.raises(ValueError, match="unsupported video codec"):
+        Video.encode([image], codec="vp9")
+    with pytest.raises(ValueError, match="fps"):
+        Video.encode([image], fps=Fraction(-30000, 1001))
+    with pytest.raises(ValueError, match="fps"):
+        Video.encode([image], fps=Fraction(1, 2**32))

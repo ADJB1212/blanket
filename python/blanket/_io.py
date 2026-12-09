@@ -89,11 +89,11 @@ def write_all(stream: Writable, data: bytes) -> None:
     while True:
         count = stream.write(pending)
         if count is None:
-            raise BlockingIOError(errno.EAGAIN, "image output write made no progress")
+            raise BlockingIOError(errno.EAGAIN, "output write made no progress")
         if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= len(pending):
             raise OSError("write() returned an invalid byte count")
         if count == 0:
-            raise BlockingIOError(errno.EAGAIN, "image output write made no progress")
+            raise BlockingIOError(errno.EAGAIN, "output write made no progress")
         offset += count
         if offset == len(data):
             return

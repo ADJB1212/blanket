@@ -1,11 +1,10 @@
 use std::ffi::{CStr, c_int, c_uint};
 use std::mem::MaybeUninit;
-use std::num::NonZeroU32;
 use std::ptr::{null, null_mut};
 use std::slice;
 
 use aom_sys as ffi;
-use blanket_video::{DecoderConfig, FrameEncoder, Mp4Writer, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -33,16 +32,17 @@ pub(super) struct Encoder {
     planes: Yuv420,
     width: u16,
     height: u16,
-    fps: NonZeroU32,
+    rate: FrameRate,
     writer: Option<Mp4Writer>,
 }
 
 impl Encoder {
-    pub(super) fn new(width: u32, height: u32, fps: NonZeroU32, crf: u32) -> PyResult<Self> {
+    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u32) -> PyResult<Self> {
         let too_large = || PyValueError::new_err(format!("AV1 video dimensions are too large: {width}x{height}"));
         let width = u16::try_from(width).map_err(|_| too_large())?;
         let height = u16::try_from(height).map_err(|_| too_large())?;
-        let fps_denominator = i32::try_from(fps.get()).map_err(|_| PyValueError::new_err("fps is too large for AV1"))?;
+        let timebase_term = |term| i32::try_from(term).map_err(|_| PyValueError::new_err("fps terms are too large for AV1"));
+        let timebase = ffi::aom_rational { num: timebase_term(rate.denominator.get())?, den: timebase_term(rate.numerator.get())? };
         let planes = Yuv420::new(width, height)?;
 
         let mut config = MaybeUninit::uninit();
@@ -54,7 +54,7 @@ impl Encoder {
         };
         config.g_w = u32::from(width);
         config.g_h = u32::from(height);
-        config.g_timebase = ffi::aom_rational { num: 1, den: fps_denominator };
+        config.g_timebase = timebase;
         config.g_threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().min(8) as u32);
         config.rc_end_usage = ffi::aom_rc_mode_AOM_Q;
         config.rc_dropframe_thresh = 0;
@@ -79,7 +79,7 @@ impl Encoder {
             check(ffi::aom_codec_control(ctx, AV1E_SET_COLOR_RANGE, ffi::aom_color_range_AOM_CR_FULL_RANGE as c_int))?;
             check(ffi::aom_codec_control(ctx, AV1E_SET_TIMING_INFO_TYPE, ffi::aom_timing_info_type_t_AOM_TIMING_UNSPECIFIED as c_int))?;
         }
-        Ok(Self { context, planes, width, height, fps, writer: None })
+        Ok(Self { context, planes, width, height, rate, writer: None })
     }
 
     fn collect_packets(&mut self) -> PyResult<bool> {
@@ -103,7 +103,7 @@ impl Encoder {
             let sample = strip_temporal_delimiter(unsafe { slice::from_raw_parts(frame.buf.cast(), frame.sz) })?;
             let writer = match &mut self.writer {
                 Some(writer) => writer,
-                writer => writer.insert(Mp4Writer::new(self.width, self.height, self.fps, DecoderConfig::Av1(decoder_config(sample)?))),
+                writer => writer.insert(Mp4Writer::new(self.width, self.height, self.rate, DecoderConfig::Av1(decoder_config(sample)?))),
             };
             writer.push(VideoSample { data: sample, pts: frame.pts, is_sync: frame.flags & ffi::AOM_FRAME_IS_KEY != 0 })?;
         }
