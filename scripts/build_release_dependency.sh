@@ -106,7 +106,7 @@ vvenc)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DVVENC_LIBRARY_ONLY=ON \
-		-DVVENC_ENABLE_LINK_TIME_OPT=OFF -DVVENC_ENABLE_WERROR=OFF -DVVENC_OPT_TARGET_ARCH=ON
+		-DVVENC_ENABLE_LINK_TIME_OPT=OFF -DVVENC_ENABLE_WERROR=OFF
 	;;
 aom)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \

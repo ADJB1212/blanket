@@ -2611,6 +2611,7 @@ dependencies = [
 name = "vvenc-sys"
 version = "0.0.1"
 dependencies = [
+ "cmake",
  "pkg-config",
 ]
 

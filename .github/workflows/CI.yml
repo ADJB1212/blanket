@@ -110,11 +110,6 @@ jobs:
           echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$python_libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
-      - name: Build VVenC
-        run: |
-          bash scripts/build_release_dependency.sh vvenc v1.14.0
-          echo "PKG_CONFIG_PATH=$HOME/deps/vvenc/lib/pkgconfig:$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
-
       - name: Verify native codec libraries
         run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2 libvvenc
 

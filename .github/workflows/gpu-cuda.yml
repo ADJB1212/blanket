@@ -65,7 +65,6 @@ jobs:
         run: |
           bash scripts/build_release_dependency.sh x265 4.3
           bash scripts/build_release_dependency.sh aom v3.15.3
-          bash scripts/build_release_dependency.sh vvenc v1.14.0
           echo "PKG_CONFIG_PATH=$HOME/deps/vvenc/lib/pkgconfig:$HOME/deps/x265/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$HOME/deps/x265:$HOME/deps/aom${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}" >> "$GITHUB_ENV"
           echo "X265_STATIC=1" >> "$GITHUB_ENV"
