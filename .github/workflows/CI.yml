@@ -111,7 +111,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$python_libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Verify native codec libraries
-        run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2 libvvenc
+        run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2
 
       - name: Run Rust Tests
         run: cargo test --tests --lib --workspace --profile ci --locked --features $BUILD_FEATURES

@@ -511,11 +511,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/19/5e/4df7a2290e97c60a3ba410084966e5ab84aa89d15c8c98c195acbaefa8f4/mkdocstrings-1.0.8-py3-none-any.whl", hash = "sha256:4b03ed2b863009f1153f0d04aacb22a85b92afc28a0636d85717c92eecca638c", size = 42209, upload-time = "2026-10-19T15:43:00.65Z" },
 ]
 
-[package.optional-dependencies]
-python = [
-    { name = "mkdocstrings-python" },
-]
-
 [[package]]
 name = "mkdocstrings-python"
 version = "2.0.11"
@@ -1044,7 +1039,7 @@ bench = [
 dev = [
     { name = "defusedxml" },
     { name = "memray", marker = "sys_platform == 'darwin' or sys_platform == 'linux'" },
-    { name = "mkdocstrings", extra = ["python"] },
+    { name = "mkdocstrings-python" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "pillow-heif" },
@@ -1059,7 +1054,7 @@ dev = [
     { name = "zensical" },
 ]
 docs = [
-    { name = "mkdocstrings", extra = ["python"] },
+    { name = "mkdocstrings-python" },
     { name = "ruff" },
     { name = "zensical" },
 ]
@@ -1098,7 +1093,7 @@ bench = [
 dev = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "memray", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = ">=1.21" },
-    { name = "mkdocstrings", extras = ["python"], specifier = ">=1.0.8,<2" },
+    { name = "mkdocstrings-python", specifier = ">=2.0.11" },
     { name = "numpy", specifier = ">=2.5" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pillow-heif", specifier = ">=1.9" },
@@ -1113,7 +1108,7 @@ dev = [
     { name = "zensical", specifier = ">=0.1.4" },
 ]
 docs = [
-    { name = "mkdocstrings", extras = ["python"], specifier = ">=1.0.8,<2" },
+    { name = "mkdocstrings-python", specifier = ">=2.0.11" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "zensical", specifier = ">=0.1.4" },
 ]
