@@ -1,5 +1,8 @@
+#![feature(portable_simd)]
+
 mod frames;
 mod mp4;
+mod pack;
 
 use std::fmt;
 use std::fs::File;
@@ -11,7 +14,7 @@ pub use blanket_core::progress::Progress;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-pub use self::frames::{FrameEncoder, FrameFormat, Yuv420, encode_frames};
+pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, Mp4Writer, VideoSample};
 
 const WRITE_CHUNK_SIZE: usize = 1024 * 1024;

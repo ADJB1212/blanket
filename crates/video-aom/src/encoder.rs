@@ -4,7 +4,7 @@ use std::ptr::{null, null_mut};
 use std::slice;
 
 use aom_sys as ffi;
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -111,8 +111,8 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()> {
-        self.planes.pack(pixels)?;
+    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
+        self.planes.pack_frame(frame)?;
         let mut image = MaybeUninit::uninit();
         // SAFETY: The even dimensions and alignment of 1 match the writable I420
         // buffer. The codec consumes the borrowed image during the call.

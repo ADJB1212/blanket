@@ -7,11 +7,21 @@ use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 use pyo3::types::PyIterator;
 
-use crate::{FrameRate, Progress, Video};
+use crate::{FrameRate, Progress, Video, pack};
 
-/// Encode interleaved frames with a fixed size, pixel format, and frame rate.
+/// Borrowed frame raster in a layout that can be packed directly into 4:2:0 planes.
+#[derive(Clone, Copy, Debug)]
+pub enum FramePixels<'a> {
+    Ycbcr8(&'a [u8]),
+    Rgb8(&'a [u8]),
+    Rgba8(&'a [u8]),
+    Gray8(&'a [u8]),
+    Rgb16(&'a [u8]),
+}
+
+/// Encode frames with a fixed size, pixel format, and frame rate.
 pub trait FrameEncoder {
-    fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()>;
+    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()>;
     fn finish(self, progress: &Progress) -> PyResult<Video>;
 }
 
@@ -22,7 +32,7 @@ pub enum FrameFormat {
     Rgb16(u8),
 }
 
-/// Consume a Python frame iterator and feed one converted raster at a time to the encoder.
+/// Consume a Python frame iterator and feed one raster at a time to the encoder.
 pub fn encode_frames<E: FrameEncoder + Ungil>(
     py: Python<'_>, mut frames: Bound<'_, PyIterator>, rate: (i64, i64), progress: Option<Py<PyAny>>, format: FrameFormat,
     init: impl FnOnce(u32, u32, FrameRate) -> PyResult<E> + Ungil,
@@ -41,10 +51,6 @@ pub fn encode_frames<E: FrameEncoder + Ungil>(
         let image = first.cast::<Image>()?.try_borrow()?;
         (image.width(), image.height())
     };
-    let (mode, depth) = match format {
-        FrameFormat::Ycbcr8 => (PixelMode::YCbCr, 8),
-        FrameFormat::Rgb16(depth) => (PixelMode::Rgb, depth),
-    };
     let mut encoder = py.detach(|| init(width, height, rate))?;
     for (index, frame) in std::iter::once(Ok(first)).chain(frames).enumerate() {
         {
@@ -54,17 +60,25 @@ pub fn encode_frames<E: FrameEncoder + Ungil>(
                 return Err(PyValueError::new_err(format!("frame {index} has size {}x{}; expected {width}x{height}", image.width(), image.height())));
             }
             let converted;
-            let image = if image.pixel_mode() == mode && image.bit_depth() == depth {
-                &*image
-            } else {
-                converted = match format {
-                    FrameFormat::Ycbcr8 => convert(py, &image, "YCbCr", Some(8))?,
-                    FrameFormat::Rgb16(depth) => convert_rgb16(py, &image, depth)?,
-                };
-                &converted
+            let frame_pixels = match (format, image.pixel_mode(), image.bit_depth()) {
+                (FrameFormat::Ycbcr8, PixelMode::YCbCr, 8) => FramePixels::Ycbcr8(image.raw_data()?),
+                (FrameFormat::Ycbcr8, PixelMode::Rgb, 8) => FramePixels::Rgb8(image.raw_data()?),
+                (FrameFormat::Ycbcr8, PixelMode::Rgba, 8) => FramePixels::Rgba8(image.raw_data()?),
+                (FrameFormat::Ycbcr8, PixelMode::L, 8) => FramePixels::Gray8(image.raw_data()?),
+                (FrameFormat::Ycbcr8, _, _) => {
+                    converted = convert(py, &image, "YCbCr", Some(8))?;
+                    FramePixels::Ycbcr8(converted.raw_data()?)
+                }
+                (FrameFormat::Rgb16(depth), PixelMode::Rgb, d) if d == depth => FramePixels::Rgb16(image.raw_data()?),
+                (FrameFormat::Rgb16(_), PixelMode::Rgb, 8) => FramePixels::Rgb8(image.raw_data()?),
+                (FrameFormat::Rgb16(_), PixelMode::Rgba, 8) => FramePixels::Rgba8(image.raw_data()?),
+                (FrameFormat::Rgb16(_), PixelMode::L, 8) => FramePixels::Gray8(image.raw_data()?),
+                (FrameFormat::Rgb16(depth), _, _) => {
+                    converted = convert_rgb16(py, &image, depth)?;
+                    FramePixels::Rgb16(converted.raw_data()?)
+                }
             };
-            let pixels = image.raw_data()?;
-            py.detach(|| encoder.push(pixels, index as i64))?;
+            py.detach(|| encoder.push(frame_pixels, index as i64))?;
         }
         progress.checkpoint()?;
     }
@@ -120,6 +134,17 @@ impl Yuv420<u8> {
         &mut self.data
     }
 
+    /// Pack a supported 8-bit raster directly into planar 4:2:0 storage.
+    pub fn pack_frame(&mut self, frame: FramePixels<'_>) -> PyResult<()> {
+        match frame {
+            FramePixels::Ycbcr8(pixels) => self.pack(pixels),
+            FramePixels::Rgb8(pixels) => self.pack_rgb8::<3>(pixels),
+            FramePixels::Rgba8(pixels) => self.pack_rgb8::<4>(pixels),
+            FramePixels::Gray8(pixels) => self.pack_gray8(pixels),
+            FramePixels::Rgb16(_) => Err(PyValueError::new_err("16-bit RGB frames require a wide-depth encoder")),
+        }
+    }
+
     /// Copy luma and average chroma over each 2x2 block.
     pub fn pack(&mut self, pixels: &[u8]) -> PyResult<()> {
         if pixels.len() != self.luma_len * 3 {
@@ -127,61 +152,69 @@ impl Yuv420<u8> {
         }
         let width = self.width;
         let [y, cb, cr] = self.planes_mut();
-        for (row_pair, (source, luma)) in pixels.chunks_exact(width * 6).zip(y.chunks_exact_mut(width * 2)).enumerate() {
-            let (top, bottom) = source.split_at(width * 3);
-            let (y_top, y_bottom) = luma.split_at_mut(width);
-            for x in (0..width).step_by(2) {
-                let offset = x * 3;
-                y_top[x] = top[offset];
-                y_top[x + 1] = top[offset + 3];
-                y_bottom[x] = bottom[offset];
-                y_bottom[x + 1] = bottom[offset + 3];
-                let chroma = row_pair * (width / 2) + x / 2;
-                for (channel, plane) in [(1, &mut *cb), (2, &mut *cr)] {
-                    let offset = offset + channel;
-                    let sum = u16::from(top[offset]) + u16::from(top[offset + 3]) + u16::from(bottom[offset]) + u16::from(bottom[offset + 3]);
-                    plane[chroma] = ((sum + 2) / 4) as u8;
-                }
-            }
+        pack::pack_ycbcr8(pixels, width, y, cb, cr);
+        Ok(())
+    }
+
+    fn pack_gray8(&mut self, pixels: &[u8]) -> PyResult<()> {
+        if pixels.len() != self.luma_len {
+            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
         }
+        let [y, cb, cr] = self.planes_mut();
+        pack::pack_gray8(pixels, y, cb, cr);
+        Ok(())
+    }
+
+    fn pack_rgb8<const CHANNELS: usize>(&mut self, pixels: &[u8]) -> PyResult<()> {
+        if pixels.len() != self.luma_len * CHANNELS {
+            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
+        }
+        let width = self.width;
+        let [y, cb, cr] = self.planes_mut();
+        pack::pack_rgb8::<CHANNELS>(pixels, width, y, cb, cr);
         Ok(())
     }
 }
 
 impl Yuv420<u16> {
+    /// Pack a supported raster directly into `depth`-bit planar 4:2:0 storage.
+    pub fn pack_frame(&mut self, frame: FramePixels<'_>, depth: u8) -> PyResult<()> {
+        match frame {
+            FramePixels::Rgb16(pixels) => self.pack_rgb(pixels, depth),
+            FramePixels::Rgb8(pixels) => self.pack_rgb8::<3>(pixels, depth),
+            FramePixels::Rgba8(pixels) => self.pack_rgb8::<4>(pixels, depth),
+            FramePixels::Gray8(pixels) => self.pack_gray8(pixels, depth),
+            FramePixels::Ycbcr8(_) => Err(PyValueError::new_err("8-bit YCbCr frames are not supported directly by wide-depth packing")),
+        }
+    }
+
     /// Convert packed little-endian RGB samples to full-range BT.601 4:2:0.
     pub fn pack_rgb(&mut self, pixels: &[u8], depth: u8) -> PyResult<()> {
         if pixels.len() != self.luma_len * 6 {
             return Err(PyValueError::new_err("wrong number of pixels for video frame"));
         }
         let width = self.width;
-        let center = 1_i64 << (depth - 1);
         let [y, cb, cr] = self.planes_mut();
-        // Average the four 16-bit fixed-point chroma values before rounding.
-        let chroma = |value: i64| (center + ((value + (1 << 17)) >> 18)).clamp(0, 2 * center - 1) as u16;
-        for ((source, luma), (cb_row, cr_row)) in
-            pixels.chunks_exact(width * 12).zip(y.chunks_exact_mut(width * 2)).zip(cb.chunks_exact_mut(width / 2).zip(cr.chunks_exact_mut(width / 2)))
-        {
-            let (top, bottom) = source.split_at(width * 6);
-            let (y_top, y_bottom) = luma.split_at_mut(width);
-            for (block, (cb, cr)) in cb_row.iter_mut().zip(cr_row).enumerate() {
-                let x = block * 2;
-                let mut cb_sum = 0;
-                let mut cr_sum = 0;
-                for (row, y) in [(top, &mut y_top[x..x + 2]), (bottom, &mut y_bottom[x..x + 2])] {
-                    for (&[r0, r1, g0, g1, b0, b1], luma) in row[x * 6..][..12].as_chunks::<6>().0.iter().zip(y) {
-                        let r = i64::from(u16::from_le_bytes([r0, r1]));
-                        let g = i64::from(u16::from_le_bytes([g0, g1]));
-                        let b = i64::from(u16::from_le_bytes([b0, b1]));
-                        *luma = ((19_595 * r + 38_470 * g + 7_471 * b + (1 << 15)) >> 16) as u16;
-                        cb_sum += -11_058 * r - 21_710 * g + 32_768 * b;
-                        cr_sum += 32_768 * r - 27_439 * g - 5_329 * b;
-                    }
-                }
-                *cb = chroma(cb_sum);
-                *cr = chroma(cr_sum);
-            }
+        pack::pack_rgb16(pixels, width, depth, y, cb, cr);
+        Ok(())
+    }
+
+    fn pack_gray8(&mut self, pixels: &[u8], depth: u8) -> PyResult<()> {
+        if pixels.len() != self.luma_len {
+            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
         }
+        let [y, cb, cr] = self.planes_mut();
+        pack::pack_gray8_to_wide(pixels, depth, y, cb, cr);
+        Ok(())
+    }
+
+    fn pack_rgb8<const CHANNELS: usize>(&mut self, pixels: &[u8], depth: u8) -> PyResult<()> {
+        if pixels.len() != self.luma_len * CHANNELS {
+            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
+        }
+        let width = self.width;
+        let [y, cb, cr] = self.planes_mut();
+        pack::pack_rgb8_to_wide::<CHANNELS>(pixels, width, depth, y, cb, cr);
         Ok(())
     }
 }

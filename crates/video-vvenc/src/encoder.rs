@@ -1,7 +1,9 @@
 use std::ffi::CStr;
 use std::ptr::{NonNull, null_mut};
+use std::simd::Simd;
+use std::simd::num::SimdUint;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use vvenc_sys as ffi;
@@ -82,6 +84,7 @@ impl Encoder {
         config.m_inputBitDepth = [10; 2];
         config.m_internalBitDepth = [10; 2];
         config.m_internChromaFormat = ffi::vvencChromaFormat_VVENC_CHROMA_420;
+        config.m_numThreads = std::thread::available_parallelism().map_or(1, |threads| threads.get().min(8) as i32);
         config.m_verbosity = ffi::vvencMsgLevel_VVENC_SILENT;
         config.m_DecodingRefreshType = ffi::vvencDecodingRefreshType_VVENC_DRT_IDR_NO_RADL;
         config.m_poc0idr = true;
@@ -134,9 +137,15 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()> {
-        self.planes.pack(pixels)?;
-        for (dst, src) in self.samples.iter_mut().zip(self.planes.as_mut_bytes()) {
+    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
+        self.planes.pack_frame(frame)?;
+        let (src_chunks, src_tail) = self.planes.as_mut_bytes().as_chunks::<32>();
+        let (dst_chunks, dst_tail) = self.samples.as_chunks_mut::<32>();
+        let shift = Simd::<i16, 32>::splat(2);
+        for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+            *dst = (Simd::<u8, 32>::from_array(*src).cast::<i16>() << shift).to_array();
+        }
+        for (dst, src) in dst_tail.iter_mut().zip(src_tail.iter()) {
             *dst = i16::from(*src) << 2;
         }
 

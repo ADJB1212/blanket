@@ -746,8 +746,10 @@ version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-image-ops",
+ "blanket-kernels",
  "mp4io",
  "pyo3",
+ "rayon",
 ]
 
 [[package]]

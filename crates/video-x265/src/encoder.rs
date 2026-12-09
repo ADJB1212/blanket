@@ -3,7 +3,7 @@ use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 use std::sync::Mutex;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -35,14 +35,14 @@ enum Planes {
 }
 
 impl Planes {
-    fn pack(&mut self, pixels: &[u8]) -> PyResult<[*mut c_void; 4]> {
+    fn pack(&mut self, frame: FramePixels<'_>) -> PyResult<[*mut c_void; 4]> {
         let [y, cb, cr] = match self {
             Self::Eight(storage) => {
-                storage.pack(pixels)?;
+                storage.pack_frame(frame)?;
                 storage.planes_mut().map(|plane| plane.as_mut_ptr().cast())
             }
             Self::Wide { storage, depth } => {
-                storage.pack_rgb(pixels, *depth)?;
+                storage.pack_frame(frame, *depth)?;
                 storage.planes_mut().map(|plane| plane.as_mut_ptr().cast())
             }
         };
@@ -163,8 +163,8 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()> {
-        let planes = self.planes.pack(pixels)?;
+    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
+        let planes = self.planes.pack(frame)?;
         let picture = self.picture.0.as_ptr();
         // SAFETY: The picture is initialized and all planes are live with the configured strides.
         unsafe {
