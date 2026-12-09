@@ -80,5 +80,9 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     blanket_draw::draw::register(module)?;
     blanket_font::register(module)?;
     blanket_resample::register(module)?;
+    module.add_class::<blanket_video::Video>()?;
+    blanket_video_aom::register(module)?;
+    blanket_video_x265::register(module)?;
+    blanket_video_vvenc::register(module)?;
     Ok(())
 }

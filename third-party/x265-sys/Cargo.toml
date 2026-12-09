@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+rust-version = "1.98"
+name = "x265-sys"
+version = "0.0.1"
+authors = ["Andrew Jaffe <adjaffeb@gmail.com>"]
+links = "x265"
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+publish = false
+description = "FFI bindings to libx265"
+
+[lib]
+name = "x265_sys"
+path = "src/lib.rs"
+doctest = false
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints]
+workspace = true

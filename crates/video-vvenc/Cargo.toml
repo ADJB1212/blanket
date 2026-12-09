@@ -1,0 +1,21 @@
+[package]
+name = "blanket-video-vvenc"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+blanket-video.workspace = true
+memchr.workspace = true
+pyo3.workspace = true
+vvenc-sys.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

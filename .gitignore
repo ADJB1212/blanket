@@ -88,3 +88,4 @@ docs/_build/
 
 # pre-commit
 .pre-commit*
+test_videos/

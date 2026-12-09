@@ -23,6 +23,6 @@ done <"$packages"
 bash scripts/collect_release_licenses.sh "$project_root/third-party" "$license_root/rust"
 mkdir -p "$license_root/lcms2"
 cp "$project_root/third-party/lcms2-sys/LICENSE" "$license_root/lcms2/LICENSE"
-for dependency in aom x265 libde265 dav1d libheif libwebp libjxl; do
+for dependency in aom x265 vvenc libde265 dav1d libheif libwebp libjxl; do
 	cp -R "$HOME/deps/$dependency/share/blanket-licenses/$dependency" "$license_root/"
 done

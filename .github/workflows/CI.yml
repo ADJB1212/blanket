@@ -111,7 +111,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$python_libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Verify native codec libraries
-        run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2
+        run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2 libvvenc
 
       - name: Run Rust Tests
         run: cargo test --tests --lib --workspace --profile ci --locked --features $BUILD_FEATURES
@@ -206,7 +206,7 @@ jobs:
 
       - name: Install Deps and Setup PATH (macOS)
         run: |
-          brew install dav1d libheif aom x265 libde265 cmake ninja nasm webp little-cms2 pkgconf jpeg-xl
+          brew install dav1d libheif aom x265 libde265 cmake ninja nasm webp little-cms2 pkgconf jpeg-xl vvenc
           echo "PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           echo "LCMS2_LIB_DIR=/opt/homebrew/opt/little-cms2/lib" >> "$GITHUB_ENV"
           echo "LCMS2_INCLUDE_DIR=/opt/homebrew/opt/little-cms2/include" >> "$GITHUB_ENV"
