@@ -31,6 +31,7 @@ env:
   LIBWEBPDEMUX_STATIC: "1"
   LIBWEBPMUX_STATIC: "1"
   X265_STATIC: "1"
+  AOM_STATIC: "1"
 
 permissions:
   contents: write

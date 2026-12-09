@@ -35,6 +35,7 @@ blanket-palette.workspace = true
 blanket-stat.workspace = true
 blanket-draw.workspace = true
 blanket-video.workspace = true
+blanket-video-aom.workspace = true
 blanket-video-x265.workspace = true
 roxmltree = {version = "0.21", default-features = false, features = ["std", "positions"]}
 

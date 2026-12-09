@@ -46,8 +46,10 @@ members = [
     "crates/draw",
     "crates/blanket",
     "crates/video",
+    "crates/video-aom",
     "crates/video-x265",
     "third-party/x265-sys",
+    "third-party/aom-sys",
 ]
 exclude = [
     "third-party/dav1d-sys",
@@ -114,7 +116,9 @@ blanket-palette = { path = "crates/palette" }
 blanket-stat = { path = "crates/stat" }
 blanket-histogram = { path = "crates/histogram" }
 blanket-video = { path = "crates/video" }
+blanket-video-aom = { path = "crates/video-aom" }
 blanket-video-x265 = { path = "crates/video-x265" }
+aom-sys = { path = "third-party/aom-sys" }
 x265-sys = { path = "third-party/x265-sys" }
 rayon = { version = "1", default-features = false }
 pyo3 = { version = "0.30", features = ["nightly"] }

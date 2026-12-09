@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use mp4io::{Codec, InputSample, TrackId, TrackParams, Writer, WriterConfig};
+use mp4io::{Codec, FourCC, InputSample, TrackId, TrackParams, Writer, WriterConfig};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -9,6 +9,8 @@ use crate::Video;
 /// Initialization data for the MP4 video sample entry.
 #[derive(Debug)]
 pub enum DecoderConfig {
+    /// AV1 decoder configuration record (`av1C`).
+    Av1(Vec<u8>),
     /// HEVC decoder configuration record (`hvcC`).
     Hevc(Vec<u8>),
 }
@@ -36,10 +38,15 @@ impl Mp4Writer {
     /// Start an MP4 track with its dimensions, frame rate, and decoder configuration.
     #[must_use]
     pub fn new(width: u16, height: u16, fps: NonZeroU32, config: DecoderConfig) -> Self {
+        let mut container = WriterConfig { timescale: fps.get(), ..WriterConfig::default() };
         let params = match config {
+            DecoderConfig::Av1(headers) => {
+                container.compatible_brands.extend([FourCC(*b"iso6"), FourCC(*b"av01")]);
+                TrackParams::video(Codec::Av1, width, height).av1_config(headers)
+            }
             DecoderConfig::Hevc(headers) => TrackParams::video(Codec::H265, width, height).hevc_config(headers),
         };
-        let mut writer = Writer::new(WriterConfig { timescale: fps.get(), ..WriterConfig::default() });
+        let mut writer = Writer::new(container);
         let track = writer.add_track(params.timescale(fps.get()));
         Self { writer, track, width, height, fps, frame_count: 0 }
     }

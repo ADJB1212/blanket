@@ -61,12 +61,14 @@ jobs:
           echo "CMAKE_CXX_COMPILER=/usr/lib/llvm-23/bin/clang++" >> "$GITHUB_ENV"
       - name: Install CUDA compiler
         run: bash scripts/setup_cuda.sh
-      - name: Build x265
+      - name: Build video codecs
         run: |
           bash scripts/build_release_dependency.sh x265 4.3
-          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$HOME/deps/x265${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}" >> "$GITHUB_ENV"
+          bash scripts/build_release_dependency.sh aom v3.15.3
+          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$HOME/deps/x265:$HOME/deps/aom${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}" >> "$GITHUB_ENV"
           echo "X265_STATIC=1" >> "$GITHUB_ENV"
+          echo "AOM_STATIC=1" >> "$GITHUB_ENV"
       - name: Compile kernels and build development wheel
         run: maturin build --profile ci -i python3.14 --out dist --auditwheel=repair --features gpu-cuda,no-vendored-webp,jxl-vendored,embedded-libheif --compression-level 9 -- -C link-arg=-fuse-ld=mold -Z threads=4
       - name: Upload wheel

@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 
-use blanket_video::{DecoderConfig, Mp4Writer, Video, VideoSample};
+use blanket_video::{DecoderConfig, FrameEncoder, Mp4Writer, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -30,8 +30,7 @@ pub(super) struct Encoder {
     handle: Handle,
     picture: Picture,
     reconstructed: Picture,
-    width: usize,
-    planes: [Vec<u8>; 3],
+    planes: Yuv420,
     writer: Mp4Writer,
     sample: Vec<u8>,
 }
@@ -46,7 +45,7 @@ impl Encoder {
         let too_large = || PyValueError::new_err(format!("video dimensions are too large: {width}x{height}"));
         let width = u16::try_from(width).map_err(|_| too_large())?;
         let height = u16::try_from(height).map_err(|_| too_large())?;
-        let samples = i32::from(width).checked_mul(i32::from(height)).ok_or_else(too_large)? as usize;
+        i32::from(width).checked_mul(i32::from(height)).ok_or_else(too_large)?;
 
         // SAFETY: The versioned API reports the depth of the linked build.
         unsafe {
@@ -117,20 +116,15 @@ impl Encoder {
         // SAFETY: The successful call returned count NALs owned by the live encoder.
         let headers = unsafe { decoder_config(slice::from_raw_parts(nals, count as usize)) }?;
         let writer = Mp4Writer::new(width, height, fps, DecoderConfig::Hevc(headers));
-        Ok(Self {
-            handle,
-            picture,
-            reconstructed,
-            width: usize::from(width),
-            planes: [vec![0; samples], vec![0; samples / 4], vec![0; samples / 4]],
-            writer,
-            sample: Vec::new(),
-        })
+        let planes = Yuv420::new(width, height)?;
+        Ok(Self { handle, picture, reconstructed, planes, writer, sample: Vec::new() })
     }
+}
 
-    pub(super) fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()> {
-        pack_planes(pixels, self.width, &mut self.planes);
-        let [y, cb, cr] = &mut self.planes;
+impl FrameEncoder for Encoder {
+    fn push(&mut self, pixels: &[u8], pts: i64) -> PyResult<()> {
+        self.planes.pack(pixels)?;
+        let [y, cb, cr] = self.planes.planes_mut();
         let picture = self.picture.0.as_ptr();
         // SAFETY: The picture is initialized and all planes are live with the configured strides.
         unsafe {
@@ -141,11 +135,13 @@ impl Encoder {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> PyResult<Video> {
+    fn finish(mut self) -> PyResult<Video> {
         while self.encode(null_mut())? {}
         self.writer.finish()
     }
+}
 
+impl Encoder {
     fn encode(&mut self, picture: *mut ffi::x265_picture) -> PyResult<bool> {
         let mut nals = null_mut();
         let mut count = 0;
@@ -235,25 +231,4 @@ unsafe fn decoder_config(nals: &[ffi::x265_nal]) -> PyResult<Vec<u8>> {
         config.extend_from_slice(parameter);
     }
     Ok(config)
-}
-
-fn pack_planes(pixels: &[u8], width: usize, planes: &mut [Vec<u8>; 3]) {
-    let [y, cb, cr] = planes;
-    for (row_pair, (source, luma)) in pixels.chunks_exact(width * 6).zip(y.chunks_exact_mut(width * 2)).enumerate() {
-        let (top, bottom) = source.split_at(width * 3);
-        let (y_top, y_bottom) = luma.split_at_mut(width);
-        for x in (0..width).step_by(2) {
-            let offset = x * 3;
-            y_top[x] = top[offset];
-            y_top[x + 1] = top[offset + 3];
-            y_bottom[x] = bottom[offset];
-            y_bottom[x + 1] = bottom[offset + 3];
-            let chroma = row_pair * (width / 2) + x / 2;
-            for (channel, plane) in [(1, &mut *cb), (2, &mut *cr)] {
-                let offset = offset + channel;
-                let sum = u16::from(top[offset]) + u16::from(top[offset + 3]) + u16::from(bottom[offset]) + u16::from(bottom[offset + 3]);
-                plane[chroma] = ((sum + 2) / 4) as u8;
-            }
-        }
-    }
 }

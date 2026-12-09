@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+rust-version = "1.98"
+name = "aom-sys"
+version = "0.0.1"
+authors = ["Andrew Jaffe <adjaffeb@gmail.com>"]
+links = "aom"
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+publish = false
+description = "FFI bindings to aom"
+
+[lib]
+name = "aom_sys"
+path = "src/lib.rs"
+doctest = false
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints]
+workspace = true

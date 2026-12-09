@@ -186,12 +186,14 @@ if [[ $name == x265 ]]; then
 	llvm-ar qcLs "$source_dir/libx265.a" "$source_dir/build/libx265.a" \
 		"$source_dir/build-10/libx265.a" "$source_dir/build-12/libx265.a"
 	mv "$source_dir/libx265.a" "$prefix/lib/libx265.a"
+fi
 
-	# Let x265-sys request the archive and its private link dependencies.
-	x265_pc="$prefix/lib/pkgconfig/x265.pc"
-	test -s "$x265_pc"
-	printf '\nblanket_static=1\n' >>"$x265_pc"
-	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists x265
+if [[ $name == aom || $name == x265 ]]; then
+	# Let the Rust bindings request the archive and its private link dependencies.
+	codec_pc="$prefix/lib/pkgconfig/$name.pc"
+	test -s "$codec_pc"
+	printf '\nblanket_static=1\n' >>"$codec_pc"
+	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists "$name"
 fi
 
 test -s "$prefix/lib/lib${name#lib}.a"

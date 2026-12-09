@@ -1,3 +1,4 @@
+mod frames;
 mod mp4;
 
 use std::fmt;
@@ -5,6 +6,7 @@ use std::path::PathBuf;
 
 use pyo3::prelude::*;
 
+pub use self::frames::{FrameEncoder, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, Mp4Writer, VideoSample};
 
 /// An encoded video with an MP4 container.

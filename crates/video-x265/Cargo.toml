@@ -9,8 +9,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-blanket-core.workspace = true
-blanket-image-ops.workspace = true
 blanket-video.workspace = true
 pyo3.workspace = true
 x265-sys.workspace = true
