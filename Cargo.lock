@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "blanket"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-cms",
  "blanket-codec-extended",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-cms"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "lcms2",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-avif"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bitreader",
  "blanket-codec-common",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-bmp-ico"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-image",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-common"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-exr"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-core",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-extended"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-image",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-gif"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-convert-kernels",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-heif"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-core",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-image"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-core",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-jpeg"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-convert-kernels",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-jpeg2000"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-core",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-jxl"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-convert-kernels",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-pdf"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-png"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-image",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-svg"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64",
  "blanket-codec-common",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-tiff"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-image",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codec-webp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-core",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-codecs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-avif",
  "blanket-codec-bmp-ico",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-composite"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-image-ops",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-compressor"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codecs",
  "blanket-convert-kernels",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-convert-kernels"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-kernels",
  "blanket-modes",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-kernels",
  "blanket-modes",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-core-python"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-image-ops",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-draw"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-font",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-enhance"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-convert-kernels",
  "blanket-core",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-filter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-filter-blur",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-filter-blur"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-filter-neighborhood"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-font"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ab_glyph",
  "blanket-kernels",
@@ -583,15 +583,15 @@ dependencies = [
 
 [[package]]
 name = "blanket-gpu"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "blanket-gpu-cuda"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "blanket-gpu-metal"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-gpu",
  "block2",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-gpu-python"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-gpu",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-histogram"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-kernels",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-image-ops"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-convert-kernels",
  "blanket-core",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-kernels"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lru",
  "rayon",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-math"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-metadata"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-heif",
@@ -670,14 +670,14 @@ dependencies = [
 
 [[package]]
 name = "blanket-modes"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pyo3",
 ]
 
 [[package]]
 name = "blanket-ops"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-convert-kernels",
  "blanket-core",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-palette"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "pyo3",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "blanket-resample"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-image-ops",
@@ -715,14 +715,14 @@ dependencies = [
 
 [[package]]
 name = "blanket-resample-kernels"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-kernels",
 ]
 
 [[package]]
 name = "blanket-stat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blanket-core",
  "blanket-histogram",
