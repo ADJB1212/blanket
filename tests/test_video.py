@@ -111,6 +111,43 @@ def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "a
         assert tuple(decoded[start : start + 3]) == pytest.approx(color, abs=6)
 
 
+@pytest.mark.parametrize("depth", [10, 12])
+def test_encode_high_depth_hevc_interoperability(tmp_path: Path, depth: int) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if ffmpeg is None or ffprobe is None:
+        pytest.skip("FFmpeg and ffprobe are required")
+
+    width, height = 70, 66
+    center = 1 << (depth - 1)
+    levels = (center + 1, center + (1 << (depth - 9)) + 1)
+    low = Image.fromarray(np.full((height, width), levels[0], dtype=np.uint16), mode="L", bit_depth=depth)
+    high = np.full((height, width), levels[1] << (16 - depth), dtype=np.uint16)
+    red = np.full((height, width, 3), (65535, 0, 0), dtype=np.uint16)
+    frames = [low, high, red]
+    path = tmp_path / "high_depth.mp4"
+    video = Video.write(frames, path, codec="x265", bit_depth=depth, crf=0)
+    assert video.frame_count == len(frames)
+    data = path.read_bytes()
+    config = data.index(b"hvcC") + 4
+    assert data[config + 17 : config + 19] == bytes([0xF8 | (depth - 8)] * 2)
+
+    pixel_format = f"yuv420p{depth}le"
+    probe = subprocess.run([ffprobe, "-v", "error", "-show_entries", "stream=pix_fmt,color_range", "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
+    assert json.loads(probe.stdout)["streams"] == [{"pix_fmt": pixel_format, "color_range": "pc"}]
+    decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-pix_fmt", pixel_format, "-f", "rawvideo", "pipe:1"], capture_output=True, check=True, timeout=30).stdout
+    luma_samples = width * height
+    chroma_samples = luma_samples // 4
+    first, second, third = np.frombuffer(decoded, dtype="<u2").reshape((len(frames), luma_samples + 2 * chroma_samples))
+    for frame, level in zip((first, second), levels, strict=True):
+        np.testing.assert_array_equal(frame[:luma_samples], level)
+        np.testing.assert_array_equal(frame[luma_samples:], center)
+    maximum = 2 * center - 1
+    assert int(third[0]) == pytest.approx(round(maximum * 0.299), abs=2)
+    assert int(third[luma_samples]) == pytest.approx(round(center - maximum * 0.16874), abs=2)
+    assert int(third[luma_samples + chroma_samples]) == pytest.approx(maximum, abs=2)
+
+
 def test_encode_hevc_rejects_invalid_input() -> None:
     image = Image.new("RGB", (64, 64))
     with pytest.raises(ValueError, match="at least one"):
@@ -129,6 +166,14 @@ def test_encode_hevc_rejects_invalid_input() -> None:
         Video.encode([image], fps=0)
     with pytest.raises(ValueError, match="crf"):
         Video.encode([image], crf=52)
+    with pytest.raises(ValueError, match="HEVC bit_depth must be 8, 10, or 12"):
+        Video.encode([image], bit_depth=16)
+
+
+@pytest.mark.parametrize("codec", [Video.Codec.AV1, Video.Codec.VVC])
+def test_encode_rejects_high_depth_for_other_codecs(codec: Video.Codec) -> None:
+    with pytest.raises(ValueError, match="bit_depth must be 8"):
+        Video.encode([Image.new("L", (64, 64))], codec=codec, bit_depth=10)
 
 
 def test_encode_av1_small_frame_and_invalid_options() -> None:

@@ -63,6 +63,9 @@ runtime is missing. See setup and diagnostics in the
 - **Encode H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
   a stacked pixel array to `Video.encode(frames, fps=30).write("clip.mp4")`.
   Stack arrays along the first axis in display order.
+  For 10-bit or 12-bit HEVC 4:2:0, pass `bit_depth=10` or `bit_depth=12`
+  to `Video.encode()` or `Video.write()`. The linked x265 library must support
+  the requested bit depth.
   Set `codec=Video.Codec.VVC` for H.266 or `codec=Video.Codec.AV1` for AV1. Pass a `Fraction` for
   an exact fractional frame rate. The returned video can also write to a
   binary stream or return MP4 bytes with `tobytes()`. Use

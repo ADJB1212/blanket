@@ -40,12 +40,12 @@ class Codec(StrEnum):
     VVC = "vvc"
 
 
-def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
+def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
     """Encode images as an MP4 video.
 
     All frames must have the same positive even dimensions. HEVC requires at
     least 64 pixels per side. Frames are consumed in order and converted to
-    8-bit 4:2:0 before encoding. Alpha and image metadata are omitted.
+    4:2:0 at the selected bit depth before encoding. Alpha and image metadata are omitted.
 
     Args:
         frames: A nonempty iterable of Blanket images or pixel arrays in display
@@ -58,6 +58,8 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
         codec: A ``Codec`` member or a case-insensitive string. HEVC also
             accepts ``"x265"``, ``"h265"``, and ``"h.265"``. VVC also accepts
             ``"vvenc"``, ``"libvvenc"``, ``"h266"``, and ``"h.266"``.
+        bit_depth: Output sample depth. Defaults to 8. HEVC also accepts 10
+            or 12 when the linked x265 library supports that depth.
         progress: Callback receiving sequential checkpoint numbers starting at
             zero, before consuming frames, after submitting each frame, and
             during encoder finalization. Return ``False`` to cancel.
@@ -87,16 +89,25 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
     encoders = {Codec.HEVC: _encode_hevc, Codec.AV1: _encode_av1, Codec.VVC: _encode_vvc}
     if name not in encoders:
         raise ValueError(f"unsupported video codec {codec!r}")
+    depth = index(bit_depth)
+    if name == Codec.HEVC:
+        if depth not in (8, 10, 12):
+            raise ValueError("HEVC bit_depth must be 8, 10, or 12")
+    elif depth != 8:
+        raise ValueError(f"{name.upper()} bit_depth must be 8")
 
     rate = (fps.numerator, fps.denominator) if isinstance(fps, Fraction) else (index(fps), 1)
     if not all(1 <= term <= 0xFFFF_FFFF for term in rate):
         raise ValueError("fps must have a positive 32-bit numerator and denominator")
     total = _frame_total(frames, show_progress=show_progress)
     with progress_display(progress, show_progress=show_progress, description="Encoding video", total=total, unit="frame" if total is not None else "checkpoint") as callback:
-        return encoders[Codec(name)](_native_frames(frames), rate, crf, callback)
+        native_frames = _native_frames(frames)
+        if name == Codec.HEVC:
+            return _encode_hevc(native_frames, rate, crf, callback, bit_depth=depth)
+        return encoders[Codec(name)](native_frames, rate, crf, callback)
 
 
-def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
+def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
     """Encode frames, write their MP4, and return the encoded video.
 
     Args:
@@ -105,6 +116,7 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
         fps: Constant frame rate, as in ``encode()``.
         crf: Quality setting, as in ``encode()``.
         codec: Video codec, as in ``encode()``.
+        bit_depth: Output sample depth, as in ``encode()``.
         progress: Callback receiving consecutive checkpoints across encoding
             and writing, starting at zero. Return ``False`` to cancel.
             Cancellation between writes can leave a partial MP4.
@@ -122,7 +134,7 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
                 return report(next(checkpoints))
 
             callback = report_next
-        video = encode(frames, fps=fps, crf=crf, codec=codec, progress=callback)
+        video = encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=callback)
         video.write(destination, progress=callback)
         return video
 
