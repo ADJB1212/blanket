@@ -14,6 +14,10 @@ use rayon::prelude::*;
 #[cfg(target_endian = "little")]
 use zerocopy::FromBytes;
 
+mod layout;
+
+pub use layout::encode_layout;
+
 pub fn decode_region(data: &[u8], bounds: (u32, u32, u32, u32)) -> Result<Option<Image>, String> {
     decode_region_with_progress(data, bounds, &Progress::default()).map_err(String::from)
 }
@@ -773,38 +777,7 @@ pub fn encode_compressed_tiff(image: &Image, options: SaveOptions) -> PyResult<V
     }
     let mut output = Cursor::new(Vec::new());
     if options.tiff_compression == 3 {
-        if image.bit_depth() != 8 || !matches!(image.pixel_mode(), PixelMode::L | PixelMode::Rgb) {
-            return Err(blanket_codec_common::CodecErrorKind::Unsupported.into_pyerr(
-                "JPEG TIFF requires 8-bit L or RGB".into(),
-                Some("TIFF"),
-                "encode",
-            ));
-        }
-        let jpeg = blanket_codec_jpeg::encode_jpeg(image, image.pixel_data()?, options.quality)?;
-        {
-            let mut encoder = TiffEncoder::new(&mut output).map_err(codec_error)?;
-            let mut directory = encoder.image_directory().map_err(codec_error)?;
-            let offset = u32::try_from(directory.write_data(jpeg.as_slice()).map_err(codec_error)?).map_err(codec_error)?;
-            let channels = image.pixel_mode().channels() as u16;
-            for (tag, value) in [
-                (Tag::ImageWidth, image.width()),
-                (Tag::ImageLength, image.height()),
-                (Tag::RowsPerStrip, image.height()),
-                (Tag::StripOffsets, offset),
-                (Tag::StripByteCounts, jpeg.len() as u32),
-            ] {
-                directory.write_tag(tag, value).map_err(codec_error)?;
-            }
-            directory.write_tag(Tag::BitsPerSample, vec![8_u16; channels as usize].as_slice()).map_err(codec_error)?;
-            directory.write_tag(Tag::Compression, 7_u16).map_err(codec_error)?;
-            directory.write_tag(Tag::PhotometricInterpretation, if channels == 1 { 1_u16 } else { 6 }).map_err(codec_error)?;
-            directory.write_tag(Tag::SamplesPerPixel, channels).map_err(codec_error)?;
-            directory.write_tag(Tag::PlanarConfiguration, 1_u16).map_err(codec_error)?;
-            if channels == 3 {
-                directory.write_tag(Tag::Unknown(530), &[2_u16, 2][..]).map_err(codec_error)?;
-            }
-            directory.finish().map_err(codec_error)?;
-        }
+        layout::write_jpeg_strip(&mut TiffEncoder::new(&mut output).map_err(codec_error)?, image, options.quality)?;
         return Ok(output.into_inner());
     }
     let compression = match options.tiff_compression {
@@ -872,14 +845,7 @@ fn write_compressed_strips<W: std::io::Write + std::io::Seek>(
     let channels = image.pixel_mode().channels();
     let row_bytes = image.width() as usize * channels;
     let rows_per_strip = 1_000_000_usize.div_ceil(row_bytes);
-    let compress = |strip: &[u8]| -> PyResult<Vec<u8>> {
-        if compression == 1 {
-            return weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8).encode(strip).map_err(codec_error);
-        }
-        let mut output = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
-        std::io::Write::write_all(&mut output, strip).map_err(codec_error)?;
-        output.finish().map_err(codec_error)
-    };
+    let compress = |strip: &[u8]| layout::compress_chunk(strip, compression);
     let strips = &pixels[..row_bytes * image.height() as usize];
     let strip_bytes = rows_per_strip * row_bytes;
     let strips: Vec<Vec<u8>> = if blanket_core::parallel::should_parallel(strips.len(), strip_bytes, 0) {

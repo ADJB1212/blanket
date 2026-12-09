@@ -420,7 +420,7 @@ with new processing semantics exposed explicitly.
       compression methods, and animation options for each installed backend
 - [x] **Structured codec errors** — distinguish unsupported features, corrupt
       input, missing backends, and resource-limit failures for callers
-- [ ] **Additional TIFF layouts** — BigTIFF and tiled output with configurable
+- [x] **Additional TIFF layouts** — BigTIFF and tiled output with configurable
       tile sizes, predictors, and explicit compression compatibility checks
 - [ ] **Texture container access** — expose DDS mip levels, array layers, and
       cubemap faces through a dedicated surface API

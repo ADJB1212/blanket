@@ -299,7 +299,7 @@ _SAVE_OPTIONS = {
     "PNG": frozenset({"compress_level"}),
     "JPEG": frozenset({"quality", "subsampling", "progressive", "progression", "optimize", "keep_rgb", "smooth", "qtables", "restart_marker_blocks", "restart_marker_rows", "streamtype"}),
     "JXL": frozenset({"quality", "lossless", "effort"}),
-    "TIFF": frozenset({"compression", "quality"}),
+    "TIFF": frozenset({"compression", "quality", "big_tiff", "tile_size", "predictor"}),
     "EXR": frozenset({"exr_sample_type"}),
     "PDF": frozenset({"dpi"}),
     "WEBP": frozenset({"quality", "lossless"}),
@@ -3432,6 +3432,18 @@ class Image:
         `YCbCr` writes JPEG only. CMYK writes JPEG, TIFF, or PDF.
         Integer modes convert to `L` for encoding.
 
+        For TIFF, set ``big_tiff=True`` to use 64-bit offsets and
+        ``tile_size=(width, height)`` to write tiles instead of strips. Tile
+        dimensions must be positive multiples of 16, with at most 64 MiB of
+        uncompressed samples per tile. The default layout is classic TIFF
+        with strips.
+        Set ``predictor="horizontal"`` for integer samples or
+        ``predictor="floating_point"`` for float samples with
+        ``compression="tiff_lzw"`` or ``"tiff_adobe_deflate"``.
+        The default predictor is ``"none"``. Numeric values 1, 2, and 3
+        select none, horizontal, and floating-point prediction, respectively.
+        JPEG compression requires strips, no predictor, and 8-bit L or RGB.
+
         PDF accepts a finite positive scalar ``dpi`` (default 72), which sets
         page size in inches without resampling pixels and applies to every page.
 
@@ -3471,6 +3483,13 @@ class Image:
             output = BytesIO()
             image.save(output, format="PNG")
             ```
+
+            ```python
+            from blanket import Image
+
+            image = Image.new("RGB", (257, 193), (40, 100, 180))
+            image.save("scan.tif", big_tiff=True, tile_size=(128, 64), compression="tiff_lzw", predictor="horizontal")
+            ```
         """
 
         if fp is None:
@@ -3486,6 +3505,8 @@ class Image:
 
     def encode(self, format: str, *, progress: ProgressCallback | None = None, **options: object) -> bytes | tuple[bytes, CompressionReport]:
         """Return encoded image bytes using the same options as save().
+
+        TIFF accepts ``big_tiff``, ``tile_size``, and ``predictor`` as in save().
 
         SVG traces the raster into vector paths. ``svg_mode`` selects pixel,
         polygon, or spline fitting (default); ``svg_color_precision`` (1..8,
@@ -4851,6 +4872,23 @@ def _save_options(format: str, supplied: dict[str, object], image: Image | None 
         if not isinstance(compression, str) or compression not in methods:
             raise UnsupportedCodecError(f"unsupported TIFF compression {compression!r}", format=format, operation="encode")
         values["tiff_compression"] = methods[compression]
+        big = supplied.get("big_tiff", False)
+        if not isinstance(big, bool):
+            raise TypeError("big_tiff must be a bool")
+        values["tiff_big"] = big
+        tiles = supplied.get("tile_size")
+        if tiles is not None:
+            if not isinstance(tiles, (tuple, list)) or len(tiles) != 2:
+                raise TypeError("tile_size must contain a width and height")
+            width = _bounded_int("tile width", tiles[0], 16, (1 << 32) - 1)
+            height = _bounded_int("tile height", tiles[1], 16, (1 << 32) - 1)
+            if width % 16 or height % 16:
+                raise ValueError("TIFF tile dimensions must be positive multiples of 16")
+            values["tiff_tile_size"] = (width, height)
+        predictor = supplied.get("predictor", "none")
+        if isinstance(predictor, str):
+            predictor = {"none": 1, "horizontal": 2, "floating_point": 3}.get(predictor, 0)
+        values["tiff_predictor"] = _bounded_int("TIFF predictor", predictor, 1, 3)
     return values
 
 

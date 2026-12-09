@@ -261,16 +261,21 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
 def read_tiff_metadata(data: bytes, count: int, *, decoded: bool = False) -> Iterator[dict[object, object]]:
     """Read page metadata in one traversal of the TIFF directory chain."""
     offset = 0
+    big = False
     endian = "<" if data[:2] == b"II" else ">"
     if len(data) >= 8 and data[:2] in (b"II", b"MM"):
         magic, first = struct.unpack_from(endian + "HI", data, 2)
         if magic == _TIFF_MAGIC:
             offset = first
+        elif magic == 43 and len(data) >= 16 and struct.unpack_from(endian + "HH", data, 4) == (8, 0):
+            offset = struct.unpack_from(endian + "Q", data, 8)[0]
+            big = True
     for _ in range(count):
         info: dict[object, object] = {}
         try:
             exif = Exif()
             exif.endian, exif._raw = endian, data
+            exif.bigtiff = big
             exif._data, offset = exif._read_ifd(offset, 0)
             thumbnail_offset = exif.pop(330, None)
             if isinstance(thumbnail_offset, int):

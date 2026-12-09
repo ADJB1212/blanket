@@ -585,8 +585,13 @@ fn encode_inner(image: &Image, format: ImageFormat, options: SaveOptions) -> PyR
     if format == ImageFormat::Exr {
         return blanket_codec_exr::encode(image, options.exr_sample_type);
     }
-    if format == ImageFormat::Tiff && options.tiff_compression != 0 {
-        return blanket_codec_tiff::encode_compressed_tiff(image, options);
+    if format == ImageFormat::Tiff {
+        if options.tiff_big || options.tiff_tile_size.is_some() || options.tiff_predictor != 1 {
+            return blanket_codec_tiff::encode_layout(image, options);
+        }
+        if options.tiff_compression != 0 {
+            return blanket_codec_tiff::encode_compressed_tiff(image, options);
+        }
     }
     if image.pixel_mode() == PixelMode::Lab {
         if format != ImageFormat::Tiff {

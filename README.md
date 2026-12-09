@@ -64,6 +64,10 @@ runtime is missing. See setup and diagnostics in the
   reflect, or wrap borders.
 - **Flip through frames and pages.** Read GIF, WebP, APNG, and TIFF all at once
   or on demand. Write animations and multi-page PDFs.
+- **Choose a TIFF layout.** Use `big_tiff=True` for 64-bit offsets and
+  `tile_size=(width, height)` for tiled output. LZW and Deflate support
+  horizontal prediction for integer samples and floating-point prediction
+  for float samples.
 - **Encode H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
   a stacked pixel array to `Video.encode(frames, fps=30).write("clip.mp4")`.
   Stack arrays along the first axis in display order.

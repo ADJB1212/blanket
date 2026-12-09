@@ -61,7 +61,8 @@ pub fn _container_previews<'py>(py: Python<'py>, data: &[u8], format: &str) -> P
 }
 
 pub type PngChunk = (Vec<u8>, Vec<u8>, bool);
-type TiffEntry = (u16, u16, u32, usize);
+type TiffEntry = (u16, u16, u64, usize);
+type TiffRecord = [u8; 20];
 
 #[pyfunction]
 pub fn _read_native_metadata<'py>(py: Python<'py>, data: &[u8], format: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -371,52 +372,117 @@ fn webp_dimensions(data: &[u8]) -> PyResult<(u32, u32, bool)> {
 
 struct Tiff<'a> {
     data: &'a [u8],
+    layout: TiffLayout,
+}
+
+#[derive(Clone, Copy)]
+struct TiffLayout {
     little: bool,
+    big: bool,
 }
 
 impl<'a> Tiff<'a> {
     fn new(data: &'a [u8]) -> PyResult<Self> {
-        let this = Self { data, little: data.starts_with(b"II") };
-        if !(data.starts_with(b"II") || data.starts_with(b"MM")) || this.number(2, 2)? != 42 {
-            return Err(codec_error("invalid classic TIFF metadata"));
+        let (little, big) = match data.get(..4) {
+            Some(b"II*\0") => (true, false),
+            Some(b"MM\0*") => (false, false),
+            Some(b"II+\0") => (true, true),
+            Some(b"MM\0+") => (false, true),
+            _ => return Err(codec_error("invalid TIFF metadata")),
+        };
+        let this = Self { data, layout: TiffLayout { little, big } };
+        if big && (this.number(4, 2)? != 8 || this.number(6, 2)? != 0) {
+            return Err(codec_error("invalid BigTIFF header"));
         }
         Ok(this)
     }
-    fn number(&self, pos: usize, size: usize) -> PyResult<u32> {
-        let bytes = self.data.get(pos..pos + size).ok_or_else(|| codec_error("truncated TIFF metadata"))?;
-        Ok(if self.little { bytes.iter().rev().fold(0, |n, &b| (n << 8) | b as u32) } else { bytes.iter().fold(0, |n, &b| (n << 8) | b as u32) })
+    fn number(&self, pos: usize, size: usize) -> PyResult<u64> {
+        let bytes = self.data.get(pos..).and_then(|rest| rest.get(..size)).ok_or_else(|| codec_error("truncated TIFF metadata"))?;
+        let mut value = [0; 8];
+        if self.layout.little {
+            value[..size].copy_from_slice(bytes);
+            Ok(u64::from_le_bytes(value))
+        } else {
+            value[8 - size..].copy_from_slice(bytes);
+            Ok(u64::from_be_bytes(value))
+        }
+    }
+    fn offset(&self, pos: usize) -> PyResult<usize> {
+        usize::try_from(self.number(pos, self.layout.offset_size())?).map_err(codec_error)
+    }
+    fn root(&self) -> PyResult<usize> {
+        self.offset(self.layout.offset_size())
     }
     fn entries(&self, offset: usize) -> PyResult<(Vec<TiffEntry>, usize)> {
-        let count = self.number(offset, 2)? as usize;
+        let start = offset.checked_add(self.layout.count_size()).ok_or_else(|| codec_error("TIFF directory overflow"))?;
+        let count = usize::try_from(self.number(offset, self.layout.count_size())?).map_err(codec_error)?;
+        let size = self.layout.entry_size();
+        let end = count.checked_mul(size).and_then(|bytes| start.checked_add(bytes)).ok_or_else(|| codec_error("TIFF directory overflow"))?;
+        let next = self.offset(end)?;
         let mut entries = Vec::with_capacity(count);
-        for i in 0..count {
-            let pos = offset + 2 + i * 12;
-            entries.push((self.number(pos, 2)? as u16, self.number(pos + 2, 2)? as u16, self.number(pos + 4, 4)?, pos + 8));
+        for pos in (start..end).step_by(size) {
+            entries.push((
+                self.number(pos, 2)? as u16,
+                self.number(pos + 2, 2)? as u16,
+                self.number(pos + 4, self.layout.offset_size())?,
+                pos + 4 + self.layout.offset_size(),
+            ));
         }
-        Ok((entries, self.number(offset + 2 + count * 12, 4)? as usize))
+        Ok((entries, next))
     }
 }
 
-fn append_tiff(output: &mut Vec<u8>, raw: &[u8]) -> PyResult<u32> {
-    if output.len() & 1 != 0 {
-        output.push(0);
+impl TiffLayout {
+    fn offset_size(self) -> usize {
+        if self.big { 8 } else { 4 }
     }
-    let offset = u32::try_from(output.len()).map_err(codec_error)?;
-    output.extend_from_slice(raw);
-    Ok(offset)
-}
 
-fn record(tag: u16, kind: u16, count: u32, field: &[u8], little: bool) -> [u8; 12] {
-    let mut result = [0; 12];
-    result[..2].copy_from_slice(&if little { tag.to_le_bytes() } else { tag.to_be_bytes() });
-    result[2..4].copy_from_slice(&if little { kind.to_le_bytes() } else { kind.to_be_bytes() });
-    result[4..8].copy_from_slice(&word(count, little));
-    result[8..8 + field.len()].copy_from_slice(field);
-    result
-}
+    fn count_size(self) -> usize {
+        if self.big { 8 } else { 2 }
+    }
 
-fn word(value: u32, little: bool) -> [u8; 4] {
-    if little { value.to_le_bytes() } else { value.to_be_bytes() }
+    fn entry_size(self) -> usize {
+        4 + 2 * self.offset_size()
+    }
+
+    fn append(self, output: &mut Vec<u8>, raw: &[u8]) -> PyResult<usize> {
+        let offset = output.len().next_multiple_of(self.count_size());
+        if !self.big {
+            u32::try_from(offset).map_err(codec_error)?;
+        }
+        output.resize(offset, 0);
+        output.extend_from_slice(raw);
+        Ok(offset)
+    }
+
+    fn record(self, tag: u16, kind: u16, count: u64, field: &[u8]) -> TiffRecord {
+        let mut result = [0; 20];
+        result[..2].copy_from_slice(&if self.little { tag.to_le_bytes() } else { tag.to_be_bytes() });
+        result[2..4].copy_from_slice(&if self.little { kind.to_le_bytes() } else { kind.to_be_bytes() });
+        let start = 4 + self.offset_size();
+        result[4..start].copy_from_slice(&self.word(count)[..self.offset_size()]);
+        result[start..start + field.len()].copy_from_slice(field);
+        result
+    }
+
+    fn word(self, value: u64) -> [u8; 8] {
+        if self.little {
+            value.to_le_bytes()
+        } else {
+            let mut bytes = value.to_be_bytes();
+            bytes.rotate_left(8 - self.offset_size());
+            bytes
+        }
+    }
+
+    fn pointer(self, tag: u16, offset: usize) -> TiffRecord {
+        let kind = match (self.big, tag) {
+            (true, 513) => 16,
+            (true, _) => 18,
+            (false, _) => 4,
+        };
+        self.record(tag, kind, 1, &self.word(offset as u64)[..self.offset_size()])
+    }
 }
 
 fn swap_tiff_bytes<const N: usize>(data: &mut [u8]) {
@@ -436,7 +502,7 @@ fn swap_tiff_bytes<const N: usize>(data: &mut [u8]) {
     }
 }
 
-fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, little: bool, depth: usize) -> PyResult<(Vec<[u8; 12]>, u32)> {
+fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, layout: TiffLayout, depth: usize) -> PyResult<(Vec<TiffRecord>, usize)> {
     if depth > 16 {
         return Err(codec_error("EXIF IFD nesting exceeds 16"));
     }
@@ -456,34 +522,34 @@ fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, little: bool
             _ => continue,
         };
         let length = (count as usize).checked_mul(unit).ok_or_else(|| codec_error("EXIF value overflow"))?;
-        let start = if length > 4 { source.number(pos, 4)? as usize } else { pos };
+        let start = if length > 4 { source.offset(pos)? } else { pos };
         let end = start.checked_add(length).ok_or_else(|| codec_error("EXIF offset overflow"))?;
         let raw = source.data.get(start..end).ok_or_else(|| codec_error("truncated EXIF value"))?;
         if matches!(tag, 34665 | 34853 | 40965) && count == 1 {
-            let (nested, following) = copy_ifd(source, source.number(pos, 4)? as usize, output, little, depth + 1)?;
-            let pointer = write_ifd(output, nested, following, little)?;
-            result.push(record(tag, 4, 1, &word(pointer, little), little));
+            let (nested, following) = copy_ifd(source, source.offset(pos)?, output, layout, depth + 1)?;
+            let pointer = write_ifd(output, nested, following, layout)?;
+            result.push(layout.pointer(tag, pointer));
             continue;
         }
         if tag == 513 && count == 1 {
             let size_pos = entries.iter().find(|entry| entry.0 == 514).ok_or_else(|| codec_error("missing EXIF thumbnail length"))?.3;
-            let start = source.number(pos, 4)? as usize;
+            let start = source.offset(pos)?;
             let size = source.number(size_pos, 4)? as usize;
             let thumbnail = source.data.get(start..start.saturating_add(size)).ok_or_else(|| codec_error("truncated EXIF thumbnail"))?;
-            let pointer = append_tiff(output, thumbnail)?;
-            result.push(record(tag, 4, 1, &word(pointer, little), little));
+            let pointer = layout.append(output, thumbnail)?;
+            result.push(layout.pointer(tag, pointer));
             continue;
         }
-        let mut field = [0; 4];
-        let value = if length > 4 {
-            let pointer = append_tiff(output, raw)?;
-            field = word(pointer, little);
-            &mut output[pointer as usize..pointer as usize + length]
+        let mut field = [0; 8];
+        let value = if length > layout.offset_size() {
+            let pointer = layout.append(output, raw)?;
+            field = layout.word(pointer as u64);
+            &mut output[pointer..pointer + length]
         } else {
             field[..length].copy_from_slice(raw);
             &mut field[..length]
         };
-        if source.little != little {
+        if source.layout.little != layout.little {
             match if matches!(kind, 5 | 10) { 4 } else { unit } {
                 2 => swap_tiff_bytes::<2>(value),
                 4 => swap_tiff_bytes::<4>(value),
@@ -491,34 +557,38 @@ fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, little: bool
                 _ => {}
             }
         }
-        result.push(record(tag, kind, count, &field, little));
+        result.push(layout.record(tag, kind, count, &field[..layout.offset_size()]));
     }
     let following = if next != 0 {
-        let (entries, following) = copy_ifd(source, next, output, little, depth + 1)?;
-        write_ifd(output, entries, following, little)?
+        let (entries, following) = copy_ifd(source, next, output, layout, depth + 1)?;
+        write_ifd(output, entries, following, layout)?
     } else {
         0
     };
     Ok((result, following))
 }
 
-fn write_ifd(output: &mut Vec<u8>, mut entries: Vec<[u8; 12]>, following: u32, little: bool) -> PyResult<u32> {
-    entries.sort_by_key(|entry| if little { u16::from_le_bytes([entry[0], entry[1]]) } else { u16::from_be_bytes([entry[0], entry[1]]) });
-    let count = u16::try_from(entries.len()).map_err(codec_error)?;
-    let offset = append_tiff(output, &[])?;
-    output.reserve(2 + entries.len() * 12 + 4);
-    output.extend_from_slice(&if little { count.to_le_bytes() } else { count.to_be_bytes() });
-    for entry in entries {
-        output.extend_from_slice(&entry);
+fn write_ifd(output: &mut Vec<u8>, mut entries: Vec<TiffRecord>, following: usize, layout: TiffLayout) -> PyResult<usize> {
+    entries.sort_by_key(|entry| if layout.little { u16::from_le_bytes([entry[0], entry[1]]) } else { u16::from_be_bytes([entry[0], entry[1]]) });
+    let offset = layout.append(output, &[])?;
+    output.reserve(layout.count_size() + entries.len() * layout.entry_size() + layout.offset_size());
+    if layout.big {
+        output.extend_from_slice(&layout.word(entries.len() as u64));
+    } else {
+        let count = u16::try_from(entries.len()).map_err(codec_error)?;
+        output.extend_from_slice(&if layout.little { count.to_le_bytes() } else { count.to_be_bytes() });
     }
-    output.extend_from_slice(&word(following, little));
+    for entry in entries {
+        output.extend_from_slice(&entry[..layout.entry_size()]);
+    }
+    output.extend_from_slice(&layout.word(following as u64)[..layout.offset_size()]);
     Ok(offset)
 }
 
 fn write_tiff(data: Cow<'_, [u8]>, exif: &[u8], xmp: &[u8], icc: &[u8]) -> PyResult<Vec<u8>> {
     let source = Tiff::new(&data)?;
-    let little = source.little;
-    let (base, next_page) = source.entries(source.number(4, 4)? as usize)?;
+    let layout = source.layout;
+    let (base, next_page) = source.entries(source.root()?)?;
     let extra = exif.len() + xmp.len() + icc.len() + 128;
     let mut output = match data {
         Cow::Owned(mut data) => {
@@ -535,35 +605,43 @@ fn write_tiff(data: Cow<'_, [u8]>, exif: &[u8], xmp: &[u8], icc: &[u8]) -> PyRes
         (Vec::new(), 0)
     } else {
         let metadata = Tiff::new(exif)?;
-        copy_ifd(&metadata, metadata.number(4, 4)? as usize, &mut output, little, 0)?
+        if metadata.layout.big {
+            return Err(codec_error("only classic TIFF EXIF payloads are supported"));
+        }
+        copy_ifd(&metadata, metadata.root()?, &mut output, layout, 0)?
     };
     if following != 0 {
-        entries.push(record(330, 4, 1, &word(following, little), little));
+        entries.push(layout.pointer(330, following));
     }
-    let base: std::collections::BTreeMap<[u8; 2], [u8; 12]> = base
+    let base: std::collections::BTreeMap<[u8; 2], TiffRecord> = base
         .into_iter()
         .map(|(tag, _, _, pos)| {
-            (if little { tag.to_le_bytes() } else { tag.to_be_bytes() }, output[pos - 8..pos + 4].try_into().expect("validated TIFF entry"))
+            let start = pos - 4 - layout.offset_size();
+            let mut entry = [0; 20];
+            entry[..layout.entry_size()].copy_from_slice(&output[start..start + layout.entry_size()]);
+            (if layout.little { tag.to_le_bytes() } else { tag.to_be_bytes() }, entry)
         })
         .collect();
     entries.retain(|entry| !base.contains_key(&[entry[0], entry[1]]));
     entries.extend(base.into_values());
     for (tag, raw) in [(700u16, xmp), (34675, icc)] {
         if !raw.is_empty() {
-            let count = u32::try_from(raw.len()).map_err(codec_error)?;
+            let count = if layout.big { raw.len() as u64 } else { u64::from(u32::try_from(raw.len()).map_err(codec_error)?) };
             let offset;
-            let field = if raw.len() > 4 {
-                offset = word(append_tiff(&mut output, raw)?, little);
-                offset.as_slice()
+            let field = if raw.len() > layout.offset_size() {
+                offset = layout.word(layout.append(&mut output, raw)? as u64);
+                &offset[..layout.offset_size()]
             } else {
                 raw
             };
-            entries.retain(|entry| &entry[..2] != if little { tag.to_le_bytes() } else { tag.to_be_bytes() }.as_slice());
-            entries.push(record(tag, 1, count, field, little));
+            let tag_bytes = if layout.little { tag.to_le_bytes() } else { tag.to_be_bytes() };
+            entries.retain(|entry| entry[..2] != tag_bytes);
+            entries.push(layout.record(tag, 1, count, field));
         }
     }
-    let root = write_ifd(&mut output, entries, next_page as u32, little)?;
-    output[4..8].copy_from_slice(&word(root, little));
+    let root = write_ifd(&mut output, entries, next_page, layout)?;
+    let size = layout.offset_size();
+    output[size..2 * size].copy_from_slice(&layout.word(root as u64)[..size]);
     Ok(output)
 }
 
@@ -741,7 +819,7 @@ mod tests {
         let mut tiff = b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec();
         tiff[10..14].copy_from_slice(&8u32.to_le_bytes());
         let source = Tiff::new(&tiff).unwrap();
-        assert!(copy_ifd(&source, 8, &mut Vec::new(), true, 0).is_err());
+        assert!(copy_ifd(&source, 8, &mut Vec::new(), source.layout, 0).is_err());
         for length in 0..14 {
             assert!(write_tiff(Cow::Borrowed(&tiff[..length]), &[], &[], b"profile").is_err());
         }

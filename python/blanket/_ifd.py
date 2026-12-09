@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 _FORMATS = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 11: "f", 12: "d", 13: "I"}
 _SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 _POINTERS = {IFD.Exif, IFD.GPSInfo, IFD.Interop}
+_WIDE_POINTERS = {*_POINTERS, 330, 513}
 _TYPES = {274: 3, 282: 5, 283: 5, 296: 3, 513: 4, 514: 4, 531: 3, 33434: 5, 33437: 5, 34850: 3, 34855: 3, 36864: 7, 37121: 7, 37377: 10, 37378: 5, 37380: 10, 37386: 5, 37500: 7, 37510: 7, 40960: 7, 40961: 3}
 
 
@@ -194,24 +195,32 @@ class Exif(MutableMapping[int, object]):
     def _read_ifd(self, offset: int, key: int) -> tuple[dict[int, object], int]:
         """Decode an IFD, cache its entry types, and return tags and the next offset."""
         data, endian = self._raw, self.endian or ">"
-        if offset < 8 or offset + 2 > len(data):
+        count_size, offset_size = (8, 8) if self.bigtiff else (2, 4)
+        header_size = 2 * offset_size
+        if offset < header_size or offset + count_size > len(data):
             raise ValueError("invalid EXIF IFD offset")
-        count = struct.unpack_from(endian + "H", data, offset)[0]
-        end = offset + 2 + count * 12
-        if end + 4 > len(data):
+        entry_size = 4 + 2 * offset_size
+        first_entry = offset + count_size
+        count = struct.unpack_from(endian + ("Q" if self.bigtiff else "H"), data, offset)[0]
+        end = first_entry + count * entry_size
+        if end + offset_size > len(data):
             raise ValueError("truncated EXIF IFD")
         result: dict[int, object] = {}
         types: dict[int, int] = {}
         entries: dict[int, tuple[int, object]] = {}
-        for entry_index, (tag, kind, length, field) in enumerate(struct.iter_unpack(endian + "HHII", memoryview(data)[offset + 2 : end])):
-            pos = offset + 2 + entry_index * 12
-            size = _SIZES.get(kind, 0) * length
+        entry_format = endian + ("HHQQ" if self.bigtiff else "HHII")
+        for entry_index, (tag, kind, length, field) in enumerate(struct.iter_unpack(entry_format, memoryview(data)[first_entry:end])):
+            pos = first_entry + entry_index * entry_size
+            wide_pointer = self.bigtiff and kind in (16, 18) and length == 1 and tag in _WIDE_POINTERS
+            size = 8 if wide_pointer else _SIZES.get(kind, 0) * length
             if not size:
                 continue
-            start = pos + 8 if size <= 4 else field
+            start = pos + 4 + offset_size if size <= offset_size else field
             if start > len(data) or size > len(data) - start:
                 continue
-            if kind == 2:
+            if wide_pointer:
+                value, kind = field, 4
+            elif kind == 2:
                 value = bytes(data[start : start + size]).rstrip(b"\0").decode("ascii", "replace")
             elif kind == 7 or (kind == 1 and (tag in (700, 34675) or key == 34853)):
                 value = bytes(data[start : start + size])
@@ -227,7 +236,7 @@ class Exif(MutableMapping[int, object]):
             result[tag], types[tag], entries[tag] = value, kind, (pos, value)
         self._types[key], self._entries[key] = types, entries
         self._offsets[key] = offset
-        return result, struct.unpack_from(endian + "I", data, end)[0]
+        return result, struct.unpack_from(endian + ("Q" if self.bigtiff else "I"), data, end)[0]
 
     def get_ifd(self, tag: int) -> dict[int, object]:
         """Return the mutable IFD selected by its pointer tag, or IFD1 (1).
