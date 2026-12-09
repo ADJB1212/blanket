@@ -1,5 +1,6 @@
 #![feature(portable_simd)]
 mod alignment;
+mod bit_planes;
 mod color_grade;
 mod color_transfer;
 mod geometry;

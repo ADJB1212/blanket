@@ -17,7 +17,7 @@ from operator import index
 from typing import TYPE_CHECKING, Protocol, cast, overload
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Buffer, Sequence
     from typing import Literal, SupportsIndex
 
     from ._blanket import _Image
@@ -27,12 +27,15 @@ from ._blanket import (
     ops_apply_tone_table,
     ops_autocontrast,
     ops_autocontrast_lut,
+    ops_bit_plane,
     ops_canvas,
     ops_color_wheels,
     ops_colorize_stops,
     ops_contain_size,
     ops_cover_size,
+    ops_embed_lsb,
     ops_equalize,
+    ops_extract_lsb,
     ops_fit_box,
     ops_histogram,
     ops_mesh,
@@ -54,6 +57,7 @@ __all__ = [
     "Alignment",
     "SupportsGetMesh",
     "autocontrast",
+    "bit_plane",
     "color_transfer",
     "color_wheels",
     "colorize",
@@ -61,9 +65,11 @@ __all__ = [
     "cover",
     "crop",
     "deform",
+    "embed_lsb",
     "equalize",
     "exif_transpose",
     "expand",
+    "extract_lsb",
     "fit",
     "flip",
     "grayscale",
@@ -81,6 +87,125 @@ __all__ = [
 
 Color = str | int | tuple[int, ...]
 Border = int | tuple[int, ...]
+
+
+def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIndex | str = 0) -> Image.Image:
+    """Render a single bit of each sample in one band.
+
+    Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
+    depths. Samples are read in the current frame at their stored precision.
+
+    Args:
+        image: Image to inspect.
+        bit: Zero-based bit index, starting at the least significant bit.
+        channel: Band name or zero-based index. The default uses the first band.
+
+    Returns:
+        An 8-bit `L` image of the same size, with 255 for a set bit and 0 otherwise.
+
+    Raises:
+        TypeError: A bit or numeric band index does not implement integer indexing.
+        ValueError: The image mode, bit index, or band is invalid, or the image is closed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        image = Image.frombytes("L", (2, 1), bytes([10, 11]))
+        assert ImageOps.bit_plane(image).tobytes() == bytes([0, 255])
+        ```
+    """
+    native = image._native
+    bit = index(bit)
+    if not 0 <= bit < image.bit_depth:
+        raise ValueError("bit index out of range for image depth")
+    return Image.Image(ops_bit_plane(native, image._channel_index(channel), bit))
+
+
+def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsIndex | str = 0) -> bytes:
+    """Read an explicit number of bytes from one band's least significant bits.
+
+    Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
+    depths. Start at the top-left pixel of the current frame and scan left
+    to right, top to bottom. Each group of eight pixels yields one byte,
+    with the first pixel supplying the byte's most significant bit.
+
+    Args:
+        image: Image to inspect.
+        length: Number of bytes to read. The capacity is ``width * height // 8``.
+        channel: Band name or zero-based index. The default uses the first band.
+
+    Returns:
+        The requested bytes, without interpreting their contents. A zero length
+        returns empty bytes.
+
+    Raises:
+        TypeError: The length or numeric band index does not implement integer indexing.
+        ValueError: The mode or band is invalid, the length is negative or exceeds
+            capacity, or the image is closed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        image = Image.frombytes("L", (4, 2), bytes([1, 0, 1, 0, 0, 1, 0, 1]))
+        assert ImageOps.extract_lsb(image, 1) == bytes([0xA5])
+        ```
+    """
+    native = image._native
+    length = index(length)
+    if length < 0:
+        raise ValueError("payload length must be nonnegative")
+    if length > image.width * image.height // 8:
+        raise ValueError("payload exceeds the selected band's capacity")
+    return ops_extract_lsb(native, image._channel_index(channel), length)
+
+
+def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | str = 0) -> Image.Image:
+    """Write explicit payload bytes into one band's least significant bits.
+
+    Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
+    depths. Start at the top-left pixel of the current frame and scan left
+    to right, top to bottom. Write each byte most significant bit first over
+    eight pixels. Keep the payload length separately for extraction.
+    Use sample-preserving storage for the result. Lossy encoding, resampling,
+    and sample-depth conversion can change the embedded bits.
+
+    Args:
+        image: Source image to copy.
+        payload: Bytes-like payload. The capacity is ``width * height // 8``.
+        channel: Band name or zero-based index. The default uses the first band.
+
+    Returns:
+        An independent image with the same mode, size, and depth. Only the
+        selected band's least significant bits covered by the payload can change.
+
+    Raises:
+        TypeError: The payload does not support the buffer protocol, or a
+            numeric band index does not implement integer indexing.
+        ValueError: The mode or band is invalid, the payload exceeds capacity,
+            or the image is closed.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        source = Image.new("RGB", (8, 8), (20, 40, 60))
+        marked = ImageOps.embed_lsb(source, b"test", channel="B")
+        assert ImageOps.extract_lsb(marked, 4, channel="B") == b"test"
+        ```
+    """
+    native = image._native
+    if isinstance(payload, bytes):
+        data = payload
+    else:
+        with memoryview(payload) as view:
+            if view.nbytes > image.width * image.height // 8:
+                raise ValueError("payload exceeds the selected band's capacity")
+            data = view.tobytes()
+    result = Image.Image(ops_embed_lsb(native, image._channel_index(channel), data))
+    result.info.update(image._metadata_info())
+    return result
 
 
 @dataclass(frozen=True, slots=True)

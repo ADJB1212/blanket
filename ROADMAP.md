@@ -636,7 +636,7 @@ with new processing semantics exposed explicitly.
       reports embedded manifests, signer certificate chains, and encoded
       assertions in JPEG, PNG, WebP, and HEIF without modifying the source.
       Compressed manifests are reported with their original Brotli payload.
-- [ ] **Steganographic and LSB diagnostics** — bit-plane visualization and
+- [x] **Steganographic and LSB diagnostics** — bit-plane visualization and
       explicit LSB payload inspection/embedding for provenance testing
 - [ ] **Privacy redaction presets** — pixelate, blur, or solid-fill sensitive
       regions while stripping identifying EXIF, XMP, and ICC fields in a single

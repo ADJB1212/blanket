@@ -87,6 +87,9 @@ runtime is missing. See setup and diagnostics in the
   C++ compiler.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
+- **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected
+  bit in one band. `ImageOps.extract_lsb()` and `ImageOps.embed_lsb()` read
+  and write explicit test payloads in that band's least significant bits.
 - **Make every byte count.** Tune JPEG encoding, transform coefficients without
   recompressing, or have Blanket search for a smaller encoding when you save.
   Set `return_report=True` on your compressor to inspect the selected settings,

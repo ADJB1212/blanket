@@ -2528,6 +2528,17 @@ class Image:
             ```
         """
         self.load()
+        channel = self._channel_index(channel)
+        if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
+            return self.copy()
+        result = Image(self._native.getchannel(channel))
+        result.info.update(self._metadata_info())
+        if len(self.getbands()) > 1:
+            result.info.pop("transparency", None)
+        return result
+
+    def _channel_index(self, channel: SupportsIndex | str) -> int:
+        """Resolve a band name or validate a zero-based band index."""
         if isinstance(channel, str):
             try:
                 channel = self.getbands().index(channel)
@@ -2536,13 +2547,7 @@ class Image:
         channel = index(channel)
         if not 0 <= channel < len(self.getbands()):
             raise ValueError("band index out of range")
-        if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
-            return self.copy()
-        result = Image(self._native.getchannel(channel))
-        result.info.update(self._metadata_info())
-        if len(self.getbands()) > 1:
-            result.info.pop("transparency", None)
-        return result
+        return channel
 
     def histogram(self, mask: Image | None = None, extrema: tuple[float, float] | None = None) -> list[int]:
         """Return 256 bins per band; extrema controls I and F binning.
