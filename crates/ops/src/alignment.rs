@@ -56,7 +56,7 @@ fn grayscale_channels<const C: usize>(image: &Image, bytes: &[u8], output: &mut 
     }
 }
 
-fn grayscale(image: &Image) -> PyResult<Vec<f64>> {
+pub(super) fn luminance(image: &Image) -> PyResult<Vec<f64>> {
     let mode = image.pixel_mode();
     if image.palette().is_some()
         || !matches!(
@@ -74,7 +74,7 @@ fn grayscale(image: &Image) -> PyResult<Vec<f64>> {
                 | PixelMode::RgbaF
         )
     {
-        return Err(PyValueError::new_err("phase correlation requires grayscale or RGB samples; convert explicitly"));
+        return Err(PyValueError::new_err("analysis requires grayscale or RGB samples; convert explicitly"));
     }
     let bytes = image.raw_data()?;
     let mut values = zeros(image.width() as usize * image.height() as usize)?;
@@ -94,8 +94,13 @@ fn grayscale(image: &Image) -> PyResult<Vec<f64>> {
         }
     }
     if values.iter().any(|v| !v.is_finite()) {
-        return Err(PyValueError::new_err("phase correlation requires finite color samples"));
+        return Err(PyValueError::new_err("analysis requires finite color samples"));
     }
+    Ok(values)
+}
+
+fn grayscale(image: &Image) -> PyResult<Vec<f64>> {
+    let mut values = luminance(image)?;
     center(&mut values);
     Ok(values)
 }

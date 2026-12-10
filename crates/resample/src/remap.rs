@@ -135,10 +135,7 @@ impl Sampler<'_> {
     }
 }
 
-#[pyfunction]
-pub(crate) fn ops_remap(
-    py: Python<'_>, image: &Image, coordinates: &Image, method: u8, border: &str, fill: Vec<f64>, premultiply_alpha: bool,
-) -> PyResult<Image> {
+fn sampler<'a>(image: &'a Image, method: u8, border: Border, fill: &'a [f64]) -> PyResult<Sampler<'a>> {
     let mode = image.pixel_mode();
     if image.palette().is_some()
         || !matches!(
@@ -158,29 +155,19 @@ pub(crate) fn ops_remap(
     {
         return Err(PyValueError::new_err("remap requires L, LA, RGB, RGBA, F, RGB;F, RGBA;F, or I;16 pixels; convert explicitly"));
     }
-    if coordinates.pixel_mode() != PixelMode::RgbF {
-        return Err(PyValueError::new_err("coordinate maps require RGB;F mode"));
-    }
     if image.width() == 0 || image.height() == 0 {
         return Err(PyValueError::new_err("remap requires positive source dimensions"));
     }
     if ![0, 2, 3].contains(&method) {
         return Err(PyValueError::new_err("remap supports NEAREST, BILINEAR, and BICUBIC"));
     }
-    let border = match border {
-        "constant" => Border::Constant,
-        "clamp" => Border::Clamp,
-        "reflect" => Border::Reflect,
-        "wrap" => Border::Wrap,
-        _ => return Err(PyValueError::new_err("border must be constant, clamp, reflect, or wrap")),
-    };
     let channels = mode.channels();
     let maximum = if mode.is_float() { 1.0 } else { f64::from((1_u32 << image.bit_depth()) - 1) };
     if fill.len() != channels || fill.iter().any(|v| !v.is_finite() || (!mode.is_float() && !(0.0..=maximum).contains(v))) {
         return Err(PyValueError::new_err("fillcolor must contain finite samples within the image depth range"));
     }
     let stride = image.raw_bytes_per_pixel();
-    let sampler = Sampler {
+    Ok(Sampler {
         source: image.raw_data()?,
         width: image.width() as usize,
         height: image.height() as usize,
@@ -189,8 +176,26 @@ pub(crate) fn ops_remap(
         mode,
         maximum,
         border,
-        fill: &fill,
+        fill,
+    })
+}
+
+#[pyfunction]
+pub(crate) fn ops_remap(
+    py: Python<'_>, image: &Image, coordinates: &Image, method: u8, border: &str, fill: Vec<f64>, premultiply_alpha: bool,
+) -> PyResult<Image> {
+    if coordinates.pixel_mode() != PixelMode::RgbF {
+        return Err(PyValueError::new_err("coordinate maps require RGB;F mode"));
+    }
+    let border = match border {
+        "constant" => Border::Constant,
+        "clamp" => Border::Clamp,
+        "reflect" => Border::Reflect,
+        "wrap" => Border::Wrap,
+        _ => return Err(PyValueError::new_err("border must be constant, clamp, reflect, or wrap")),
     };
+    let sampler = sampler(image, method, border, &fill)?;
+    let stride = image.raw_bytes_per_pixel();
     let map = coordinates.raw_data()?;
     let mut pixels = buffer(coordinates.size(), stride)?;
     py.detach(|| {
@@ -203,6 +208,116 @@ pub(crate) fn ops_remap(
             }
         });
         output(image, coordinates.size(), pixels)
+    })
+}
+
+fn projected(matrix: [f64; 9], x: f64, y: f64) -> (f64, f64) {
+    let [a, b, c, d, e, f, g, h, i] = matrix;
+    let w = g * x + h * y + i;
+    ((a * x + b * y + c) / w, (d * x + e * y + f) / w)
+}
+
+fn check_projection(size: (u32, u32), matrix: [f64; 9]) -> PyResult<()> {
+    if size.0 == 0 || size.1 == 0 || u64::from(size.0) * u64::from(size.1) > 67_108_864 || matrix.iter().any(|v| !v.is_finite()) {
+        return Err(PyValueError::new_err("projective warp requires finite coefficients and a positive canvas of at most 67108864 pixels"));
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub(crate) fn ops_projective_warp(py: Python<'_>, image: &Image, size: (u32, u32), matrix: [f64; 9], method: u8, fill: Vec<f64>) -> PyResult<Image> {
+    check_projection(size, matrix)?;
+    let sampler = sampler(image, method, Border::Constant, &fill)?;
+    let stride = image.raw_bytes_per_pixel();
+    let mut pixels = buffer(size, stride)?;
+    py.detach(|| {
+        chunks_mut(&mut pixels, stride * 4096, |chunk, destination| {
+            for (i, pixel) in destination.chunks_exact_mut(stride).enumerate() {
+                let index = chunk * 4096 + i;
+                let (x, y) = ((index % size.0 as usize) as f64 + 0.5, (index / size.0 as usize) as f64 + 0.5);
+                let (x, y) = projected(matrix, x, y);
+                sampler.sample(x, y, method, true, pixel);
+            }
+        });
+        output(image, size, pixels)
+    })
+}
+
+fn edge_distance(sampler: &Sampler<'_>, x: f64, y: f64) -> f64 {
+    x.min(y).min(sampler.width as f64 - x).min(sampler.height as f64 - y)
+}
+
+type Canvas = ((u32, u32), (f64, f64), [f64; 9]);
+
+#[pyfunction]
+pub(crate) fn ops_stitch(py: Python<'_>, reference: &Image, moving: &Image, canvas: Canvas, method: u8, feather: f64) -> PyResult<Image> {
+    let (size, origin, matrix) = canvas;
+    check_projection(size, matrix)?;
+    if reference.pixel_mode() != moving.pixel_mode() || reference.bit_depth() != moving.bit_depth() {
+        return Err(PyValueError::new_err("stitch requires matching image modes and sample depths"));
+    }
+    if !origin.0.is_finite() || !origin.1.is_finite() || !feather.is_finite() || feather <= 0.0 {
+        return Err(PyValueError::new_err("panorama origin must be finite and feather must be finite and positive"));
+    }
+    let fill = [0.0; 4];
+    let channels = reference.pixel_mode().channels();
+    let a = sampler(reference, method, Border::Clamp, &fill[..channels])?;
+    let b = sampler(moving, method, Border::Clamp, &fill[..channels])?;
+    let alpha = matches!(a.mode, PixelMode::La | PixelMode::Rgba | PixelMode::RgbaF).then(|| channels - 1);
+    let stride = reference.raw_bytes_per_pixel();
+    let mut pixels = buffer(size, stride)?;
+    py.detach(|| {
+        chunks_mut(&mut pixels, stride * 4096, |chunk, destination| {
+            for (i, pixel) in destination.chunks_exact_mut(stride).enumerate() {
+                let index = chunk * 4096 + i;
+                let x = (index % size.0 as usize) as f64 + origin.0 + 0.5;
+                let y = (index / size.0 as usize) as f64 + origin.1 + 0.5;
+                let (u, v) = projected(matrix, x, y);
+                let inside = |image: &Sampler<'_>, x, y| (0.0..image.width as f64).contains(&x) && (0.0..image.height as f64).contains(&y);
+                let first = inside(&a, x, y).then(|| a.pixel(x.floor() as i64, y.floor() as i64).unwrap());
+                let mut second = [0; 16];
+                let second = &mut second[..stride];
+                let second = inside(&b, u, v).then(|| {
+                    b.sample(u, v, method, true, second);
+                    &*second
+                });
+                let (first, second) = match (first, second) {
+                    (Some(first), Some(second)) => (first, second),
+                    (Some(source), None) | (None, Some(source)) => {
+                        pixel.copy_from_slice(source);
+                        continue;
+                    }
+                    (None, None) => continue,
+                };
+                let opacity = |sampler: &Sampler<'_>, source: &[u8]| {
+                    alpha.map_or(1.0, |c| {
+                        let value = sampler.read(source, c) / sampler.maximum;
+                        if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
+                    })
+                };
+                let opacity_a = opacity(&a, first);
+                let opacity_b = opacity(&b, second);
+                if opacity_a == 0.0 || opacity_b == 0.0 {
+                    pixel.copy_from_slice(if opacity_a > 0.0 { first } else { second });
+                    continue;
+                }
+                let weight_a = edge_distance(&a, x, y).max(0.5).min(feather);
+                let weight_b = edge_distance(&b, u, v).max(0.5).min(feather);
+                let values: [f64; 4] = std::array::from_fn(|c| {
+                    if c >= channels {
+                        0.0
+                    } else if alpha == Some(c) {
+                        (a.read(first, c) * weight_a + b.read(second, c) * weight_b) / (weight_a + weight_b)
+                    } else {
+                        let first_weight = weight_a * opacity_a;
+                        let second_weight = weight_b * opacity_b;
+                        (a.read(first, c) * first_weight + b.read(second, c) * second_weight) / (first_weight + second_weight)
+                    }
+                });
+                a.write(&values[..channels], pixel);
+            }
+        });
+        output(reference, size, pixels)
     })
 }
 

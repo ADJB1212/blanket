@@ -582,24 +582,24 @@ with new processing semantics exposed explicitly.
 
 #### Geometry and Restoration
 
-- [ ] **Exemplar inpainting** — fill a mask of small holes from nearby patches
-      inside a documented search window, with no model weights
+- [x] **Exemplar inpainting** — `ImageFilter.inpaint` fills a mask of small
+      holes using nearby unmasked patches and a configurable search window
 - [x] **Phase-correlation alignment** — estimate translation, and optionally
       a small rotation, between two images and return a confidence score
       (`ImageOps.phase_correlate`; subpixel translation and bounded rotation search)
 - [x] **Polar resampling** — polar and log-polar mappings through the existing
       coordinate-map path and border modes
-- [ ] **Richardson-Lucy deconvolution** — iterate a caller-supplied
-      point-spread kernel with an iteration cap and the same nonfinite rules
-      as float images
-- [ ] **Border and alpha trim** — return the bounding box of non-border or
-      non-transparent samples and the cropped image
-- [ ] **Content-aware deskew and document rectification** — detect dominant
-      text/grid skew angles or quadrilateral page boundaries and warp to an
-      upright rectangular canvas
-- [ ] **Homography estimation and image stitching** — match features or dense
-      patches to estimate projective warps and blend overlapping panoramas with
-      feathering or seam masks
+- [x] **Richardson-Lucy deconvolution** — `ImageFilter.richardson_lucy` iterates
+      a supplied point-spread kernel on float images, preserves nonfinite
+      samples, and bounds the iteration count
+- [x] **Border and alpha trim** — `ImageOps.trim_border` and `trim_alpha`
+      return the bounds and crop of non-border or visible samples
+- [x] **Content-aware deskew and document rectification** — `ImageOps.deskew`
+      estimates text or grid skew, and `document_corners` and `rectify_document`
+      detect and project a contrasting page onto an upright canvas
+- [x] **Homography estimation and image stitching** — `ImageOps.estimate_homography`
+      fits explicit correspondences, `match_homography` matches local image
+      patches, and `stitch` feathers two projectively aligned images
 - [x] **Subpixel contour and corner extraction** — `ImageFilter.edge_paths`,
       `corners`, and `isolines` return Canny polylines, Harris/FAST-9 corner
       points, and marching-squares isolines as `ImagePath.Path` objects

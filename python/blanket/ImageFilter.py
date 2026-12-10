@@ -33,12 +33,14 @@ from ._blanket import (
     filter_gradients,
     filter_hough_circles,
     filter_hough_lines,
+    filter_inpaint,
     filter_isolines,
     filter_kernel,
     filter_lut,
     filter_mode,
     filter_radon,
     filter_rank,
+    filter_richardson_lucy,
     filter_unsharp,
 )
 
@@ -101,6 +103,89 @@ class HoughCircle:
     radius: int
     votes: int
     score: float
+
+
+def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, search_radius: int = 24) -> Image.Image:
+    """Fill small holes by copying samples from nearby exemplar patches.
+
+    Start at the hole boundary with the most known neighbors. Compare the
+    known part of that patch to fully unmasked candidate patches by squared
+    sample error. Break ties by distance and then row-major order. Reuse
+    restored samples as context, and copy donor samples from the original
+    image. Keep the original mode, depth, palette, and unmasked pixels.
+
+    Args:
+        image: Source image in any supported raster mode. Indexed images are
+            matched in index units. All stored bands participate in matching.
+        mask: Same-sized mode `1` or 8-bit `L` image. Nonzero pixels mark holes.
+        patch_radius: Radius of a square patch in pixels, from 1 to 5.
+        search_radius: Maximum offset on either axis between patch centers,
+            from 1 to 64 pixels.
+
+    Returns:
+        An independent image with the masked pixels filled.
+
+    Raises:
+        ValueError: The mask or radii are invalid, a hole has no eligible donor
+            in its search window, or the mask or patch comparison exceeds the
+            work limit. The mask may cover at most 4,096 pixels.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        image = Image.new("L", (9, 9), 120)
+        mask = Image.new("1", image.size)
+        mask.putpixel((4, 4), 255)
+        image.putpixel((4, 4), 0)
+        restored = ImageFilter.inpaint(image, mask)
+        assert restored.getpixel((4, 4)) == 120
+        ```
+    """
+    image.load()
+    mask.load()
+    result = Image.Image(filter_inpaint(image._native, mask._native, patch_radius, search_radius))
+    result.info.update(image._metadata_info())
+    return result
+
+
+def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, iterations: int = 10) -> Image.Image:
+    """Deblur a float image with a caller-supplied point-spread function.
+
+    Use zero extension outside the image and normalize the adjoint update for
+    the observations available at each location. Treat NaN and infinities as
+    missing observations and preserve them at their original positions in
+    the result. Alpha is copied unchanged. Restored samples retain float units
+    and can exceed the largest observed sample.
+
+    Args:
+        image: `F`, `RGB;F`, or `RGBA;F` image. Finite color samples must be
+            nonnegative. RGB channels are restored independently.
+        psf: Rectangular rows of finite, nonnegative blur weights. Each
+            dimension must be odd and at most 63. The center is the kernel
+            origin. Positive weights are normalized to sum to one.
+        iterations: Number of updates from 1 to 100. More iterations can
+            recover detail and amplify noise.
+
+    Returns:
+        A new float image of the same mode and dimensions as the source.
+
+    Raises:
+        ValueError: The image, PSF, or iteration count is invalid, or the
+            convolution work exceeds its limit.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        image = Image.new("F", (12, 12), 1.0)
+        restored = ImageFilter.richardson_lucy(image, [[0.25, 0.5, 0.25]], iterations=5)
+        ```
+    """
+    image.load()
+    result = Image.Image(filter_richardson_lucy(image._native, [list(row) for row in psf], iterations))
+    result.info.update(image._metadata_info())
+    return result
 
 
 def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:

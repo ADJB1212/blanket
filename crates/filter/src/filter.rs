@@ -14,6 +14,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::edges::register(module)?;
     crate::features::register(module)?;
     crate::restoration::register(module)?;
+    crate::repair::register(module)?;
     crate::projections::register(module)?;
     module.add_function(wrap_pyfunction!(filter_kernel, module)?)?;
     module.add_function(wrap_pyfunction!(filter_rank, module)?)?;

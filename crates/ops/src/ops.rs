@@ -18,7 +18,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::bit_planes::register(module)?;
     crate::color_grade::register(module)?;
     crate::color_transfer::register(module)?;
+    crate::document::register(module)?;
     crate::geometry::register(module)?;
+    crate::projective::register(module)?;
     crate::scientific_color::register(module)?;
     module.add_function(wrap_pyfunction!(ops_tone_lut, module)?)?;
     module.add_function(wrap_pyfunction!(ops_autocontrast_lut, module)?)?;

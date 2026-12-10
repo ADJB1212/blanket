@@ -52,10 +52,12 @@ from ._blanket import (
     palette_lut,
 )
 from ._color import _rgb, color_pixel
+from ._document_ops import Homography, deskew, document_corners, estimate_homography, match_homography, rectify_document, stitch, trim_alpha, trim_border
 from ._exif import transpose_metadata
 
 __all__ = [
     "Alignment",
+    "Homography",
     "SupportsGetMesh",
     "autocontrast",
     "bit_plane",
@@ -67,8 +69,11 @@ __all__ = [
     "cover",
     "crop",
     "deform",
+    "deskew",
+    "document_corners",
     "embed_lsb",
     "equalize",
+    "estimate_homography",
     "exif_transpose",
     "expand",
     "extract_lsb",
@@ -77,14 +82,19 @@ __all__ = [
     "grayscale",
     "invert",
     "match_histogram",
+    "match_homography",
     "mirror",
     "pad",
     "phase_correlate",
     "posterize",
+    "rectify_document",
     "scale",
     "smart_crop",
     "solarize",
     "split_tone",
+    "stitch",
+    "trim_alpha",
+    "trim_border",
 ]
 
 Color = str | int | tuple[int, ...]

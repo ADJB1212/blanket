@@ -117,6 +117,10 @@ runtime is missing. See setup and diagnostics in the
   `ImageMetrics.focus_measure` to rank frames by local sharpness.
 - **Extract image geometry.** Trace Canny edges and marching-squares
   isolines, or locate Harris and FAST-9 corners at subpixel coordinates.
+- **Restore and align images.** Fill small masked holes or deblur float images
+  with a supplied point-spread kernel in `ImageFilter`. Use `ImageOps` to trim
+  margins, deskew text, rectify page boundaries, or stitch two overlapping
+  images with a projective warp and feathered blending.
 - **Find the near-duplicates.** `ImageHash` provides average, difference,
   perceptual, color-distribution, and crop-resistant local-texture hashes with
   hexadecimal serialization and Hamming distance. Use

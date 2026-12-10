@@ -26,6 +26,8 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(planning::ops_rotation_geometry, module)?)?;
     module.add_function(wrap_pyfunction!(seam::ops_seam_carve, module)?)?;
     module.add_function(wrap_pyfunction!(remap::ops_remap, module)?)?;
+    module.add_function(wrap_pyfunction!(remap::ops_projective_warp, module)?)?;
+    module.add_function(wrap_pyfunction!(remap::ops_stitch, module)?)?;
     module.add_function(wrap_pyfunction!(remap::ops_lens_map, module)?)?;
     module.add_function(wrap_pyfunction!(remap::ops_polar_map, module)?)?;
     module.add_function(wrap_pyfunction!(ops_color_resize, module)?)?;

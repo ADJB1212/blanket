@@ -28,6 +28,17 @@ impl<'a> SampleReader<'a> {
         self.source
     }
 
+    /// Read an export sample without rounding signed integer values to f32.
+    #[inline]
+    pub fn get_f64(&self, index: usize) -> f64 {
+        if self.mode == PixelMode::I {
+            let start = index * 4;
+            f64::from(i32::from_le_bytes(self.source[start..start + 4].try_into().expect("four-byte sample")))
+        } else {
+            f64::from(self.get(index))
+        }
+    }
+
     #[inline]
     pub fn get(&self, index: usize) -> f32 {
         let start = index * self.bytes;
