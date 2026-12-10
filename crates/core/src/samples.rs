@@ -3,10 +3,29 @@
 use std::borrow::Cow;
 use std::simd::{Simd, ToBytes};
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use zerocopy::FromBytes;
 
 use crate::raster::{Image, PixelMode};
+
+/// Read scalar samples in storage units without allocating a converted plane.
+pub fn scalar_values(image: &Image) -> PyResult<impl ExactSizeIterator<Item = f64> + '_> {
+    let read: fn(&[u8]) -> f64 = match image.pixel_mode() {
+        PixelMode::L | PixelMode::One if image.bit_depth() == 8 => |p| f64::from(p[0]),
+        PixelMode::L | PixelMode::I16 | PixelMode::I16L | PixelMode::I16B | PixelMode::I16N => {
+            if image.pixel_mode().is_big_endian() {
+                |p| f64::from(u16::from_be_bytes([p[0], p[1]]))
+            } else {
+                |p| f64::from(u16::from_le_bytes([p[0], p[1]]))
+            }
+        }
+        PixelMode::I => |p| f64::from(i32::from_le_bytes(p.try_into().expect("four-byte sample"))),
+        PixelMode::F => |p| f64::from(f32::from_le_bytes(p.try_into().expect("four-byte sample"))),
+        _ => return Err(PyValueError::new_err("expected a scalar image")),
+    };
+    Ok(image.raw_data()?.chunks_exact(image.raw_bytes_per_pixel()).map(read))
+}
 
 pub fn supported(image: &Image) -> bool {
     matches!(image.bit_depth, 10 | 12 | 16)

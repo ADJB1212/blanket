@@ -192,7 +192,7 @@ class Exif(MutableMapping[int, object]):
         if offset is not None:
             self._data, self._next = self._read_ifd(offset, 0)
 
-    def _read_ifd(self, offset: int, key: int) -> tuple[dict[int, object], int]:
+    def _read_ifd(self, offset: int, key: int, *, tags: frozenset[int] | None = None) -> tuple[dict[int, object], int]:
         """Decode an IFD, cache its entry types, and return tags and the next offset."""
         data, endian = self._raw, self.endian or ">"
         count_size, offset_size = (8, 8) if self.bigtiff else (2, 4)
@@ -210,14 +210,22 @@ class Exif(MutableMapping[int, object]):
         entries: dict[int, tuple[int, object]] = {}
         entry_format = endian + ("HHQQ" if self.bigtiff else "HHII")
         for entry_index, (tag, kind, length, field) in enumerate(struct.iter_unpack(entry_format, memoryview(data)[first_entry:end])):
+            if tags is not None and tag not in tags:
+                continue
             pos = first_entry + entry_index * entry_size
             wide_pointer = self.bigtiff and kind in (16, 18) and length == 1 and tag in _WIDE_POINTERS
             size = 8 if wide_pointer else _SIZES.get(kind, 0) * length
             if not size:
+                if tags is not None:
+                    raise ValueError(f"invalid TIFF tag {tag} type or count")
                 continue
             start = pos + 4 + offset_size if size <= offset_size else field
             if start > len(data) or size > len(data) - start:
+                if tags is not None:
+                    raise ValueError(f"truncated TIFF tag {tag}")
                 continue
+            if tags is not None and tag in result:
+                raise ValueError(f"duplicate TIFF tag {tag}")
             if wide_pointer:
                 value, kind = field, 4
             elif kind == 2:

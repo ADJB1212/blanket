@@ -562,22 +562,23 @@ with new processing semantics exposed explicitly.
 - [x] **N-band images** — `Image.stack` stores any number of equally sized
       sample bands with their original modes and depths. Select, reorder, and
       compute statistics directly per band.
-- [ ] **GeoTIFF tags** — read pixel scale, tie points, model transformation,
-      and CRS name; do not project or resample
-- [ ] **FITS image HDUs** — address later planes and image extensions
-      explicitly, separate from animation frames
-- [ ] **Single-frame DICOM** — decode uncompressed and baseline-JPEG pixel
-      data and apply a window/level into 8- or 16-bit grayscale; no network
-      stack and no diagnostic presentation states
-- [ ] **False-color colormaps** — apply perceptually uniform scientific
-      colormaps (such as Viridis, Magma, Turbo, and RdBu) to `F`, `I`, `I;16`,
-      and `L` rasters with explicit min/max normalization and NaN coloring
-- [ ] **Radon transform and Hough detection** — sinogram projection and Hough
-      line/circle detection on edge masks, returning parameters and confidence
-      scores
-- [ ] **2D histogram and vectorscope** — compute joint channel histograms, RGB
-      parade, and chroma scatter distributions for color grading and scientific
-      inspection
+- [x] **GeoTIFF tags** — `ImageMetadata.get_geotiff` reads pixel scale, tie
+      points, model transformation, CRS citation, and EPSG code by TIFF page.
+- [x] **FITS image HDUs** — `ImageScientific.fits_hdus` lists image HDUs.
+      `ImageScientific.open_fits` selects a plane by HDU and applies
+      `BSCALE`, `BZERO`, and `BLANK`.
+- [x] **Single-frame DICOM** — `Image.open` and `ImageScientific.open_dicom`
+      render monochrome Part 10 files from native and Baseline JPEG pixels.
+      The explicit reader accepts window/level and 8- or 16-bit grayscale output.
+- [x] **False-color colormaps** — `ImageOps.colorize_scientific` applies
+      Viridis, Magma, Turbo, and RdBu to `F`, `I`, `I;16`, and `L` rasters
+      with explicit min/max normalization and NaN coloring.
+- [x] **Radon transform and Hough detection** — `ImageFilter.radon` produces
+      sinograms. `hough_lines` and `hough_circles` detect peaks on edge masks
+      and return parameters, votes, and confidence scores.
+- [x] **2D histogram and vectorscope** — `ImageStat.histogram2d`,
+      `rgb_parade`, and `vectorscope` compute joint channel, horizontal
+      intensity, and chroma distributions.
 
 #### Geometry and Restoration
 

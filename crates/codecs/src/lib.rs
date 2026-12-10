@@ -1,4 +1,5 @@
 pub mod codecs;
+pub mod scientific;
 pub use blanket_metadata as metadata;
 pub mod stream;
 pub use blanket_codec_common::{CodecErrorKind, decode_error, encode_error};

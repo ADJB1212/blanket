@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyList;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    crate::scopes::register(module)?;
     module.add_class::<StatHistogram>()?;
     module.add_function(wrap_pyfunction!(stat_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(stat_histogram, module)?)?;

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use blanket_codec_common::validate_dimensions;
 use blanket_core::{Image, PixelMode};
+pub use scientific::fits;
 
 fn bytes(data: &[u8], offset: usize, length: usize) -> Result<&[u8], String> {
     data.get(offset..offset.checked_add(length).ok_or("invalid image offset")?).ok_or_else(|| "truncated image data".into())

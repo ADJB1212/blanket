@@ -134,6 +134,8 @@ _EXTENSIONS = {
     ".jxl": "JXL",
     ".tif": "TIFF",
     ".tiff": "TIFF",
+    ".dcm": "DICOM",
+    ".dicom": "DICOM",
     ".exr": "EXR",
     ".webp": "WEBP",
     ".heic": "HEIF",
@@ -312,6 +314,7 @@ _MIME_TYPES = {
     "JPEG": "image/jpeg",
     "GIF": "image/gif",
     "TIFF": "image/tiff",
+    "DICOM": "application/dicom",
     "EXR": "image/x-exr",
     "BMP": "image/bmp",
     "ICO": "image/x-icon",
@@ -4049,9 +4052,9 @@ def inspect(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO, 
 
     Accepts paths and binary streams, with an optional format allowlist.
     Reads the encoded file into memory and restores seekable stream positions.
-    Pixel data and later frames are not validated. Decoded-pixel limits do not
-    apply; codec header/metadata limits still apply. This does not make an
-    otherwise unsupported image decodable with open().
+    Inspection skips pixel decoding and later frames. Codec-specific
+    header, metadata, and layout limits still apply. For DICOM the header
+    describes the default 8-bit grayscale render.
 
     Args:
         fp: Image filename, path-like object, or binary stream.
@@ -4100,6 +4103,11 @@ def open(
     Still JPEG, WebP, and 8-bit non-indexed PNG images retain their encoded
     bytes and decode pixels on first access. Metadata queries do not decode
     pixels. Other images and frame zero of lazy sequences decode immediately.
+    Single-frame monochrome DICOM renders to 8-bit `L` using its first
+    stored window or the observed sample range. Use
+    `ImageScientific.open_dicom` to set window and output depth.
+    `ImageScientific.open_fits` selects FITS image extensions or planes and
+    returns scaled sample values.
 
     Args:
         fp: Image filename, path-like object, or binary stream.

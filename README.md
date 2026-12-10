@@ -56,6 +56,11 @@ runtime is missing. See setup and diagnostics in the
   single-band images with their original sample modes and depths. Use
   `select(indices)`, `reorder(indices)`, and `split()` to work with the planes.
   `statistics()` returns count, extrema, mean, and population variance per band.
+- **Read and inspect scientific images.** Select FITS HDUs and planes with
+  `ImageScientific`, render single-frame monochrome DICOM with window and
+  level, and read GeoTIFF model and CRS tags with `ImageMetadata.get_geotiff()`.
+  Scientific colormaps, Radon and Hough transforms, and color scopes operate on
+  the resulting rasters and bands.
 - **Make room around the subject.** `image.seam_carve(size)` shrinks or enlarges
   images while favoring prominent color and alpha edges.
 - **Polar resampling.** `image.polar(size, scaling="log")` unwraps

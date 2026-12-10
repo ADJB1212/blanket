@@ -16,12 +16,31 @@ from __future__ import annotations
 __lazy_modules__ = {"collections.abc", "blanket._blanket", "itertools", "math"}
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from itertools import product
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 
 from . import Image, ImagePath
-from ._blanket import filter_bilateral, filter_blur, filter_canny, filter_clahe, filter_corners, filter_distance_field, filter_edge_paths, filter_gradients, filter_isolines, filter_kernel, filter_lut, filter_mode, filter_rank, filter_unsharp
+from ._blanket import (
+    filter_bilateral,
+    filter_blur,
+    filter_canny,
+    filter_clahe,
+    filter_corners,
+    filter_distance_field,
+    filter_edge_paths,
+    filter_gradients,
+    filter_hough_circles,
+    filter_hough_lines,
+    filter_isolines,
+    filter_kernel,
+    filter_lut,
+    filter_mode,
+    filter_radon,
+    filter_rank,
+    filter_unsharp,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -45,6 +64,141 @@ if TYPE_CHECKING:
         def copy(self) -> Self: ...
 
         def reshape(self, size: int, /) -> Self: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HoughLine:
+    """A line detected by its normal angle and signed offset.
+
+    Attributes:
+        rho: Signed distance in pixels from the image center along the normal.
+        theta: Normal angle in degrees from positive x toward positive y.
+        votes: Number of edge pixels that voted for the selected detector bin.
+        score: Fraction of visible pixels in that bin that voted, from zero to one.
+    """
+
+    rho: float
+    theta: float
+    votes: int
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class HoughCircle:
+    """A circle peak with an in-image center and a visible-support score.
+
+    Attributes:
+        x: Center column in pixels from the left edge.
+        y: Center row in pixels from the top edge.
+        radius: Radius in pixels.
+        votes: Number of edge pixels on the rasterized perimeter.
+        score: Fraction of the visible perimeter covered by edge pixels,
+            from zero to one. A clipped circle can score one.
+    """
+
+    x: int
+    y: int
+    radius: int
+    votes: int
+    score: float
+
+
+def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
+    """Project scalar samples into a Radon sinogram.
+
+    A sample contributes to its two neighboring detector bins in proportion
+    to its projected position. Nonfinite samples are skipped.
+
+    Args:
+        image: Nonempty scalar raster in mode `1`, `L`, `I`, `F`,
+            or an `I;16` variant. Projection uses stored sample values.
+        angles: Nonempty sequence of finite angles in degrees from positive
+            x toward positive y. Rows follow the supplied order.
+
+    Returns:
+        An `F` image with one row per angle and signed detector offsets
+        in pixels across columns. Zero is at the middle column.
+
+    Raises:
+        ValueError: The image or angles are invalid, or the projection exceeds
+            4,194,304 detector cells or 134,217,728 pixel-angle pairs.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        image = Image.new("L", (5, 5))
+        image.putpixel((3, 2), 1)
+        sinogram = ImageFilter.radon(image, [0, 90])
+        assert sinogram.get_flattened_data().count(1.0) == 2
+        ```
+    """
+    return Image.Image(filter_radon(image._native, list(angles)))
+
+
+def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None, min_votes: int = 1, max_results: int = 10) -> list[HoughLine]:
+    """Find line peaks in an edge mask using a Hough transform.
+
+    Args:
+        edge_mask: Nonempty `1` or `L` image. Nonzero samples mark edges.
+        angles: Candidate normal angles in degrees in the interval
+            `[0, 180)`. Defaults to the integer angles from 0 through 179.
+        min_votes: Positive minimum number of votes required per peak.
+        max_results: Maximum number of peaks to return, from 1 to 128.
+
+    Returns:
+        Line records ordered by descending votes after suppression of nearby
+        peaks. An empty list indicates that no peak met the vote threshold.
+
+    Raises:
+        ValueError: The mask, angles, or controls are invalid, or the
+            accumulator or voting work exceeds its limit.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        edges = Image.new("1", (5, 5))
+        for y in range(5):
+            edges.putpixel((2, y), 255)
+        [line] = ImageFilter.hough_lines(edges, angles=[0], min_votes=5)
+        assert (line.rho, line.theta, line.votes, line.score) == (0, 0, 5, 1)
+        ```
+    """
+    records = filter_hough_lines(edge_mask._native, None if angles is None else list(angles), min_votes, max_results)
+    return [HoughLine(*record) for record in records]
+
+
+def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: int = 1, max_results: int = 10) -> list[HoughCircle]:
+    """Find circle peaks for specified radii using a Hough transform.
+
+    Args:
+        edge_mask: Nonempty `1` or `L` image. Nonzero samples mark edges.
+        radii: Nonempty sequence of candidate integer radii from 1 to 8192 pixels.
+        min_votes: Positive minimum number of votes required per peak.
+        max_results: Maximum number of peaks to return, from 1 to 128.
+
+    Returns:
+        Circle records ordered by descending votes after suppression of nearby
+        peaks. Centers use the image's top-left origin and can lie on its border.
+        An empty list indicates that no peak met the vote threshold.
+
+    Raises:
+        ValueError: The mask, radii, or controls are invalid, or the
+            accumulator or voting work exceeds its limit.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        edges = Image.new("L", (5, 5))
+        for point in [(2, 1), (1, 2), (3, 2), (2, 3)]:
+            edges.putpixel(point, 255)
+        [circle] = ImageFilter.hough_circles(edges, [1], min_votes=4)
+        assert (circle.x, circle.y, circle.radius) == (2, 2, 1)
+        ```
+    """
+    return [HoughCircle(*record) for record in filter_hough_circles(edge_mask._native, list(radii), min_votes, max_results)]
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:

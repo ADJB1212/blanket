@@ -6,11 +6,13 @@ __lazy_modules__ = {"io", "collections.abc", "math", "pathlib", "os"}
 
 import math
 import os
+import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
+from operator import index
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -19,11 +21,12 @@ if TYPE_CHECKING:
 from . import Image
 from ._blanket import _container_previews, _get_c2pa, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
 from ._capture import GPS, get_capture_time, get_gps, set_capture_time, set_gps
-from ._exif import exif_source, read_metadata
+from ._exif import exif_source, read_metadata, tiff_header
 from ._ifd import Exif
 from ._io import read_bytes, write_bytes
 from ._metadata_policy import MetadataPolicy
 from ._resolution import Resolution, parse_resolution
+from .errors import CorruptImageError
 from .PngImagePlugin import PngInfo
 
 __all__ = [
@@ -33,12 +36,14 @@ __all__ = [
     "C2PASigner",
     "ContentCredentials",
     "EmbeddedPreview",
+    "GeoTIFF",
     "ImageGeometry",
     "MetadataPolicy",
     "Resolution",
     "get_c2pa",
     "get_capture_time",
     "get_geometry",
+    "get_geotiff",
     "get_gps",
     "get_iptc",
     "get_previews",
@@ -54,6 +59,144 @@ __all__ = [
 type _File = str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO
 type _Bytes = bytes | bytearray | memoryview
 _TEXT_ALIASES = {"XML:com.adobe.xmp", "Raw profile type exif"}
+_GEO_TAGS = frozenset({33550, 33922, 34264, 34735, 34736, 34737})
+
+
+@dataclass(frozen=True, slots=True)
+class GeoTIFF:
+    """Read-only model tags and horizontal CRS identification for a TIFF page.
+
+    Attributes:
+        pixel_scale: The three model-space scale values for the raster axes.
+        tie_points: A tuple of `(i, j, k, x, y, z)` records mapping raster
+            coordinates to corresponding model coordinates in file order.
+        model_transformation: The model transformation as 16 row-major values.
+        crs_name: The projected or geographic CRS citation from the file,
+            with the general GeoTIFF citation as a fallback.
+        epsg_code: The numeric EPSG identifier for the horizontal CRS.
+
+    Each field is None when its metadata is absent.
+    """
+
+    pixel_scale: tuple[float, float, float] | None
+    tie_points: tuple[tuple[float, ...], ...] | None
+    model_transformation: tuple[float, ...] | None
+    crs_name: str | None
+    epsg_code: int | None
+
+
+def _geotiff_record(tags: dict[int, object], types: dict[int, int]) -> GeoTIFF:
+    def doubles(tag: int, length: int, *, multiple: bool = False) -> tuple[float, ...] | None:
+        if tag not in tags:
+            return None
+        values = tags[tag]
+        if types[tag] != 12 or not isinstance(values, tuple):
+            raise ValueError(f"invalid GeoTIFF DOUBLE tag {tag}")
+        if (len(values) % length if multiple else len(values) != length) or not all(math.isfinite(v) for v in values):
+            raise ValueError(f"invalid GeoTIFF values for tag {tag}")
+        return cast("tuple[float, ...]", values)
+
+    scale = doubles(33550, 3)
+    ties = doubles(33922, 6, multiple=True)
+    matrix = doubles(34264, 16)
+    name = None
+    epsg = None
+    if 34735 in tags:
+        keys = tags[34735]
+        if types[34735] != 3 or not isinstance(keys, tuple) or len(keys) < 4:
+            raise ValueError("invalid GeoTIFF key directory")
+        version, revision, minor, count = keys[:4]
+        end = 4 + 4 * count
+        if (version, revision) != (1, 1) or minor not in (0, 1) or end > len(keys):
+            raise ValueError("invalid GeoTIFF key directory header")
+        ascii_values = tags.get(34737)
+        doubles_values = tags.get(34736)
+        entries: dict[int, int | str] = {}
+        seen = set()
+        for key, location, size, start in zip(keys[4:end:4], keys[5:end:4], keys[6:end:4], keys[7:end:4], strict=True):
+            if key in seen or size == 0:
+                raise ValueError("duplicate or empty GeoTIFF key")
+            seen.add(key)
+            if location == 0 and size == 1:
+                entries[key] = start
+            elif location == 34735 and start >= end and start + size <= len(keys):
+                if size == 1:
+                    entries[key] = keys[start]
+            elif location == 34736 and types.get(location) == 12:
+                length = len(doubles_values) if isinstance(doubles_values, tuple) else 1
+                if start + size > length:
+                    raise ValueError("GeoTIFF DOUBLE key exceeds its tag")
+            elif location == 34737 and types.get(location) == 2 and isinstance(ascii_values, str) and start + size <= len(ascii_values):
+                entries[key] = ascii_values[start : start + size].rstrip("|\0 ").strip()
+            else:
+                raise ValueError("invalid GeoTIFF key location or count")
+
+        projected = entries.get(1024) == 1 or (1024 not in entries and 3072 in entries)
+        code = entries.get(3072 if projected else 2048)
+        epsg = code if isinstance(code, int) and 1024 <= code < 32767 else None
+        for key in (3073 if projected else 2049, 1026):
+            citation = entries.get(key)
+            if isinstance(citation, str) and citation:
+                name = citation
+                break
+    return GeoTIFF(cast("tuple[float, float, float] | None", scale), tuple(ties[i : i + 6] for i in range(0, len(ties), 6)) if ties is not None else None, matrix, name, epsg)
+
+
+def get_geotiff(fp: _File, *, page: int = 0) -> GeoTIFF | None:
+    """Read georeferencing tags from a page of a classic TIFF or BigTIFF.
+
+    Read the selected directory without decoding the raster. Keep the
+    original model coordinates and derive the CRS name from stored citations.
+
+    Args:
+        fp: TIFF filename, path-like object, or binary stream. Seekable
+            streams are read from the start and restored to their original position.
+        page: Zero-based index in the top-level TIFF directory chain.
+
+    Returns:
+        A `GeoTIFF` record with any pixel scale, tie points, model
+        transformation, and CRS identifiers found on the page. Returns
+        None when the page contains no GeoTIFF tags.
+
+    Raises:
+        IndexError: The page index is negative or out of range.
+        UnidentifiedImageError: The input lacks a TIFF signature.
+        CorruptImageError: The TIFF header, directory, or GeoTIFF tags
+            are malformed or truncated.
+
+    Examples:
+        ```python
+        from blanket import ImageMetadata
+
+        geo = ImageMetadata.get_geotiff("survey.tif")
+        if geo is not None:
+            print(geo.epsg_code, geo.pixel_scale)
+        ```
+    """
+    page = index(page)
+    if page < 0:
+        raise IndexError("TIFF page out of range")
+    data = read_bytes(fp, restore_position=True)
+    header = tiff_header(data)
+    if header is None:
+        if data.startswith((b"II*\0", b"MM\0*", b"II+\0", b"MM\0+")):
+            raise CorruptImageError("invalid TIFF header", format="TIFF", operation="inspect")
+        raise Image.UnidentifiedImageError("expected a TIFF file")
+    endian, big, offset = header
+    exif = Exif()
+    exif.endian, exif.bigtiff, exif._raw = endian, big, data
+    visited = set()
+    try:
+        for current in range(page + 1):
+            if offset == 0:
+                raise IndexError("TIFF page out of range")
+            if offset in visited:
+                raise ValueError("cyclic TIFF directory chain")
+            visited.add(offset)
+            tags, offset = exif._read_ifd(offset, 0, tags=_GEO_TAGS if current == page else frozenset())
+        return _geotiff_record(tags, exif._types[0]) if tags else None
+    except (ValueError, struct.error) as error:
+        raise CorruptImageError(str(error), format="TIFF", operation="inspect") from error
 
 
 class _Unchanged:

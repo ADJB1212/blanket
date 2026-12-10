@@ -25,6 +25,8 @@ use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::scientific::dicom;
+
 fn check_backend(format: ImageFormat, operation: &str) -> PyResult<()> {
     let available = match format {
         ImageFormat::Heif => {
@@ -74,6 +76,7 @@ pub enum ImageFormat {
     Xbm,
     Xpm,
     Fits,
+    Dicom,
     Spider,
     Pixar,
     Msp,
@@ -89,6 +92,7 @@ impl ImageFormat {
             "XBM" => Ok(Self::Xbm),
             "XPM" => Ok(Self::Xpm),
             "FITS" => Ok(Self::Fits),
+            "DICOM" => Ok(Self::Dicom),
             "SPIDER" => Ok(Self::Spider),
             "PIXAR" => Ok(Self::Pixar),
             "MSP" => Ok(Self::Msp),
@@ -125,6 +129,7 @@ impl ImageFormat {
             Self::Xbm => "XBM",
             Self::Xpm => "XPM",
             Self::Fits => "FITS",
+            Self::Dicom => "DICOM",
             Self::Spider => "SPIDER",
             Self::Pixar => "PIXAR",
             Self::Msp => "MSP",
@@ -154,7 +159,9 @@ impl ImageFormat {
     }
 
     fn detect(data: &[u8]) -> Option<Self> {
-        if data.starts_with(b"qoif") {
+        if dicom::detect(data) {
+            Some(Self::Dicom)
+        } else if data.starts_with(b"qoif") {
             Some(Self::Qoi)
         } else if data.starts_with(blanket_codec_exr::SIGNATURE) {
             Some(Self::Exr)
@@ -276,6 +283,10 @@ pub fn _inspect(py: Python<'_>, data: &[u8], formats: Option<Vec<String>>) -> Py
         let header =
             py.detach(|| blanket_codec_svg::inspect(data)).map_err(|error| error.kind().into_pyerr(error.to_string(), Some("SVG"), "inspect"))?;
         return Ok(("SVG".into(), (header.width, header.height), header.mode.into(), header.bit_depth));
+    }
+    if format == ImageFormat::Dicom {
+        let header = py.detach(|| dicom::inspect(data)).map_err(|error| error.kind().into_pyerr(error.to_string(), Some("DICOM"), "inspect"))?;
+        return Ok(("DICOM".into(), (header.width, header.height), header.mode.into(), header.bit_depth));
     }
     let header = py
         .detach(|| match format {
@@ -541,6 +552,7 @@ pub fn write_path(py: Python<'_>, output: &Bound<'_, PyAny>, encoded: Vec<u8>) -
 
 pub fn decode(data: &[u8], format: ImageFormat) -> Result<Image, DecodeError> {
     match format {
+        ImageFormat::Dicom => dicom::prepare(data)?.decode(None, 8),
         ImageFormat::Jxl => decode_jxl(data),
         ImageFormat::Png => decode_png(data),
         ImageFormat::Jpeg => decode_jpeg(data),
@@ -579,6 +591,9 @@ pub fn encode(image: &Image, format: ImageFormat, options: SaveOptions) -> PyRes
 }
 
 fn encode_inner(image: &Image, format: ImageFormat, options: SaveOptions) -> PyResult<Vec<u8>> {
+    if format == ImageFormat::Dicom {
+        return Err(PyOSError::new_err("DICOM encoding is unsupported"));
+    }
     if format == ImageFormat::Svg {
         return blanket_codec_svg::encode(image, options);
     }
@@ -643,6 +658,7 @@ fn encode_inner(image: &Image, format: ImageFormat, options: SaveOptions) -> PyR
             encode_extended(image, pixels, format.as_str())
         }
         ImageFormat::Jpeg2000 => unreachable!(),
+        ImageFormat::Dicom => unreachable!(),
         ImageFormat::Bmp => encode_bmp(image, pixels),
         ImageFormat::Gif => encode_gif(image, pixels),
         ImageFormat::Ico => encode_ico(image, pixels),

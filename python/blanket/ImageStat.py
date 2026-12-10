@@ -9,9 +9,109 @@ if TYPE_CHECKING:
     from ._blanket import _StatHistogram
 
 from . import Image
-from ._blanket import stat_count, stat_extrema, stat_histogram, stat_median, stat_normalize, stat_snapshot, stat_sqrt, stat_sum, stat_variance
+from ._blanket import stat_count, stat_extrema, stat_histogram, stat_histogram2d, stat_median, stat_normalize, stat_rgb_parade, stat_snapshot, stat_sqrt, stat_sum, stat_variance, stat_vectorscope
 
-__all__ = ["Global", "Stat"]
+__all__ = ["Global", "Stat", "histogram2d", "rgb_parade", "vectorscope"]
+
+
+def histogram2d(x: Image.Image, y: Image.Image, *, bins: tuple[int, int] = (256, 256), ranges: tuple[tuple[float, float], tuple[float, float]] | None = None) -> list[list[int]]:
+    """Count the joint distribution of samples from two aligned bands.
+
+    Pair samples at the same pixel coordinates. Skip a pair if either
+    sample is nonfinite or outside its range. Include the upper endpoint
+    of each range in the last bin.
+
+    Args:
+        x: Scalar raster supplying column values. Supports `1`, `L`, `I`,
+            `F`, and the `I;16` variants.
+        y: Scalar raster supplying row values. Must have the same dimensions
+            as x. Sample modes and depths may differ.
+        bins: Positive bin counts in `(x_bins, y_bins)` order. The product
+            can be at most 1,048,576.
+        ranges: Two finite, increasing `(minimum, maximum)` pairs in x, y
+            order. With None, each unsigned input uses its full stored sample
+            range, including 0 to 255 for mode `1`. Supply ranges for `I` or `F`.
+
+    Returns:
+        A list of count rows from low to high y. Within each row, columns
+        run from low to high x.
+
+    Raises:
+        ValueError: The images are closed, have unsupported modes or unequal
+            sizes, or the ranges or bin dimensions are invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageStat
+
+        x = Image.frombytes("L", (2, 1), bytes([0, 255]))
+        y = Image.frombytes("L", (2, 1), bytes([255, 0]))
+        assert ImageStat.histogram2d(x, y, bins=(2, 2)) == [[0, 1], [1, 0]]
+        ```
+    """
+    return stat_histogram2d(x._native, y._native, bins, ranges)
+
+
+def rgb_parade(image: Image.Image, *, columns: int = 256, bins: int = 256) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
+    """Count RGB channel intensities across the image width.
+
+    Use encoded sample values at the image's stored depth. Ignore alpha
+    and combine all source rows.
+
+    Args:
+        image: An `RGB` or `RGBA` image at 8, 10, 12, or 16 bits.
+        columns: Positive number of horizontal bins per channel, ordered
+            from left to right.
+        bins: Positive number of intensity bins per channel. The three
+            panels together can contain at most 1,048,576 count bins.
+
+    Returns:
+        Three count matrices in red, green, and blue order. In each matrix
+        rows run from low to high intensity and columns from left to right.
+
+    Raises:
+        ValueError: The image is closed, its mode is unsupported, or the
+            requested panel dimensions are invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageStat
+
+        image = Image.new("RGB", (2, 1), (255, 0, 0))
+        red, green, blue = ImageStat.rgb_parade(image, columns=2, bins=2)
+        assert red == [[0, 0], [1, 1]]
+        ```
+    """
+    red, green, blue = stat_rgb_parade(image._native, columns, bins)
+    return red, green, blue
+
+
+def vectorscope(image: Image.Image, *, bins: int = 256) -> list[list[int]]:
+    """Count the joint distribution of Cb and Cr chroma.
+
+    Convert encoded RGB values to full-range BT.601 chroma and ignore alpha.
+
+    Args:
+        image: An `RGB` or `RGBA` image at 8, 10, 12, or 16 bits.
+        bins: Number of bins per chroma axis, from 1 to 1024.
+
+    Returns:
+        A square count matrix with Cr increasing down the rows and Cb
+        increasing across the columns.
+
+    Raises:
+        ValueError: The image is closed, its mode is unsupported, or the
+            requested bin count is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageStat
+
+        image = Image.new("RGB", (2, 1), (255, 0, 0))
+        assert ImageStat.vectorscope(image, bins=2) == [[0, 0], [2, 0]]
+        ```
+    """
+    return stat_vectorscope(image._native, bins)
 
 
 class Stat:

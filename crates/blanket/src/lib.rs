@@ -29,6 +29,7 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<blanket_codecs::PngStreamWriter>()?;
     blanket_cms::register(module)?;
     module.add_function(wrap_pyfunction!(open_bytes, module)?)?;
+    blanket_codecs::scientific::register(module)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::codecs::_inspect, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::codecs::_decode_svg, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::codecs::_decode_region, module)?)?;

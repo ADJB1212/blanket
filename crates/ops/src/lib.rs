@@ -9,4 +9,5 @@ pub mod metrics;
 pub use blanket_math::math;
 pub mod ops;
 pub mod ops_simd;
+mod scientific_color;
 pub mod smart_crop;

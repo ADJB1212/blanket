@@ -4,6 +4,48 @@ use memchr::memchr;
 use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 
+pub(super) fn baseline_grayscale_size(data: &[u8]) -> Result<(u16, u16), blanket_codec_common::DecodeError> {
+    let mut rest = data.strip_prefix(&[0xff, 0xd8]).ok_or("invalid baseline JPEG signature")?;
+    let mut size = None;
+    let mut scan = false;
+    loop {
+        if scan {
+            let next = memchr(0xff, rest).ok_or("missing JPEG end marker")?;
+            rest = &rest[next..];
+        }
+        rest = rest.strip_prefix(&[0xff]).ok_or("invalid JPEG marker")?;
+        while let Some(next) = rest.strip_prefix(&[0xff]) {
+            rest = next;
+        }
+        let (&marker, next) = rest.split_first().ok_or("truncated JPEG marker")?;
+        rest = next;
+        match marker {
+            0 | 0xd0..=0xd7 if scan => continue,
+            0xd9 if scan && matches!(rest, [] | [0]) => return size.ok_or_else(|| "missing JPEG frame".into()),
+            0 | 0x01 | 0xd0..=0xd9 => return Err("unexpected marker in baseline JPEG".into()),
+            _ => {}
+        }
+        let length = rest.first_chunk().copied().map(u16::from_be_bytes).ok_or("truncated JPEG segment")? as usize;
+        if length < 2 || length > rest.len() {
+            return Err("invalid JPEG segment length".into());
+        }
+        let segment = &rest[2..length];
+        rest = &rest[length..];
+        match marker {
+            0xc0 if !scan && size.is_none() => {
+                let [8, hi_y, lo_y, hi_x, lo_x, 1, _, _, _] = segment else {
+                    return Err("baseline JPEG must have one 8-bit component".into());
+                };
+                size = Some((u16::from_be_bytes([*hi_x, *lo_x]), u16::from_be_bytes([*hi_y, *lo_y])));
+            }
+            0xc0..=0xc3 | 0xc5..=0xcb | 0xcc..=0xcf => return Err("unsupported JPEG frame or coding type for baseline JPEG".into()),
+            0xda if size.is_some() => scan = true,
+            0xda => return Err("missing JPEG frame before scan".into()),
+            _ => scan = false,
+        }
+    }
+}
+
 pub(super) fn separate(data: Vec<u8>, streamtype: i32, coding: super::JpegCoding) -> PyResult<Vec<u8>> {
     if !matches!(streamtype, 1 | 2) {
         return Ok(data);

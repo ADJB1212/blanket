@@ -23,6 +23,11 @@ pub fn inspect(data: &[u8]) -> Result<blanket_codec_common::ImageHeader, String>
     decode::Decoder::new()?.header(data)
 }
 
+/// Validate a complete grayscale baseline interchange stream and its size.
+pub fn baseline_grayscale_size(data: &[u8]) -> Result<(u16, u16), DecodeError> {
+    markers::baseline_grayscale_size(data)
+}
+
 fn with_codec<T, R, E>(cache: &RefCell<Option<T>>, create: impl FnOnce() -> Result<T, E>, run: impl FnOnce(&mut T) -> Result<R, E>) -> Result<R, E> {
     let mut cached = cache.borrow_mut();
     if cached.is_none() {

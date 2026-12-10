@@ -1,7 +1,8 @@
 use blanket_core::{Image, PixelMode};
-use rustc_hash::FxHashMap;
 
 use super::{ByteOrder, bytes, dimensions, image};
+
+pub mod fits;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RowOrder {
@@ -53,20 +54,7 @@ fn samples(w: usize, h: usize, data: &[u8], bits: i32, order: ByteOrder, rows: R
 }
 
 fn fits_header(data: &[u8]) -> Result<(u32, u32, i32, usize), String> {
-    let mut headers = FxHashMap::default();
-    let mut pos = 0;
-    loop {
-        let card = bytes(data, pos, 80)?;
-        pos += 80;
-        let key = std::str::from_utf8(&card[..8]).map_err(|_| "invalid FITS header")?.trim();
-        if key == "END" {
-            break;
-        }
-        if card[8] == b'=' {
-            let value = std::str::from_utf8(&card[10..]).map_err(|_| "invalid FITS value")?.split('/').next().unwrap().trim();
-            headers.insert(key, value);
-        }
-    }
+    let (headers, start) = fits::cards(data, 0)?;
     if headers.get("SIMPLE") != Some(&"T") {
         return Err("invalid FITS primary header".into());
     }
@@ -81,7 +69,6 @@ fn fits_header(data: &[u8]) -> Result<(u32, u32, i32, usize), String> {
     let height = if axes == 1 { 1 } else { number("NAXIS2")? };
     let w = width.try_into().map_err(|_| "invalid FITS width")?;
     let h = height.try_into().map_err(|_| "invalid FITS height")?;
-    let start = pos.next_multiple_of(2880);
     Ok((w, h, number("BITPIX")?, start))
 }
 

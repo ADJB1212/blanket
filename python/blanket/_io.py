@@ -52,8 +52,6 @@ def _read_stream(stream: BinaryIO) -> bytes:
         return data
     if not isinstance(head, bytes):
         raise ValueError("binary data must be used to open an image")
-    if head.startswith(b"\xff\xff"):
-        raise UnidentifiedImageError("cannot identify image file")
     if rewind:
         try:
             stream.seek(0)
@@ -63,10 +61,14 @@ def _read_stream(stream: BinaryIO) -> bytes:
             data = stream.read()
             if not isinstance(data, bytes):
                 raise ValueError("binary data must be used to open an image")
+            if head.startswith(b"\xff\xff") and data[128:132] != b"DICM":
+                raise UnidentifiedImageError("cannot identify image file")
             return data
     rest = stream.read()
     if not isinstance(rest, bytes):
         raise ValueError("binary data must be used to open an image")
+    if head.startswith(b"\xff\xff") and rest[112:116] != b"DICM":
+        raise UnidentifiedImageError("cannot identify image file")
     return head + rest
 
 

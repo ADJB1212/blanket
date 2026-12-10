@@ -43,6 +43,7 @@ from ._blanket import (
     ops_phase_correlate,
     ops_reference_transfer,
     ops_scale_size,
+    ops_scientific_color,
     ops_smart_crop_box,
     ops_smart_crop_size,
     ops_split_tone,
@@ -61,6 +62,7 @@ __all__ = [
     "color_transfer",
     "color_wheels",
     "colorize",
+    "colorize_scientific",
     "contain",
     "cover",
     "crop",
@@ -87,6 +89,43 @@ __all__ = [
 
 Color = str | int | tuple[int, ...]
 Border = int | tuple[int, ...]
+
+
+def colorize_scientific(image: Image.Image, colormap: str, *, vmin: float, vmax: float, nan_color: tuple[int, int, int] = (0, 0, 0)) -> Image.Image:
+    """Map scalar samples to RGB using a scientific colormap.
+
+    Interpolate between palette entries. Samples below or above the
+    normalization range, including infinities, use the nearest endpoint.
+
+    Args:
+        image: A scalar raster in mode `L`, `I`, `F`, or an `I;16` variant.
+        colormap: Case-insensitive palette name. Choose Viridis, Magma, Turbo,
+            or RdBu.
+        vmin: Finite sample value mapped to the first palette entry.
+        vmax: Finite sample value mapped to the last palette entry.
+            Must be greater than vmin.
+        nan_color: RGB color for NaN samples, with channels from 0 to 255.
+            Defaults to black.
+
+    Returns:
+        An 8-bit RGB image with the current frame's dimensions.
+
+    Raises:
+        ValueError: The image is closed, its mode is unsupported, the palette
+            name is unknown, or the normalization bounds are invalid.
+        OverflowError: A NaN color channel is outside the byte range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        values = Image.new("F", (2, 1))
+        values.putdata([0.0, 1.0])
+        colored = ImageOps.colorize_scientific(values, "viridis", vmin=0, vmax=1)
+        assert colored.getpixel((0, 0)) == (68, 1, 84)
+        ```
+    """
+    return Image.Image(ops_scientific_color(image._native, colormap, vmin, vmax, nan_color))
 
 
 def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIndex | str = 0) -> Image.Image:

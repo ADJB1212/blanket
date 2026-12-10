@@ -16,6 +16,19 @@ by those terms. Their source revision and local adaptations are recorded in
 Pillow-derived octree quantization is covered by the MIT terms and copyright
 notice in `licenses/Pillow-QuantOctree-LICENSE`.
 
+The scientific palette tables are quantized to 8-bit sRGB.
+
+- Viridis and Magma by Nathaniel J. Smith and Stefan van der Walt, with
+  Eric Firing contributing to Viridis, are available under CC0 1.0.
+  [Source](https://github.com/BIDS/colormap/blob/master/colormaps.py)
+- Turbo by Anton Mikhailov, copyright 2019 Google LLC, uses
+  [Apache 2.0](licenses/Apache-2.0-LICENSE).
+  [Source](https://gist.github.com/mikhailov-work/ee72ba4191942acecc03fe6da94fc73f)
+- RdBu uses the 11-color [ColorBrewer](https://colorbrewer2.org/export/colorbrewer.json)
+  palette under the [ColorBrewer license](licenses/ColorBrewer-LICENSE).
+  This product includes color specifications and designs developed by Cynthia
+  Brewer ([colorbrewer.org](https://colorbrewer.org/)).
+
 The binary wheels include complete third-party license and notice files under
 their `.dist-info/licenses/licenses/third-party/` directory. This includes
 the Rust dependency notices and notices for nested native dependencies.

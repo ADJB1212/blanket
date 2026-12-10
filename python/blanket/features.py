@@ -75,7 +75,7 @@ def encoding_capabilities(format: str) -> EncodingCapabilities | None:
     known = {feature: label for label, feature in _FORMATS}
     if name not in known:
         raise ValueError(f"unknown encoding format {format!r}")
-    if name in ("dds", "eps", "fits", "spider", "pixar", "sun"):
+    if name in ("dds", "dicom", "eps", "fits", "spider", "pixar", "sun"):
         return None
     if not check("heif_encoder" if name == "heif" else name):
         return None
@@ -158,6 +158,7 @@ _FEATURES = (
     "xbm",
     "xpm",
     "fits",
+    "dicom",
     "spider",
     "pixar",
     "msp",
@@ -197,6 +198,7 @@ _FORMATS = (
     ("XBM", "xbm"),
     ("XPM", "xpm"),
     ("FITS", "fits"),
+    ("DICOM", "dicom"),
     ("SPIDER", "spider"),
     ("PIXAR", "pixar"),
     ("MSP", "msp"),
