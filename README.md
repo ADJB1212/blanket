@@ -88,6 +88,11 @@ runtime is missing. See setup and diagnostics in the
   x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 via pkg-config. If libvvenc 1.14.0
   is unavailable, the build fetches it with Git and compiles it with CMake and a
   C++ compiler.
+- **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
+  Blanket images in display order, or `Video.decode("clip.mp4")` to load a
+  NumPy array shaped `(frames, height, width, 3)`. Both need `ffmpeg` on
+  PATH with a decoder for the input codec. Higher-depth videos decode to
+  16-bit RGB.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected

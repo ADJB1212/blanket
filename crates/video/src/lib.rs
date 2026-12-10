@@ -1,5 +1,6 @@
 #![feature(portable_simd)]
 
+mod decode;
 mod frames;
 mod mp4;
 mod pack;
@@ -16,6 +17,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use tempfile::NamedTempFile;
 
+pub use self::decode::VideoDecoder;
 pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, EncodedVideo, Mp4Writer, VideoSample};
 

@@ -744,6 +744,7 @@ dependencies = [
 name = "blanket-video"
 version = "0.8.0"
 dependencies = [
+ "blanket-codec-common",
  "blanket-core",
  "blanket-image-ops",
  "blanket-kernels",

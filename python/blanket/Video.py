@@ -1,24 +1,26 @@
-"""Encode image sequences as H.265, H.266, or AV1 video."""
+"""Encode and decode MP4 video frames."""
 
 from __future__ import annotations
 
 __lazy_modules__ = {"itertools", "fractions"}
 
 from collections.abc import Sized
-from contextlib import suppress
+from contextlib import closing, suppress
 from enum import StrEnum
 from itertools import count
 from operator import index
 from os import fspath
 from typing import TYPE_CHECKING, cast
 
-from ._blanket import Video, _encode_av1, _encode_hevc, _encode_vvc
+from ._blanket import Video, _encode_av1, _encode_hevc, _encode_vvc, _VideoDecoder
 from ._progress import progress_display, validate_progress
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Generator, Iterable, Mapping
     from fractions import Fraction
     from typing import Protocol, SupportsIndex
+
+    import numpy as np
 
     from ._typing import FilePath, ProgressCallback, Writable
     from .Image import Image
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
 
     type _Frames = Iterable[Image | _ArrayFrame]
 
-__all__ = ["Codec", "Video", "encode", "write"]
+__all__ = ["Codec", "Video", "decode", "encode", "iter_frames", "write"]
 
 
 class Codec(StrEnum):
@@ -38,6 +40,41 @@ class Codec(StrEnum):
     HEVC = "hevc"
     AV1 = "av1"
     VVC = "vvc"
+
+
+def iter_frames(path: FilePath) -> Generator[Image]:
+    """Yield RGB images from the first visual track of an MP4 in display order.
+
+    Opens the file on first iteration and keeps only the frames needed by
+    the decoder. Close the iterator when stopping early. Requires ``ffmpeg``
+    on PATH with a decoder for the video codec. Higher-depth video is
+    converted to 16-bit RGB.
+    """
+    from .Image import Image
+
+    with closing(_VideoDecoder(fspath(path))) as frames:
+        for frame in frames:
+            yield Image(frame)
+
+
+def decode(path: FilePath) -> np.ndarray:
+    """Load an MP4's frames into a NumPy array of shape (frames, height, width, 3).
+
+    The array stores RGB as uint8 or uint16, matching the images yielded
+    by ``iter_frames()``. All frames must have the same size and bit depth.
+    """
+    import numpy as np
+
+    with closing(iter_frames(path)) as frames:
+        first = next(frames, None)
+        if first is None:
+            raise OSError("video contains no frames")
+        arrays = [first.array_view()]
+        for frame in frames:
+            if frame.size != first.size or frame.bit_depth != first.bit_depth:
+                raise ValueError("video frames must have the same size and bit depth to decode to an array")
+            arrays.append(frame.array_view())
+        return np.stack(arrays)
 
 
 def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
