@@ -139,11 +139,11 @@ impl Encoder {
 impl FrameEncoder for Encoder {
     fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
         self.planes.pack_frame(frame)?;
-        let (src_chunks, src_tail) = self.planes.as_mut_bytes().as_chunks::<32>();
-        let (dst_chunks, dst_tail) = self.samples.as_chunks_mut::<32>();
-        let shift = Simd::<i16, 32>::splat(2);
+        let (src_chunks, src_tail) = self.planes.as_mut_bytes().as_chunks::<64>();
+        let (dst_chunks, dst_tail) = self.samples.as_chunks_mut::<64>();
+        let shift = Simd::<i16, 64>::splat(2);
         for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
-            *dst = (Simd::<u8, 32>::from_array(*src).cast::<i16>() << shift).to_array();
+            *dst = (Simd::<u8, 64>::from_array(*src).cast::<i16>() << shift).to_array();
         }
         for (dst, src) in dst_tail.iter_mut().zip(src_tail.iter()) {
             *dst = i16::from(*src) << 2;
