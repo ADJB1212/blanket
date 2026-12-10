@@ -9,7 +9,8 @@ from contextlib import suppress
 from enum import StrEnum
 from itertools import count
 from operator import index
-from typing import TYPE_CHECKING
+from os import fspath
+from typing import TYPE_CHECKING, cast
 
 from ._blanket import Video, _encode_av1, _encode_hevc, _encode_vvc
 from ._progress import progress_display, validate_progress
@@ -75,6 +76,10 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
         OSError: The native encoder failed.
         OperationCancelledError: The progress callback returned ``False``.
     """
+    return _encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=progress, show_progress=show_progress, path=None)
+
+
+def _encode(frames: _Frames, *, fps: SupportsIndex | Fraction, crf: int, codec: str, bit_depth: SupportsIndex, progress: ProgressCallback | None, show_progress: bool, path: FilePath | None) -> Video:
     from fractions import Fraction
 
     validate_progress(progress, show_progress=show_progress)
@@ -101,12 +106,17 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
     total = _frame_total(frames, show_progress=show_progress)
     with progress_display(progress, show_progress=show_progress, description="Encoding video", total=total, unit="frame" if total is not None else "checkpoint") as callback:
         if name == Codec.HEVC:
-            return _encode_hevc(frames, rate, crf, callback, bit_depth=depth)
-        return encoders[Codec(name)](frames, rate, crf, callback)
+            return _encode_hevc(frames, rate, crf, callback, bit_depth=depth, path=path)
+        return encoders[Codec(name)](frames, rate, crf, callback, path=path)
 
 
 def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
     """Encode frames, write their MP4, and return the encoded video.
+
+    For a filesystem path, encoded packets are written to a temporary file
+    alongside the destination. The finished MP4 replaces the destination
+    on success. The returned video reads from that file, so changes to its
+    contents can affect later reads.
 
     Args:
         frames: A nonempty iterable of images or a stacked pixel array, as in ``encode()``.
@@ -117,7 +127,7 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
         bit_depth: Output sample depth, as in ``encode()``.
         progress: Callback receiving consecutive checkpoints across encoding
             and writing, starting at zero. Return ``False`` to cancel.
-            Cancellation between writes can leave a partial MP4.
+            Cancellation between writes to a binary stream can leave a partial MP4.
         show_progress: Show one tqdm display for the operation, using the
             frame count when available.
     """
@@ -132,6 +142,9 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
                 return report(next(checkpoints))
 
             callback = report_next
+        if not hasattr(destination, "write"):
+            path = fspath(cast("FilePath", destination))
+            return _encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=callback, show_progress=False, path=path)
         video = encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=callback)
         video.write(destination, progress=callback)
         return video

@@ -6,16 +6,18 @@ mod pack;
 
 use std::fmt;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub use blanket_core::progress::Progress;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use tempfile::NamedTempFile;
 
 pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
-pub use self::mp4::{DecoderConfig, Mp4Writer, VideoSample};
+pub use self::mp4::{DecoderConfig, EncodedVideo, Mp4Writer, VideoSample};
 
 const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 
@@ -29,7 +31,7 @@ pub struct FrameRate {
 /// An encoded video with an MP4 container.
 #[pyclass(module = "blanket.Video", frozen)]
 pub struct Video {
-    mp4: Vec<u8>,
+    mp4: VideoData,
     #[pyo3(get)]
     width: u32,
     #[pyo3(get)]
@@ -38,6 +40,20 @@ pub struct Video {
     codec: &'static str,
     #[pyo3(get)]
     frame_count: u32,
+}
+
+enum VideoData {
+    Memory(Vec<u8>),
+    File { file: Mutex<File>, len: usize },
+}
+
+fn stage_file(path: &Path) -> std::io::Result<NamedTempFile> {
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    NamedTempFile::new_in(parent)
+}
+
+fn persist_file(file: NamedTempFile, path: &Path) -> std::io::Result<File> {
+    file.persist(path).map_err(|error| error.error)
 }
 
 impl fmt::Debug for Video {
@@ -92,15 +108,28 @@ impl Video {
     /// The size of the complete MP4 in bytes.
     #[getter]
     fn nbytes(&self) -> usize {
-        self.mp4.len()
+        match &self.mp4 {
+            VideoData::Memory(data) => data.len(),
+            VideoData::File { len, .. } => *len,
+        }
     }
 
     /// Return the complete MP4 file as bytes.
-    fn tobytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, &self.mp4)
+    fn tobytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        match &self.mp4 {
+            VideoData::Memory(data) => Ok(PyBytes::new(py, data)),
+            VideoData::File { file, len } => {
+                let data = py.detach(|| {
+                    let mut data = vec![0; *len];
+                    read_at(file, 0, &mut data)?;
+                    Ok::<_, PyErr>(data)
+                })?;
+                Ok(PyBytes::new(py, &data))
+            }
+        }
     }
 
-    fn __bytes__<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+    fn __bytes__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         self.tobytes(py)
     }
 
@@ -130,21 +159,50 @@ impl Video {
         let path = path.extract::<PathBuf>()?;
         let video = &*video;
         py.detach(|| {
-            let mut file = File::create(path)?;
-            video.write_chunks(&progress, |chunk| file.write_all(chunk).map_err(PyErr::from))
+            if matches!(&video.mp4, VideoData::File { .. }) {
+                // The destination may be the file backing this video.
+                let mut file = stage_file(&path)?;
+                video.write_chunks(&progress, |chunk| file.write_all(chunk).map_err(PyErr::from))?;
+                persist_file(file, &path)?;
+            } else {
+                let mut file = File::create(path)?;
+                video.write_chunks(&progress, |chunk| file.write_all(chunk).map_err(PyErr::from))?;
+            }
+            Ok(())
         })
     }
 }
 
 impl Video {
     fn write_chunks(&self, progress: &Progress, mut write: impl FnMut(&[u8]) -> PyResult<()>) -> PyResult<()> {
-        let chunk_size = if progress.enabled() { WRITE_CHUNK_SIZE } else { self.mp4.len().max(1) };
-        for (index, chunk) in self.mp4.chunks(chunk_size).enumerate() {
-            if index > 0 {
-                progress.checkpoint()?;
+        match &self.mp4 {
+            VideoData::Memory(data) => {
+                let chunk_size = if progress.enabled() { WRITE_CHUNK_SIZE } else { data.len().max(1) };
+                for (index, chunk) in data.chunks(chunk_size).enumerate() {
+                    if index > 0 {
+                        progress.checkpoint()?;
+                    }
+                    write(chunk)?;
+                }
             }
-            write(chunk)?;
+            VideoData::File { file, len } => {
+                let mut buffer = vec![0; (*len).min(WRITE_CHUNK_SIZE)];
+                for offset in (0..*len).step_by(WRITE_CHUNK_SIZE) {
+                    if offset > 0 {
+                        progress.checkpoint()?;
+                    }
+                    let chunk = &mut buffer[..(*len - offset).min(WRITE_CHUNK_SIZE)];
+                    read_at(file, offset, chunk)?;
+                    write(chunk)?;
+                }
+            }
         }
         Ok(())
     }
+}
+
+fn read_at(file: &Mutex<File>, offset: usize, data: &mut [u8]) -> std::io::Result<()> {
+    let mut file = file.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    file.seek(SeekFrom::Start(offset as u64))?;
+    file.read_exact(data)
 }

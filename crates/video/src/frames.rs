@@ -12,7 +12,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyIterator, PyType};
 
-use crate::{FrameRate, Progress, Video, pack};
+use crate::{EncodedVideo, FrameRate, Progress, Video, pack};
 
 static IMAGE_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 static FROMARRAY_FN: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -40,7 +40,7 @@ pub trait FrameEncoder {
     fn alloc_buffer(width: u16, height: u16, format: FrameFormat) -> PyResult<Self::FrameBuffer>;
     fn pack(frame: FramePixels<'_>, buffer: &mut Self::FrameBuffer, format: FrameFormat) -> PyResult<()>;
     fn push_packed(&mut self, buffer: &mut Self::FrameBuffer, pts: i64) -> PyResult<()>;
-    fn finish(self, progress: &Progress) -> PyResult<Video>;
+    fn finish(self, progress: &Progress) -> PyResult<EncodedVideo>;
 }
 
 /// Pixel format supplied to an encoder by the frame iterator.
@@ -460,11 +460,11 @@ pub fn encode_frames<E: FrameEncoder>(
         .ok_or_else(|| PyValueError::new_err("at least one video frame is required"))?;
     let (width, height) = first.size();
 
-    let result = std::thread::scope(|scope| -> PyResult<Video> {
+    let result = std::thread::scope(|scope| -> PyResult<EncodedVideo> {
         let (tx_init, rx_init) = mpsc::sync_channel::<PyResult<()>>(1);
         let (tx_work, rx_work) = mpsc::sync_channel::<Option<(E::FrameBuffer, i64)>>(1);
         let (tx_done, rx_done) = mpsc::sync_channel::<(PyResult<()>, E::FrameBuffer)>(1);
-        let (tx_video, rx_video) = mpsc::sync_channel::<PyResult<Option<Video>>>(1);
+        let (tx_video, rx_video) = mpsc::sync_channel::<PyResult<Option<EncodedVideo>>>(1);
         let progress_ref = &progress;
 
         scope.spawn(move || {
@@ -544,8 +544,7 @@ pub fn encode_frames<E: FrameEncoder>(
             .ok_or_else(|| PyValueError::new_err("encoder did not finish"))
     })?;
 
-    progress.checkpoint()?;
-    Ok(result)
+    result.publish(py, &progress)
 }
 
 fn convert_rgb16(py: Python<'_>, image: &Image, depth: u8) -> PyResult<Image> {

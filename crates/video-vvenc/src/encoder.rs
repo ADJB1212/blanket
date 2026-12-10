@@ -1,9 +1,10 @@
 use std::ffi::CStr;
+use std::path::PathBuf;
 use std::ptr::{NonNull, null_mut};
 use std::simd::Simd;
 use std::simd::num::SimdUint;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, VideoSample, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use vvenc_sys as ffi;
@@ -48,7 +49,7 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn new(width: u32, height: u32, rate: FrameRate, qp: i32) -> PyResult<Self> {
+    pub(super) fn new(width: u32, height: u32, rate: FrameRate, qp: i32, path: Option<PathBuf>) -> PyResult<Self> {
         if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(PyValueError::new_err(format!("VVC frames must have positive even dimensions, got {width}x{height}")));
         }
@@ -113,7 +114,7 @@ impl Encoder {
         // SAFETY: The live encoder writes at most capacity bytes into payload via unit.
         handle.check(unsafe { ffi::vvenc_get_headers(handle.0.as_ptr(), &raw mut unit) }, "header encoding")?;
         let headers = decoder_config(used_payload(&payload, &unit)?, coded_width, coded_height)?;
-        let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Vvc(headers));
+        let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Vvc(headers), path)?;
         Ok(Self { handle, width, height, payload, sample: Vec::new(), writer })
     }
 
@@ -176,7 +177,7 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
+    fn finish(mut self, progress: &Progress) -> PyResult<EncodedVideo> {
         while !self.encode(null_mut())? {
             progress.checkpoint()?;
         }

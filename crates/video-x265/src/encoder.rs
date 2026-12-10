@@ -1,9 +1,10 @@
 use std::ffi::{CString, c_int, c_void};
+use std::path::PathBuf;
 use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 use std::sync::Mutex;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -71,7 +72,7 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u8, depth: u8) -> PyResult<Self> {
+    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u8, depth: u8, path: Option<PathBuf>) -> PyResult<Self> {
         if width < 64 || height < 64 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(PyValueError::new_err(format!(
                 "video frames must have even dimensions of at least 64 pixels per side, got {width}x{height}"
@@ -162,7 +163,7 @@ impl Encoder {
         }
         // SAFETY: The successful call returned count NALs owned by the live encoder.
         let headers = unsafe { decoder_config(slice::from_raw_parts(nals, count as usize), depth) }?;
-        let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Hevc(headers));
+        let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Hevc(headers), path)?;
         Ok(Self { handle, picture, reconstructed, encode_frame, writer, sample: Vec::new() })
     }
 }
@@ -190,7 +191,7 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
+    fn finish(mut self, progress: &Progress) -> PyResult<EncodedVideo> {
         while self.encode(null_mut())? {
             progress.checkpoint()?;
         }

@@ -1,10 +1,11 @@
 use std::ffi::{CStr, c_int, c_uint};
 use std::mem::MaybeUninit;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::slice;
 
 use aom_sys as ffi;
-use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -32,11 +33,12 @@ pub(super) struct Encoder {
     width: u16,
     height: u16,
     rate: FrameRate,
+    path: Option<PathBuf>,
     writer: Option<Mp4Writer>,
 }
 
 impl Encoder {
-    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u32) -> PyResult<Self> {
+    pub(super) fn new(width: u32, height: u32, rate: FrameRate, crf: u32, path: Option<PathBuf>) -> PyResult<Self> {
         let too_large = || PyValueError::new_err(format!("AV1 video dimensions are too large: {width}x{height}"));
         let width = u16::try_from(width).map_err(|_| too_large())?;
         let height = u16::try_from(height).map_err(|_| too_large())?;
@@ -80,7 +82,7 @@ impl Encoder {
             check(ffi::aom_codec_control(ctx, AV1E_SET_COLOR_RANGE, ffi::aom_color_range_AOM_CR_FULL_RANGE as c_int))?;
             check(ffi::aom_codec_control(ctx, AV1E_SET_TIMING_INFO_TYPE, ffi::aom_timing_info_type_t_AOM_TIMING_UNSPECIFIED as c_int))?;
         }
-        Ok(Self { context, width, height, rate, writer: None })
+        Ok(Self { context, width, height, rate, path, writer: None })
     }
 
     fn collect_packets(&mut self) -> PyResult<bool> {
@@ -104,7 +106,9 @@ impl Encoder {
             let sample = strip_temporal_delimiter(unsafe { slice::from_raw_parts(frame.buf.cast(), frame.sz) })?;
             let writer = match &mut self.writer {
                 Some(writer) => writer,
-                writer => writer.insert(Mp4Writer::new(self.width, self.height, self.rate, DecoderConfig::Av1(decoder_config(sample)?))),
+                writer => {
+                    writer.insert(Mp4Writer::new(self.width, self.height, self.rate, DecoderConfig::Av1(decoder_config(sample)?), self.path.take())?)
+                }
             };
             writer.push(VideoSample { data: sample, pts: frame.pts, is_sync: frame.flags & ffi::AOM_FRAME_IS_KEY != 0 })?;
         }
@@ -146,7 +150,7 @@ impl FrameEncoder for Encoder {
         Ok(())
     }
 
-    fn finish(mut self, progress: &Progress) -> PyResult<Video> {
+    fn finish(mut self, progress: &Progress) -> PyResult<EncodedVideo> {
         loop {
             // SAFETY: A null image flushes delayed frames from the live context.
             check(unsafe { ffi::aom_codec_encode(&raw mut *self.context.0, null_mut(), 0, 0, 0) })?;

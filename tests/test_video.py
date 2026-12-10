@@ -247,6 +247,36 @@ def test_write_progress_continues_after_encoding() -> None:
     assert checkpoints == [*encoding, len(encoding)]
 
 
+@pytest.mark.parametrize("codec", list(Video.Codec))
+def test_write_streams_packets_to_disk_during_encoding(tmp_path: Path, codec: Video.Codec) -> None:
+    image = Image.new("RGB", (64, 64))
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"original")
+
+    def frames() -> Iterator[Image]:
+        for _ in range(160):
+            yield image
+        assert path.read_bytes() == b"original"
+        (staged,) = (file for file in tmp_path.iterdir() if file != path)
+        with staged.open("rb") as source:
+            header_size = int.from_bytes(source.read(4), "big") + 16
+        assert staged.stat().st_size > header_size
+        yield image
+
+    video = Video.write(frames(), path, codec=codec)
+    original = path.read_bytes()
+    assert video.frame_count == 161
+    assert video.nbytes == len(original)
+    assert bytes(video) == original
+    assert list(tmp_path.iterdir()) == [path]
+
+    video.write(path)
+    assert path.read_bytes() == original
+    with BytesIO() as stream:
+        video.write(stream)
+        assert stream.getvalue() == original
+
+
 def test_video_progress_cancellation_and_errors_preserve_destination(tmp_path: Path) -> None:
     image = Image.new("RGB", (64, 64))
     path = tmp_path / "existing.mp4"
@@ -265,6 +295,7 @@ def test_video_progress_cancellation_and_errors_preserve_destination(tmp_path: P
             Video.write(frames(), path, codec=Video.Codec.AV1, progress=lambda completed: completed < stop)
         assert consumed == ([image] if stop else [])
         assert path.read_bytes() == b"original"
+        assert list(tmp_path.iterdir()) == [path]
 
     error = RuntimeError("callback failed")
 

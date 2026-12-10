@@ -15,6 +15,7 @@ blanket-kernels.workspace = true
 mp4io = { version = "0.1", default-features = false }
 pyo3.workspace = true
 rayon.workspace = true
+tempfile = { version = "3", default-features = false }
 
 [lib]
 doctest = false
