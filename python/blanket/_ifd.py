@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"struct", "itertools", "operator"}
+__lazy_modules__ = {"struct", "itertools", "math", "operator"}
 
+import math
 import struct
 from collections.abc import Mapping, MutableMapping
 from itertools import starmap
 from operator import index
 from typing import TYPE_CHECKING, cast
 
+from ._blanket import _tiff_doubles_finite
 from .ExifTags import IFD
 
 if TYPE_CHECKING:
@@ -192,7 +194,7 @@ class Exif(MutableMapping[int, object]):
         if offset is not None:
             self._data, self._next = self._read_ifd(offset, 0)
 
-    def _read_ifd(self, offset: int, key: int, *, tags: frozenset[int] | None = None) -> tuple[dict[int, object], int]:
+    def _read_ifd(self, offset: int, key: int, *, tags: frozenset[int] | None = None, finite_doubles: frozenset[int] = frozenset()) -> tuple[dict[int, object], int]:
         """Decode an IFD, cache its entry types, and return tags and the next offset."""
         data, endian = self._raw, self.endian or ">"
         count_size, offset_size = (8, 8) if self.bigtiff else (2, 4)
@@ -240,6 +242,13 @@ class Exif(MutableMapping[int, object]):
                     value = tuple(starmap(IFDRational, struct.iter_unpack(fmt, memoryview(data)[start : start + size])))
             else:
                 values = struct.unpack_from(f"{endian}{length}{_FORMATS[kind]}", data, start)
+                if kind == 12 and tag in finite_doubles:
+                    if length >= 32 and isinstance(data, bytes):
+                        valid = _tiff_doubles_finite(data, start, size, endian == ">")
+                    else:
+                        valid = all(math.isfinite(value) for value in values)
+                    if not valid:
+                        raise ValueError(f"invalid TIFF DOUBLE values for tag {tag}")
                 value = values[0] if length == 1 else values
             result[tag], types[tag], entries[tag] = value, kind, (pos, value)
         self._types[key], self._entries[key] = types, entries

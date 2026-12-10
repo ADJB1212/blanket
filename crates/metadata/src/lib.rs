@@ -29,6 +29,7 @@ pub use orientation::_exif_orientation;
 pub use resolution::_resolve_resolution;
 pub use rewrite::_rewrite_metadata;
 pub use sidecar::{_read_xmp_sidecar, _write_xmp_sidecar};
+pub use tiff::_tiff_doubles_finite;
 
 #[pyfunction]
 pub fn _container_previews<'py>(py: Python<'py>, data: &[u8], format: &str) -> PyResult<Vec<(String, Bound<'py, PyBytes>)>> {

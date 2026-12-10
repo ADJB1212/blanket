@@ -1,3 +1,9 @@
+use std::simd::Simd;
+use std::simd::cmp::{SimdOrd, SimdPartialOrd};
+use std::simd::num::{SimdFloat, SimdUint};
+
+use blanket_core::pixels::{load, load_sample_bytes};
+use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -47,19 +53,56 @@ fn unit_bin(value: f64, bins: usize) -> usize {
     ((value * bins as f64) as usize).min(bins - 1)
 }
 
+type Values = Simd<f64, 16>;
+
+#[inline]
+fn unit_bins(values: Values, bins: usize) -> Simd<u32, 16> {
+    (values * Values::splat(bins as f64)).cast::<u32>().simd_min(Simd::splat(bins as u32 - 1))
+}
+
+#[inline]
+fn range_bins(values: Values, (low, high): Range, bins: usize, direct: bool) -> (u64, [u32; 16]) {
+    if direct {
+        return (u64::from(u16::MAX), values.cast::<u32>().to_array());
+    }
+    let valid = values.simd_ge(Values::splat(low)) & values.simd_le(Values::splat(high));
+    let span = high - low;
+    let normalized = if span.is_finite() {
+        (values - Values::splat(low)) / Values::splat(span)
+    } else {
+        (values * Values::splat(0.5) - Values::splat(low * 0.5)) / Values::splat(high * 0.5 - low * 0.5)
+    };
+    (valid.to_bitmask(), unit_bins(normalized, bins).to_array())
+}
+
 #[pyfunction]
 fn stat_histogram2d(py: Python<'_>, x: &Image, y: &Image, bins: (usize, usize), ranges: Option<Ranges>) -> PyResult<Counts> {
     if x.size() != y.size() {
         return Err(PyValueError::new_err("histogram bands must have equal sizes"));
     }
     py.detach(|| {
-        let xs = samples::scalar_values(x)?;
-        let ys = samples::scalar_values(y)?;
+        let xs = SampleReader::scalar(x)?;
+        let ys = SampleReader::scalar(y)?;
         let x_range = sample_range(x, ranges.map(|r| r.0))?;
         let y_range = sample_range(y, ranges.map(|r| r.1))?;
         let mut output = counts(bins.0, bins.1, 1)?;
-        for (x, y) in xs.zip(ys) {
-            if let (Some(col), Some(row)) = (bin(x, x_range, bins.0), bin(y, y_range, bins.1)) {
+        // Unsigned samples already index the bins when every value has its own bin.
+        let x_direct = ranges.is_none() && x_range.1 + 1. == bins.0 as f64;
+        let y_direct = ranges.is_none() && y_range.1 + 1. == bins.1 as f64;
+        let count = xs.sample_count();
+        let end = count / 16 * 16;
+        for start in (0..end).step_by(16) {
+            let (x_mask, cols) = range_bins(xs.band_f64(start, 0), x_range, bins.0, x_direct);
+            let (y_mask, rows) = range_bins(ys.band_f64(start, 0), y_range, bins.1, y_direct);
+            let mut valid = x_mask & y_mask;
+            while valid != 0 {
+                let lane = valid.trailing_zeros() as usize;
+                valid &= valid - 1;
+                output[rows[lane] as usize][cols[lane] as usize] += 1;
+            }
+        }
+        for i in end..count {
+            if let (Some(col), Some(row)) = (bin(xs.get_f64(i), x_range, bins.0), bin(ys.get_f64(i), y_range, bins.1)) {
                 output[row][col] += 1;
             }
         }
@@ -67,30 +110,67 @@ fn stat_histogram2d(py: Python<'_>, x: &Image, y: &Image, bins: (usize, usize), 
     })
 }
 
-fn rgb_values(image: &Image) -> PyResult<impl Iterator<Item = [f64; 3]> + '_> {
+fn rgb_reader(image: &Image) -> PyResult<SampleReader<'_>> {
     if !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba) {
         return Err(PyValueError::new_err("scope requires RGB or RGBA"));
     }
-    let max = f64::from(samples::maximum(image));
-    let wide = image.bit_depth() > 8;
-    Ok(image.raw_data()?.chunks_exact(image.raw_bytes_per_pixel()).map(move |p| {
-        std::array::from_fn(|i| {
-            let value = if wide { u16::from_le_bytes([p[2 * i], p[2 * i + 1]]) } else { u16::from(p[i]) };
-            f64::from(value) / max
-        })
-    }))
+    SampleReader::new(image)
+}
+
+#[inline]
+fn rgb_block(source: &[u8], stride: usize) -> [Values; 3] {
+    match stride {
+        3 => load::<3>(source).map(|v| v.cast()),
+        4 => {
+            let [r, g, b, _] = load::<4>(source);
+            [r, g, b].map(|v| v.cast())
+        }
+        6 => load_sample_bytes::<3>(source).map(|v| v.cast()),
+        8 => {
+            let [r, g, b, _] = load_sample_bytes::<4>(source);
+            [r, g, b].map(|v| v.cast())
+        }
+        _ => unreachable!("validated RGB raster"),
+    }
 }
 
 #[pyfunction]
 fn stat_rgb_parade(py: Python<'_>, image: &Image, columns: usize, bins: usize) -> PyResult<[Counts; 3]> {
     py.detach(|| {
-        let pixels = rgb_values(image)?;
+        let pixels = rgb_reader(image)?;
         let panel = counts(columns, bins, 3)?;
         let mut output = [panel.clone(), panel.clone(), panel];
         let width = image.width() as usize;
-        for (i, rgb) in pixels.enumerate() {
-            let col = ((i % width) as u64 * columns as u64 / width as u64) as usize;
-            for (panel, value) in output.iter_mut().zip(rgb) {
+        let channels = image.pixel_mode().channels();
+        let stride = image.raw_bytes_per_pixel();
+        let max = f64::from(samples::maximum(image));
+        let count = pixels.sample_count() / channels;
+        let end = count / 16 * 16;
+        let column_bin = |x: usize| (x as u64 * columns as u64 / width as u64) as usize;
+        let column_bins: Vec<_> = if width <= 16_384 { (0..width).map(column_bin).collect() } else { Vec::new() };
+        let column_bin = |x| column_bins.get(x).copied().unwrap_or_else(|| column_bin(x));
+        let direct = max + 1. == bins as f64;
+        for start in (0..end).step_by(16) {
+            let mut x = start % width;
+            let cols = std::array::from_fn::<_, 16, _>(|_| {
+                let col = column_bin(x);
+                x += 1;
+                if x == width {
+                    x = 0;
+                }
+                col
+            });
+            for (panel, values) in output.iter_mut().zip(rgb_block(&pixels.bytes()[start * stride..], stride)) {
+                let rows = if direct { values.cast::<u32>() } else { unit_bins(values / Values::splat(max), bins) };
+                for (row, col) in rows.to_array().into_iter().zip(cols) {
+                    panel[row as usize][col] += 1;
+                }
+            }
+        }
+        for i in end..count {
+            let col = column_bin(i % width);
+            for (channel, panel) in output.iter_mut().enumerate() {
+                let value = pixels.get_f64(i * channels + channel) / max;
                 panel[unit_bin(value, bins)][col] += 1;
             }
         }
@@ -101,9 +181,26 @@ fn stat_rgb_parade(py: Python<'_>, image: &Image, columns: usize, bins: usize) -
 #[pyfunction]
 fn stat_vectorscope(py: Python<'_>, image: &Image, bins: usize) -> PyResult<Counts> {
     py.detach(|| {
-        let pixels = rgb_values(image)?;
+        let pixels = rgb_reader(image)?;
         let mut output = counts(bins, bins, 1)?;
-        for [r, g, b] in pixels {
+        let channels = image.pixel_mode().channels();
+        let stride = image.raw_bytes_per_pixel();
+        let max = f64::from(samples::maximum(image));
+        let count = pixels.sample_count() / channels;
+        let end = count / 16 * 16;
+        for start in (0..end).step_by(16) {
+            let [r, g, b] = rgb_block(&pixels.bytes()[start * stride..], stride).map(|v| v / Values::splat(max));
+            let luma = r * Values::splat(0.299) + g * Values::splat(0.587) + b * Values::splat(0.114);
+            let cb = Values::splat(0.5) + (b - luma) / Values::splat(1.772);
+            let cr = Values::splat(0.5) + (r - luma) / Values::splat(1.402);
+            let rows = unit_bins(cr, bins).to_array();
+            let cols = unit_bins(cb, bins).to_array();
+            for (row, col) in rows.into_iter().zip(cols) {
+                output[row as usize][col as usize] += 1;
+            }
+        }
+        for i in end..count {
+            let [r, g, b] = [0, 1, 2].map(|channel| pixels.get_f64(i * channels + channel) / max);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let cb = 0.5 + (b - luma) / 1.772;
             let cr = 0.5 + (r - luma) / 1.402;

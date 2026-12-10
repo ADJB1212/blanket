@@ -1,3 +1,5 @@
+#![feature(portable_simd)]
+
 pub mod codecs;
 pub mod scientific;
 pub use blanket_metadata as metadata;

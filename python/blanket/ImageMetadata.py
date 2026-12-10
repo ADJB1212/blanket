@@ -60,6 +60,7 @@ type _File = str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO
 type _Bytes = bytes | bytearray | memoryview
 _TEXT_ALIASES = {"XML:com.adobe.xmp", "Raw profile type exif"}
 _GEO_TAGS = frozenset({33550, 33922, 34264, 34735, 34736, 34737})
+_GEO_MODEL_TAGS = frozenset({33550, 33922, 34264})
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +93,7 @@ def _geotiff_record(tags: dict[int, object], types: dict[int, int]) -> GeoTIFF:
         values = tags[tag]
         if types[tag] != 12 or not isinstance(values, tuple):
             raise ValueError(f"invalid GeoTIFF DOUBLE tag {tag}")
-        if (len(values) % length if multiple else len(values) != length) or not all(math.isfinite(v) for v in values):
+        if len(values) % length if multiple else len(values) != length:
             raise ValueError(f"invalid GeoTIFF values for tag {tag}")
         return cast("tuple[float, ...]", values)
 
@@ -193,7 +194,7 @@ def get_geotiff(fp: _File, *, page: int = 0) -> GeoTIFF | None:
             if offset in visited:
                 raise ValueError("cyclic TIFF directory chain")
             visited.add(offset)
-            tags, offset = exif._read_ifd(offset, 0, tags=_GEO_TAGS if current == page else frozenset())
+            tags, offset = exif._read_ifd(offset, 0, tags=_GEO_TAGS if current == page else frozenset(), finite_doubles=_GEO_MODEL_TAGS)
         return _geotiff_record(tags, exif._types[0]) if tags else None
     except (ValueError, struct.error) as error:
         raise CorruptImageError(str(error), format="TIFF", operation="inspect") from error

@@ -55,6 +55,19 @@ def test_geotiff_code_and_transform_without_citation() -> None:
     assert ImageMetadata.get_geotiff(BytesIO(_tiff("<", False, tags)), page=1) == ImageMetadata.GeoTIFF(None, None, matrix, None, 4326)
 
 
+@pytest.mark.parametrize("endian", ["<", ">"])
+def test_geotiff_large_tie_point_tag_checks_vector_and_tail(endian: str) -> None:
+    points = tuple(float(i) for i in range(42))
+    data = _tiff(endian, False, [(33922, 12, points)])
+    metadata = ImageMetadata.get_geotiff(BytesIO(data), page=1)
+    assert metadata is not None
+    assert metadata.tie_points == tuple(points[i : i + 6] for i in range(0, 42, 6))
+    for invalid in (5, 41):
+        values = (*points[:invalid], math.inf, *points[invalid + 1 :])
+        with pytest.raises(CorruptImageError, match="DOUBLE"):
+            ImageMetadata.get_geotiff(BytesIO(_tiff(endian, False, [(33922, 12, values)])), page=1)
+
+
 def _hdu(payload: bytes = b"", **values: str | int) -> bytes:
     cards = [f"{key:<8}= {value:>20}".encode().ljust(80) for key, value in values.items()]
     header = b"".join([*cards, b"END".ljust(80)])
@@ -96,7 +109,8 @@ def test_fits_empty_primary_and_unsigned_offset() -> None:
 
 @pytest.mark.parametrize(("bits", "code", "values", "mode"), [(16, "h", (-32768, 32767), "I"), (64, "q", (-(2**40), 2**40), "F"), (-64, "d", (-0.25, math.inf), "F")])
 def test_fits_signed_and_floating_samples(bits: int, code: str, values: tuple[int | float, ...], mode: str) -> None:
-    data = _hdu(struct.pack(">2" + code, *values), SIMPLE="T", BITPIX=bits, NAXIS=1, NAXIS1=2)
+    values = values * 8 + values[:1]
+    data = _hdu(struct.pack(">17" + code, *values), SIMPLE="T", BITPIX=bits, NAXIS=1, NAXIS1=17)
     image = ImageScientific.open_fits(BytesIO(data))
     assert (image.mode, image.get_flattened_data()) == (mode, values)
 
@@ -152,16 +166,16 @@ def _dicom(
 @pytest.mark.parametrize("suffix", ["", ".1", ".2"])
 def test_dicom_native_window_and_signed_bits(suffix: str) -> None:
     endian = ">" if suffix == ".2" else "<"
-    pixels = struct.pack(endian + "3H", 0xFFE0, 0x000F, 0x0010)
+    pixels = struct.pack(endian + "3H", 0xFFE0, 0x000F, 0x0010) * 3
     text = {0x1050: ("DS", "10\\30"), 0x1051: ("DS", "9\\2"), 0x1052: ("DS", "10"), 0x1053: ("DS", "2")}
-    data = _dicom(pixels, syntax=f"1.2.840.10008.1.2{suffix}", layout=(16, 12, 14, 1), text=text, pixel_vr="OW", undefined_sequence=True)
+    data = _dicom(pixels, size=(9, 1), syntax=f"1.2.840.10008.1.2{suffix}", layout=(16, 12, 14, 1), text=text, pixel_vr="OW", undefined_sequence=True)
     header = Image.inspect(BytesIO(data))
-    assert (header.format, header.size, header.mode, header.bit_depth) == ("DICOM", (3, 1), "L", 8)
+    assert (header.format, header.size, header.mode, header.bit_depth) == ("DICOM", (9, 1), "L", 8)
     result = Image.open(BytesIO(b"\xff\xff" + data[2:]), formats=["DICOM"])
     assert result.n_frames == 1
-    assert result.get_flattened_data() == (0, 207, 255)
+    assert result.get_flattened_data() == (0, 207, 255) * 3
     explicit = ImageScientific.open_dicom(BytesIO(data), center=10, width=1, bit_depth=16)
-    assert (explicit.mode, explicit.get_flattened_data()) == ("I;16", (0, 65535, 65535))
+    assert (explicit.mode, explicit.get_flattened_data()) == ("I;16", (0, 65535, 65535) * 3)
     with pytest.raises(Image.UnidentifiedImageError):
         Image.open(BytesIO(data), formats=["JPEG"])
     assert features.check("dicom")
@@ -171,10 +185,26 @@ def test_dicom_native_window_and_signed_bits(suffix: str) -> None:
 
 
 def test_dicom_big_endian_byte_word_swapping_and_inversion() -> None:
-    data = _dicom(bytes([128, 0, 0, 255]), syntax="1.2.840.10008.1.2.2", pixel_vr="OW", photometric="MONOCHROME1")
-    assert ImageScientific.open_dicom(BytesIO(data)).get_flattened_data() == (255, 127, 0)
+    samples = bytes([0, 128, 255] * 3 + [0])
+    swapped = bytes(samples[i ^ 1] for i in range(len(samples)))
+    data = _dicom(swapped, size=(9, 1), syntax="1.2.840.10008.1.2.2", pixel_vr="OW", photometric="MONOCHROME1")
+    assert ImageScientific.open_dicom(BytesIO(data)).get_flattened_data() == (255, 127, 0) * 3
     constant = _dicom(bytes([7] * 3), photometric="MONOCHROME1")
     assert ImageScientific.open_dicom(BytesIO(constant)).get_flattened_data() == (255, 255, 255)
+
+
+@pytest.mark.parametrize("depth", [8, 16])
+def test_dicom_vector_and_tail_match_single_sample_windows(depth: int) -> None:
+    pixels = bytes(range(0, 240, 13))
+    for width in (1, 172, None):
+        data = _dicom(pixels, size=(len(pixels), 1))
+        actual = ImageScientific.open_dicom(BytesIO(data), center=100 if width else None, width=width, bit_depth=depth)
+        if width is None:
+            scaled = (pixel / pixels[-1] * ((1 << depth) - 1) for pixel in pixels)
+            expected = tuple(int(value) + (value % 1 >= 0.5) for value in scaled)
+        else:
+            expected = tuple(ImageScientific.open_dicom(BytesIO(_dicom(bytes([pixel]), size=(1, 1))), center=100, width=width, bit_depth=depth).getpixel((0, 0)) for pixel in pixels)
+        assert actual.get_flattened_data() == expected
 
 
 @pytest.mark.parametrize(("function", "expected"), [("LINEAR_EXACT", (0, 128, 255)), ("SIGMOID", (30, 128, 225))])
@@ -283,3 +313,50 @@ def test_scientific_histograms_and_scopes() -> None:
     assert ImageStat.vectorscope(wide, bins=2) == ImageStat.vectorscope(rgb, bins=2)
     with pytest.raises(ValueError, match="1048576"):
         ImageStat.vectorscope(rgb, bins=1025)
+
+
+def test_scientific_color_and_scope_vectors_match_scalar_tiles() -> None:
+    samples = [0, 1, 100, 65534, 65535, 17, 255, 1024, 32768, 11, 3, 422, 54, 605, 299, 777, 19]
+    gray = Image.frombytes("I;16B", (17, 1), struct.pack(">17H", *samples))
+    tiles = [Image.frombytes("I;16B", (1, 1), struct.pack(">H", value)) for value in samples]
+    color = ImageOps.colorize_scientific(gray, "viridis", vmin=17, vmax=46333)
+    expected = [ImageOps.colorize_scientific(tile, "viridis", vmin=17, vmax=46333).getpixel((0, 0)) for tile in tiles]
+    assert color.get_flattened_data() == tuple(expected)
+    bins = 5
+    large = ImageStat.histogram2d(gray, gray, bins=(bins, bins))
+    chunks = [ImageStat.histogram2d(tile, tile, bins=(bins, bins)) for tile in tiles]
+    assert large == [[sum(chunk[row][col] for chunk in chunks) for col in range(bins)] for row in range(bins)]
+    byte_values = bytes(range(239, 256))
+    gray8 = Image.frombytes("L", (17, 1), byte_values)
+    direct = ImageStat.histogram2d(gray8, gray8)
+    assert sum(map(sum, direct)) == 17
+    assert [direct[i][i] for i in byte_values] == [1] * 17
+    chroma = ImageStat.vectorscope(color, bins=bins)
+    chunks = [ImageStat.vectorscope(color.crop((x, 0, x + 1, 1)), bins=bins) for x in range(17)]
+    assert chroma == [[sum(chunk[row][col] for chunk in chunks) for col in range(bins)] for row in range(bins)]
+    for i, panel in enumerate(ImageStat.rgb_parade(color, columns=17, bins=bins)):
+        for x, pixel in enumerate(expected):
+            assert isinstance(pixel, tuple)
+            assert panel[min(bins - 1, pixel[i] * bins // 255)][x] == 1
+    for i, panel in enumerate(ImageStat.rgb_parade(color, columns=17)):
+        for x, pixel in enumerate(expected):
+            assert isinstance(pixel, tuple)
+            assert panel[pixel[i]][x] == 1
+
+
+def test_radon_vector_projection_keeps_sample_weight() -> None:
+    image = Image.new("F", (19, 3))
+    for x, value in [(0, 1), (15, 2), (16, 4), (18, -8)]:
+        image.putpixel((x, 1), value)
+    angles = [0, 33, 90]
+    result = ImageFilter.radon(image, angles)
+    center = result.width // 2
+    assert [result.getpixel((center + dx, 0)) for dx in (-9, 6, 7, 9)] == [1, 2, 4, -8]
+    for row, angle in enumerate(angles):
+        projected = [0.0] * result.width
+        for x, value in [(0, 1), (15, 2), (16, 4), (18, -8)]:
+            pos = center + (x - 9) * math.cos(math.radians(angle))
+            bin_index = int(pos)
+            projected[bin_index] += value * (1 - (pos - bin_index))
+            projected[bin_index + 1] += value * (pos - bin_index)
+        assert result.get_flattened_data()[row * result.width : (row + 1) * result.width] == pytest.approx(projected)

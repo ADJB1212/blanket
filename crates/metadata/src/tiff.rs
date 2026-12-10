@@ -1,5 +1,8 @@
 //! Checked classic TIFF fields and append-only directory updates.
 
+use std::simd::num::SimdFloat;
+use std::simd::{Simd, ToBytes};
+
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -9,6 +12,28 @@ pub(super) fn invalid(message: &str) -> PyErr {
 
 pub(super) fn slice(data: &[u8], start: usize, length: usize) -> PyResult<&[u8]> {
     data.get(start..start.checked_add(length).ok_or_else(|| invalid("metadata offset overflow"))?).ok_or_else(|| invalid("truncated metadata"))
+}
+
+#[pyfunction]
+pub fn _tiff_doubles_finite(py: Python<'_>, data: &[u8], start: usize, length: usize, big_endian: bool) -> PyResult<bool> {
+    let values = slice(data, start, length)?;
+    if !values.len().is_multiple_of(8) {
+        return Err(invalid("invalid TIFF DOUBLE length"));
+    }
+    Ok(py.detach(|| {
+        let (blocks, tail) = values.as_chunks::<32>();
+        for block in blocks {
+            let bytes = Simd::from_array(*block);
+            let bits = if big_endian { Simd::<u64, 4>::from_be_bytes(bytes) } else { Simd::<u64, 4>::from_le_bytes(bytes) };
+            if !Simd::<f64, 4>::from_bits(bits).is_finite().all() {
+                return false;
+            }
+        }
+        tail.as_chunks::<8>().0.iter().all(|&bytes| {
+            let value = if big_endian { f64::from_be_bytes(bytes) } else { f64::from_le_bytes(bytes) };
+            value.is_finite()
+        })
+    }))
 }
 
 #[derive(Clone, Debug)]

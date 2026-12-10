@@ -1,3 +1,7 @@
+use std::simd::cmp::SimdPartialEq;
+use std::simd::num::{SimdFloat, SimdInt, SimdUint};
+use std::simd::{Select, Simd, ToBytes};
+
 use blanket_codec_common::{DecodeError, validate_dimensions};
 use blanket_core::{Image, PixelMode, buffers};
 use rustc_hash::FxHashMap;
@@ -213,13 +217,41 @@ impl Plane<'_> {
         }
     }
 
+    fn decode_block(&self, source: &[u8]) -> Simd<f64, 8> {
+        let integer = match self.bitpix {
+            8 => Simd::<u8, 8>::from_slice(source).cast::<i64>(),
+            16 => Simd::<i16, 8>::from_be_bytes(Simd::from_slice(source)).cast(),
+            32 => Simd::<i32, 8>::from_be_bytes(Simd::from_slice(source)).cast(),
+            64 => Simd::<i64, 8>::from_be_bytes(Simd::from_slice(source)),
+            -32 => return Simd::<f32, 8>::from_bits(Simd::<u32, 8>::from_be_bytes(Simd::from_slice(source))).cast(),
+            -64 => return Simd::<f64, 8>::from_bits(Simd::<u64, 8>::from_be_bytes(Simd::from_slice(source))),
+            _ => unreachable!("validated BITPIX"),
+        };
+        let values = integer.cast();
+        self.blank.map_or(values, |blank| integer.simd_eq(Simd::splat(blank)).select(Simd::splat(f64::NAN), values))
+    }
+
     pub fn decode(self) -> Result<Image, DecodeError> {
         let (width, height) = self.size;
         let mode = self.mode();
         let sample_bytes = (self.bitpix.unsigned_abs() / 8) as usize;
         let mut output = buffers::reserved_buffer(self.size, mode.sample_bytes()).map_err(DecodeError::with_source)?;
         for row in self.source.chunks_exact(width as usize * sample_bytes).rev() {
-            for source in row.chunks_exact(sample_bytes) {
+            if self.bitpix == 8 && self.blank.is_none() && self.scale == 1. && self.zero == 0. {
+                output.extend_from_slice(row);
+                continue;
+            }
+            let (blocks, tail) = row.split_at(width as usize / 8 * 8 * sample_bytes);
+            for block in blocks.chunks_exact(8 * sample_bytes) {
+                let values = self.decode_block(block) * Simd::splat(self.scale) + Simd::splat(self.zero);
+                match mode {
+                    PixelMode::L => output.extend_from_slice(values.cast::<u8>().as_array()),
+                    PixelMode::I16 => output.extend_from_slice(values.cast::<u16>().to_le_bytes().as_array()),
+                    PixelMode::I => output.extend_from_slice(values.cast::<i32>().to_le_bytes().as_array()),
+                    _ => output.extend_from_slice(values.cast::<f32>().to_le_bytes().as_array()),
+                }
+            }
+            for source in tail.chunks_exact(sample_bytes) {
                 let value = match self.bitpix {
                     -32 => f64::from(f32::from_be_bytes(source.try_into().expect("four bytes"))),
                     -64 => f64::from_be_bytes(source.try_into().expect("eight bytes")),

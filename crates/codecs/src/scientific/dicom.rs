@@ -1,5 +1,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::num::{SimdFloat, SimdInt, SimdUint};
+use std::simd::{Select, Simd, StdFloat, ToBytes, simd_swizzle};
 
 use blanket_codec_common::{CodecErrorKind, DecodeError, ImageHeader, validate_dimensions};
 use blanket_core::{Image, PixelMode, buffers};
@@ -240,7 +243,25 @@ enum Window {
     Observed { low: f64, high: f64 },
 }
 
+type Samples = Simd<f64, 8>;
+
 impl Window {
+    fn map_block(self, value: Samples) -> Samples {
+        let half = Samples::splat(0.5);
+        match self {
+            Self::Linear { center, width: 1. } => value.simd_gt(Samples::splat(center - 0.5)).select(Samples::splat(1.), Samples::splat(0.)),
+            Self::Linear { center, width } => (value - Samples::splat(center - 0.5)) / Samples::splat(width - 1.) + half,
+            Self::Exact { center, width } => (value - Samples::splat(center)) / Samples::splat(width) + half,
+            Self::Sigmoid { .. } => return Samples::from_array(value.to_array().map(|v| self.map(v))),
+            Self::Observed { low, high } if low == high => Samples::splat(0.),
+            Self::Observed { low, high } if (high - low).is_infinite() => {
+                (value * half - Samples::splat(low * 0.5)) / Samples::splat(high * 0.5 - low * 0.5)
+            }
+            Self::Observed { low, high } => (value - Samples::splat(low)) / Samples::splat(high - low),
+        }
+        .simd_clamp(Samples::splat(0.), Samples::splat(1.))
+    }
+
     fn map(self, value: f64) -> f64 {
         match self {
             Self::Linear { center, width: 1. } => f64::from(u8::from(value > center - 0.5)),
@@ -408,6 +429,20 @@ impl Document<'_> {
         let sign = 1u32 << (self.stored - 1);
         let mask = (sign << 1) - 1;
         let word_swapped = self.dataset.syntax == Syntax::ExplicitBig && &self.pixels.vr == b"OW";
+        let block = |i: usize| {
+            let raw = if self.allocated == 8 {
+                let bytes = Simd::<u8, 8>::from_slice(&pixels[i..]);
+                let bytes = if word_swapped { simd_swizzle!(bytes, [1, 0, 3, 2, 5, 4, 7, 6]) } else { bytes };
+                bytes.cast::<u16>()
+            } else if self.dataset.syntax == Syntax::ExplicitBig {
+                Simd::<u16, 8>::from_be_bytes(Simd::from_slice(&pixels[2 * i..]))
+            } else {
+                Simd::<u16, 8>::from_le_bytes(Simd::from_slice(&pixels[2 * i..]))
+            };
+            let bits = (raw >> shift) & Simd::splat(mask as u16);
+            let value = if self.signed { (bits ^ Simd::splat(sign as u16)).cast::<i32>() - Simd::splat(sign as i32) } else { bits.cast() };
+            value.cast::<f64>().mul_add(Samples::splat(self.slope), Samples::splat(self.intercept))
+        };
         let sample = |i: usize| {
             let raw = if self.allocated == 8 {
                 u32::from(pixels[i ^ usize::from(word_swapped)])
@@ -418,18 +453,39 @@ impl Document<'_> {
             let value = if self.signed && bits & sign != 0 { bits as i32 - (mask as i32 + 1) } else { bits as i32 };
             f64::from(value).mul_add(self.slope, self.intercept)
         };
+        let end = count / 8 * 8;
         let window = if let Some(window) = window {
             window
         } else {
-            let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-            for value in (0..count).map(sample) {
+            let mut minimum = Samples::splat(f64::INFINITY);
+            let mut maximum = Samples::splat(f64::NEG_INFINITY);
+            for i in (0..end).step_by(8) {
+                let values = block(i);
+                minimum = minimum.simd_min(values);
+                maximum = maximum.simd_max(values);
+            }
+            let (mut low, mut high) = (minimum.reduce_min(), maximum.reduce_max());
+            for value in (end..count).map(sample) {
                 low = low.min(value);
                 high = high.max(value);
             }
             Window::Observed { low, high }
         };
         let mut output = buffers::reserved_buffer(self.size, usize::from(depth / 8)).map_err(DecodeError::with_source)?;
-        for value in (0..count).map(sample) {
+        for i in (0..end).step_by(8) {
+            let values = block(i);
+            if !values.is_finite().all() {
+                return Err("nonfinite rescaled DICOM sample".into());
+            }
+            let normalized = window.map_block(values);
+            let normalized = if self.invert { Samples::splat(1.) - normalized } else { normalized };
+            if depth == 8 {
+                output.extend_from_slice((normalized * Samples::splat(255.)).round().cast::<u8>().as_array());
+            } else {
+                output.extend_from_slice((normalized * Samples::splat(65535.)).round().cast::<u16>().to_le_bytes().as_array());
+            }
+        }
+        for value in (end..count).map(sample) {
             if !value.is_finite() {
                 return Err("nonfinite rescaled DICOM sample".into());
             }

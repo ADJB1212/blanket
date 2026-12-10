@@ -1,5 +1,9 @@
+use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
+use std::simd::num::{SimdFloat, SimdInt, SimdUint};
+use std::simd::{Simd, StdFloat};
+
 use blanket_core::raster::{Image, PixelMode};
-use blanket_core::samples::scalar_values;
+use blanket_core::samples::SampleReader;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -58,22 +62,53 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
         return Err(invalid("angles must be a nonempty sequence of finite degrees"));
     }
     py.detach(|| {
-        let source = scalar_values(image)?;
+        let source = SampleReader::scalar(image)?;
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
-        check_work(source.len(), angles.len(), cells)?;
+        check_work(source.sample_count(), angles.len(), cells)?;
         let mut output = blanket_core::buffers::reserved::<u8>(cells * 4)?;
         let mut row = vec![0.; bins];
+        let x_lanes = Simd::<f64, 16>::from_array(std::array::from_fn(|i| i as f64));
+        let end = detector.width / 16 * 16;
         for angle in &angles {
             row.fill(0.);
             let direction = angle.rem_euclid(360.).to_radians().sin_cos();
-            for (index, value) in scalar_values(image)?.enumerate() {
-                if value.is_finite() && value != 0. {
-                    let position = detector.position(index, direction);
-                    let left = position as usize;
-                    let fraction = position.fract();
-                    row[left] += value * (1. - fraction);
-                    row[(left + 1).min(bins - 1)] += value * fraction;
+            for y in 0..image.height() as usize {
+                let start = y * detector.width;
+                let projected_y = (y as f64 - detector.cy) * direction.0;
+                for x in (0..end).step_by(16) {
+                    let values = source.band_f64(start + x, 0);
+                    let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
+                    if !active.any() {
+                        continue;
+                    }
+                    let cols = (Simd::splat(x as f64) + x_lanes - Simd::splat(detector.cx)) * Simd::splat(direction.1);
+                    let positions = (cols + Simd::splat(projected_y) + Simd::splat(detector.radius as f64))
+                        .simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
+                    let indices = positions.cast::<usize>();
+                    let fractions = positions - indices.cast::<f64>();
+                    let left = (values * (Simd::splat(1.) - fractions)).to_array();
+                    let right = (values * fractions).to_array();
+                    let indices = indices.to_array();
+                    // Update in raster order even when multiple lanes share a bin.
+                    let mut active = active.to_bitmask();
+                    while active != 0 {
+                        let lane = active.trailing_zeros() as usize;
+                        active &= active - 1;
+                        let bin = indices[lane];
+                        row[bin] += left[lane];
+                        row[(bin + 1).min(bins - 1)] += right[lane];
+                    }
+                }
+                for index in start + end..start + detector.width {
+                    let value = source.get_f64(index);
+                    if value.is_finite() && value != 0. {
+                        let position = detector.position(index, direction);
+                        let left = position as usize;
+                        let fraction = position.fract();
+                        row[left] += value * (1. - fraction);
+                        row[(left + 1).min(bins - 1)] += value * fraction;
+                    }
                 }
             }
             output.extend(row.iter().flat_map(|&value| (value as f32).to_le_bytes()));
@@ -82,11 +117,30 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
     })
 }
 
-fn edges(image: &Image) -> PyResult<impl Iterator<Item = usize> + '_> {
+fn edge_mask(image: &Image) -> PyResult<SampleReader<'_>> {
     if !matches!(image.pixel_mode(), PixelMode::One | PixelMode::L) {
         return Err(invalid("Hough detection requires a 1 or L edge mask"));
     }
-    Ok(scalar_values(image)?.enumerate().filter_map(|(index, value)| (value != 0.).then_some(index)))
+    SampleReader::scalar(image)
+}
+
+fn edges<'source>(source: &'source SampleReader<'_>) -> impl Iterator<Item = usize> + 'source {
+    let count = source.sample_count();
+    let end = count / 16 * 16;
+    (0..end)
+        .step_by(16)
+        .flat_map(|start| {
+            let mut nonzero = source.band(start, 0).simd_ne(Simd::splat(0.)).to_bitmask();
+            std::iter::from_fn(move || {
+                if nonzero == 0 {
+                    return None;
+                }
+                let lane = nonzero.trailing_zeros() as usize;
+                nonzero &= nonzero - 1;
+                Some(start + lane)
+            })
+        })
+        .chain((end..count).filter(|&i| source.get(i) != 0.))
 }
 
 fn check_detection(min_votes: u32, max_results: usize) -> PyResult<()> {
@@ -111,14 +165,25 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
     py.detach(|| {
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
-        let edge_count = edges(image)?.count();
+        let mask = edge_mask(image)?;
+        let edge_count = edges(&mask).count();
         check_work(edge_count, angles.len(), cells)?;
         let mut votes = vec![0u32; cells];
         let directions: Vec<_> = angles.iter().map(|angle| angle.to_radians().sin_cos()).collect();
-        for index in edges(image)? {
-            for (angle, &direction) in directions.iter().enumerate() {
+        let (blocks, tail) = directions.as_chunks::<4>();
+        let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
+        for index in edges(&mask) {
+            let x = Simd::splat((index % detector.width) as f64 - detector.cx);
+            let y = Simd::splat((index / detector.width) as f64 - detector.cy);
+            for (block, &(sin, cos)) in blocks.iter().enumerate() {
+                let positions = (x * cos + y * sin + Simd::splat(detector.radius as f64)).simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
+                for (lane, bin) in positions.round().cast::<usize>().to_array().into_iter().enumerate() {
+                    votes[(block * 4 + lane) * bins + bin] += 1;
+                }
+            }
+            for (i, &direction) in tail.iter().enumerate() {
                 let bin = detector.position(index, direction).round() as usize;
-                votes[angle * bins + bin] += 1;
+                votes[(blocks.len() * 4 + i) * bins + bin] += 1;
             }
         }
         let mut peaks: Vec<_> = votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some(i)).collect();
@@ -202,7 +267,8 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
     py.detach(|| {
         let cells = area.saturating_mul(radii.len());
         check_work(area, radii.len(), cells)?;
-        let edge_count = edges(image)?.count();
+        let mask = edge_mask(image)?;
+        let edge_count = edges(&mask).count();
         if edge_count == 0 {
             return Ok(Vec::new());
         }
@@ -213,10 +279,23 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
         for (r, &radius) in radii.iter().enumerate() {
             let offsets = perimeter(radius);
+            let (blocks, tail) = offsets.as_chunks::<8>();
+            let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
             votes.fill(0);
-            for index in edges(image)? {
+            for index in edges(&mask) {
                 let (x, y) = ((index % width as usize) as i32, (index / width as usize) as i32);
-                for &(dx, dy) in &offsets {
+                for &(dx, dy) in &blocks {
+                    let cx = (Simd::splat(x) - dx).cast::<u32>();
+                    let cy = (Simd::splat(y) - dy).cast::<u32>();
+                    let mut valid = (cx.simd_lt(Simd::splat(width)) & cy.simd_lt(Simd::splat(height))).to_bitmask();
+                    let centers = (cy * Simd::splat(width) + cx).to_array();
+                    while valid != 0 {
+                        let lane = valid.trailing_zeros() as usize;
+                        valid &= valid - 1;
+                        votes[centers[lane] as usize] += 1;
+                    }
+                }
+                for &(dx, dy) in tail {
                     let (cx, cy) = (x - dx, y - dy);
                     if inside(cx, cy) {
                         votes[cy as usize * width as usize + cx as usize] += 1;

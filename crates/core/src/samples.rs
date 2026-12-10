@@ -26,6 +26,22 @@ impl<'a> SampleReader<'a> {
         Ok(Self { source: image.raw_data()?, mode, bytes: image.raw_bytes_per_pixel() / mode.channels() })
     }
 
+    /// Borrow one scalar band in its stored units.
+    pub fn scalar(image: &'a Image) -> PyResult<Self> {
+        if !matches!(
+            image.pixel_mode(),
+            PixelMode::One | PixelMode::L | PixelMode::I | PixelMode::F | PixelMode::I16 | PixelMode::I16L | PixelMode::I16B | PixelMode::I16N
+        ) {
+            return Err(PyValueError::new_err("expected a scalar image"));
+        }
+        Self::new(image)
+    }
+
+    /// Count the samples in the packed storage, including all bands.
+    pub fn sample_count(&self) -> usize {
+        self.source.len() / self.bytes
+    }
+
     #[inline]
     pub fn bytes(&self) -> &'a [u8] {
         self.source
@@ -138,24 +154,6 @@ fn swap_word_bytes(value: Simd<u32, 16>) -> Simd<u32, 16> {
 /// Return the divisor for normalized unsigned export samples.
 pub fn export_divisor(image: &Image) -> f32 {
     if image.pixel_mode().is_float() || image.pixel_mode() == PixelMode::I { 1.0 } else { ((1_u32 << image.bit_depth()) - 1) as f32 }
-}
-
-/// Read scalar samples in storage units without allocating a converted plane.
-pub fn scalar_values(image: &Image) -> PyResult<impl ExactSizeIterator<Item = f64> + '_> {
-    let read: fn(&[u8]) -> f64 = match image.pixel_mode() {
-        PixelMode::L | PixelMode::One if image.bit_depth() == 8 => |p| f64::from(p[0]),
-        PixelMode::L | PixelMode::I16 | PixelMode::I16L | PixelMode::I16B | PixelMode::I16N => {
-            if image.pixel_mode().is_big_endian() {
-                |p| f64::from(u16::from_be_bytes([p[0], p[1]]))
-            } else {
-                |p| f64::from(u16::from_le_bytes([p[0], p[1]]))
-            }
-        }
-        PixelMode::I => |p| f64::from(i32::from_le_bytes(p.try_into().expect("four-byte sample"))),
-        PixelMode::F => |p| f64::from(f32::from_le_bytes(p.try_into().expect("four-byte sample"))),
-        _ => return Err(PyValueError::new_err("expected a scalar image")),
-    };
-    Ok(image.raw_data()?.chunks_exact(image.raw_bytes_per_pixel()).map(read))
 }
 
 pub fn supported(image: &Image) -> bool {
