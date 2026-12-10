@@ -4,7 +4,7 @@ use std::ptr::{null, null_mut};
 use std::slice;
 
 use aom_sys as ffi;
-use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -29,7 +29,6 @@ impl Drop for Context {
 
 pub(super) struct Encoder {
     context: Context,
-    planes: Yuv420,
     width: u16,
     height: u16,
     rate: FrameRate,
@@ -43,7 +42,9 @@ impl Encoder {
         let height = u16::try_from(height).map_err(|_| too_large())?;
         let timebase_term = |term| i32::try_from(term).map_err(|_| PyValueError::new_err("fps terms are too large for AV1"));
         let timebase = ffi::aom_rational { num: timebase_term(rate.denominator.get())?, den: timebase_term(rate.numerator.get())? };
-        let planes = Yuv420::new(width, height)?;
+        if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(PyValueError::new_err("4:2:0 frames require positive even dimensions"));
+        }
 
         let mut config = MaybeUninit::uninit();
         // SAFETY: The interface is static and config points to writable storage.
@@ -79,7 +80,7 @@ impl Encoder {
             check(ffi::aom_codec_control(ctx, AV1E_SET_COLOR_RANGE, ffi::aom_color_range_AOM_CR_FULL_RANGE as c_int))?;
             check(ffi::aom_codec_control(ctx, AV1E_SET_TIMING_INFO_TYPE, ffi::aom_timing_info_type_t_AOM_TIMING_UNSPECIFIED as c_int))?;
         }
-        Ok(Self { context, planes, width, height, rate, writer: None })
+        Ok(Self { context, width, height, rate, writer: None })
     }
 
     fn collect_packets(&mut self) -> PyResult<bool> {
@@ -111,8 +112,17 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
-        self.planes.pack_frame(frame)?;
+    type FrameBuffer = Yuv420;
+
+    fn alloc_buffer(width: u16, height: u16, _format: FrameFormat) -> PyResult<Self::FrameBuffer> {
+        Yuv420::new(width, height)
+    }
+
+    fn pack(frame: FramePixels<'_>, buffer: &mut Self::FrameBuffer, _format: FrameFormat) -> PyResult<()> {
+        buffer.pack_frame(frame)
+    }
+
+    fn push_packed(&mut self, buffer: &mut Self::FrameBuffer, pts: i64) -> PyResult<()> {
         let mut image = MaybeUninit::uninit();
         // SAFETY: The even dimensions and alignment of 1 match the writable I420
         // buffer. The codec consumes the borrowed image during the call.
@@ -123,7 +133,7 @@ impl FrameEncoder for Encoder {
                 u32::from(self.width),
                 u32::from(self.height),
                 1,
-                self.planes.as_mut_bytes().as_mut_ptr(),
+                buffer.as_mut_bytes().as_mut_ptr(),
             );
             if image.is_null() {
                 return Err(PyOSError::new_err("libaom could not wrap the AV1 frame"));

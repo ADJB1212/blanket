@@ -3,7 +3,7 @@ use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 use std::sync::Mutex;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use x265_sys as ffi;
@@ -29,24 +29,32 @@ impl Drop for Picture {
     }
 }
 
-enum Planes {
+pub(super) enum Planes {
     Eight(Yuv420),
     Wide { storage: Yuv420<u16>, depth: u8 },
 }
 
 impl Planes {
-    fn pack(&mut self, frame: FramePixels<'_>) -> PyResult<[*mut c_void; 4]> {
+    fn new(width: u16, height: u16, format: FrameFormat) -> PyResult<Self> {
+        match format {
+            FrameFormat::Ycbcr8 => Ok(Self::Eight(Yuv420::new(width, height)?)),
+            FrameFormat::Rgb16(depth) => Ok(Self::Wide { storage: Yuv420::new(width, height)?, depth }),
+        }
+    }
+
+    fn pack(&mut self, frame: FramePixels<'_>) -> PyResult<()> {
+        match self {
+            Self::Eight(storage) => storage.pack_frame(frame),
+            Self::Wide { storage, depth } => storage.pack_frame(frame, *depth),
+        }
+    }
+
+    fn plane_ptrs(&mut self) -> [*mut c_void; 4] {
         let [y, cb, cr] = match self {
-            Self::Eight(storage) => {
-                storage.pack_frame(frame)?;
-                storage.planes_mut().map(|plane| plane.as_mut_ptr().cast())
-            }
-            Self::Wide { storage, depth } => {
-                storage.pack_frame(frame, *depth)?;
-                storage.planes_mut().map(|plane| plane.as_mut_ptr().cast())
-            }
+            Self::Eight(storage) => storage.planes_mut().map(|plane| plane.as_mut_ptr().cast()),
+            Self::Wide { storage, .. } => storage.planes_mut().map(|plane| plane.as_mut_ptr().cast()),
         };
-        Ok([y, cb, cr, null_mut()])
+        [y, cb, cr, null_mut()]
     }
 }
 
@@ -57,7 +65,6 @@ pub(super) struct Encoder {
     handle: Handle,
     picture: Picture,
     reconstructed: Picture,
-    planes: Planes,
     encode_frame: Encode,
     writer: Mp4Writer,
     sample: Vec<u8>,
@@ -156,15 +163,23 @@ impl Encoder {
         // SAFETY: The successful call returned count NALs owned by the live encoder.
         let headers = unsafe { decoder_config(slice::from_raw_parts(nals, count as usize), depth) }?;
         let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Hevc(headers));
-        let planes =
-            if depth == 8 { Planes::Eight(Yuv420::new(width, height)?) } else { Planes::Wide { storage: Yuv420::new(width, height)?, depth } };
-        Ok(Self { handle, picture, reconstructed, planes, encode_frame, writer, sample: Vec::new() })
+        Ok(Self { handle, picture, reconstructed, encode_frame, writer, sample: Vec::new() })
     }
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
-        let planes = self.planes.pack(frame)?;
+    type FrameBuffer = Planes;
+
+    fn alloc_buffer(width: u16, height: u16, format: FrameFormat) -> PyResult<Self::FrameBuffer> {
+        Planes::new(width, height, format)
+    }
+
+    fn pack(frame: FramePixels<'_>, buffer: &mut Self::FrameBuffer, _format: FrameFormat) -> PyResult<()> {
+        buffer.pack(frame)
+    }
+
+    fn push_packed(&mut self, buffer: &mut Self::FrameBuffer, pts: i64) -> PyResult<()> {
+        let planes = buffer.plane_ptrs();
         let picture = self.picture.0.as_ptr();
         // SAFETY: The picture is initialized and all planes are live with the configured strides.
         unsafe {
@@ -201,18 +216,25 @@ impl Encoder {
             return Err(PyOSError::new_err("x265 returned an empty video frame"));
         }
 
-        self.sample.clear();
-        let mut is_sync = false;
         // SAFETY: The successfully encoded picture contains a PTS. Its NALs are
         // valid until the next call or encoder close.
-        let pts = unsafe {
-            for nal in slice::from_raw_parts(nals, count as usize) {
+        let nals = unsafe { slice::from_raw_parts(nals, count as usize) };
+        let pts = unsafe { (*reconstructed).pts };
+        if let [single] = nals {
+            let is_sync = matches!(single.type_, 16..=21);
+            // SAFETY: The single NAL payload is live until the next encoder call.
+            let data = unsafe { slice::from_raw_parts(single.payload, single.sizeBytes as usize) };
+            self.writer.push(VideoSample { data, pts, is_sync })?;
+        } else {
+            self.sample.clear();
+            let mut is_sync = false;
+            for nal in nals {
                 is_sync |= matches!(nal.type_, 16..=21);
-                self.sample.extend_from_slice(slice::from_raw_parts(nal.payload, nal.sizeBytes as usize));
+                // SAFETY: Each NAL payload is live until the next encoder call.
+                self.sample.extend_from_slice(unsafe { slice::from_raw_parts(nal.payload, nal.sizeBytes as usize) });
             }
-            (*reconstructed).pts
-        };
-        self.writer.push(VideoSample { data: &self.sample, pts, is_sync })?;
+            self.writer.push(VideoSample { data: &self.sample, pts, is_sync })?;
+        }
         Ok(true)
     }
 }

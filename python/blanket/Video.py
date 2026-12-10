@@ -13,15 +13,14 @@ from typing import TYPE_CHECKING
 
 from ._blanket import Video, _encode_av1, _encode_hevc, _encode_vvc
 from ._progress import progress_display, validate_progress
-from .Image import Image, fromarray
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Mapping
     from fractions import Fraction
     from typing import Protocol, SupportsIndex
 
-    from ._blanket import _Image
     from ._typing import FilePath, ProgressCallback, Writable
+    from .Image import Image
 
     class _ArrayFrame(Protocol):
         @property
@@ -101,10 +100,9 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
         raise ValueError("fps must have a positive 32-bit numerator and denominator")
     total = _frame_total(frames, show_progress=show_progress)
     with progress_display(progress, show_progress=show_progress, description="Encoding video", total=total, unit="frame" if total is not None else "checkpoint") as callback:
-        native_frames = _native_frames(frames)
         if name == Codec.HEVC:
-            return _encode_hevc(native_frames, rate, crf, callback, bit_depth=depth)
-        return encoders[Codec(name)](native_frames, rate, crf, callback)
+            return _encode_hevc(frames, rate, crf, callback, bit_depth=depth)
+        return encoders[Codec(name)](frames, rate, crf, callback)
 
 
 def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
@@ -150,15 +148,3 @@ def _frame_total(frames: _Frames, *, show_progress: bool) -> int | None:
         with suppress(TypeError, OverflowError):
             return len(frames)
     return None
-
-
-def _native_frames(frames: _Frames) -> Iterator[_Image]:
-    for position, frame in enumerate(frames):
-        if not isinstance(frame, Image):
-            try:
-                frame = fromarray(frame)
-            except AttributeError as error:
-                if error.name != "__array_interface__" or error.obj is not frame:
-                    raise
-                raise TypeError(f"frame {position} must be a Blanket Image or pixel array") from error
-        yield frame._native

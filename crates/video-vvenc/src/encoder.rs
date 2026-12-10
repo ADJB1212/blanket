@@ -3,7 +3,7 @@ use std::ptr::{NonNull, null_mut};
 use std::simd::Simd;
 use std::simd::num::SimdUint;
 
-use blanket_video::{DecoderConfig, FrameEncoder, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Video, VideoSample, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use vvenc_sys as ffi;
@@ -33,12 +33,15 @@ impl Drop for Handle {
     }
 }
 
+pub(super) struct FrameBuffer {
+    planes: Yuv420,
+    samples: Vec<i16>,
+}
+
 pub(super) struct Encoder {
     handle: Handle,
     width: u16,
     height: u16,
-    planes: Yuv420,
-    samples: Vec<i16>,
     payload: Vec<u8>,
     sample: Vec<u8>,
     writer: Mp4Writer,
@@ -111,9 +114,7 @@ impl Encoder {
         handle.check(unsafe { ffi::vvenc_get_headers(handle.0.as_ptr(), &raw mut unit) }, "header encoding")?;
         let headers = decoder_config(used_payload(&payload, &unit)?, coded_width, coded_height)?;
         let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Vvc(headers));
-        let planes = Yuv420::new(width, height)?;
-        let samples = vec![0; pixels as usize * 3 / 2];
-        Ok(Self { handle, width, height, planes, samples, payload, sample: Vec::new(), writer })
+        Ok(Self { handle, width, height, payload, sample: Vec::new(), writer })
     }
 
     fn encode(&mut self, picture: *mut ffi::vvencYUVBuffer) -> PyResult<bool> {
@@ -137,10 +138,18 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    fn push(&mut self, frame: FramePixels<'_>, pts: i64) -> PyResult<()> {
-        self.planes.pack_frame(frame)?;
-        let (src_chunks, src_tail) = self.planes.as_mut_bytes().as_chunks::<64>();
-        let (dst_chunks, dst_tail) = self.samples.as_chunks_mut::<64>();
+    type FrameBuffer = FrameBuffer;
+
+    fn alloc_buffer(width: u16, height: u16, _format: FrameFormat) -> PyResult<Self::FrameBuffer> {
+        let planes = Yuv420::new(width, height)?;
+        let samples = vec![0; usize::from(width) * usize::from(height) * 3 / 2];
+        Ok(FrameBuffer { planes, samples })
+    }
+
+    fn pack(frame: FramePixels<'_>, buffer: &mut Self::FrameBuffer, _format: FrameFormat) -> PyResult<()> {
+        buffer.planes.pack_frame(frame)?;
+        let (src_chunks, src_tail) = buffer.planes.as_mut_bytes().as_chunks::<64>();
+        let (dst_chunks, dst_tail) = buffer.samples.as_chunks_mut::<64>();
         let shift = Simd::<i16, 64>::splat(2);
         for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
             *dst = (Simd::<u8, 64>::from_array(*src).cast::<i16>() << shift).to_array();
@@ -148,10 +157,13 @@ impl FrameEncoder for Encoder {
         for (dst, src) in dst_tail.iter_mut().zip(src_tail.iter()) {
             *dst = i16::from(*src) << 2;
         }
+        Ok(())
+    }
 
+    fn push_packed(&mut self, buffer: &mut Self::FrameBuffer, pts: i64) -> PyResult<()> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
-        let (y, chroma) = self.samples.split_at_mut((width * height) as usize);
+        let (y, chroma) = buffer.samples.split_at_mut((width * height) as usize);
         let (cb, cr) = chroma.split_at_mut(chroma.len() / 2);
         let plane = |samples: &mut [i16], width, height| ffi::vvencYUVPlane { ptr: samples.as_mut_ptr(), width, height, stride: width };
         let mut picture = ffi::vvencYUVBuffer {

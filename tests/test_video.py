@@ -328,3 +328,54 @@ def test_video_invalid_codec_and_frame_rates() -> None:
         Video.encode([image], fps=Fraction(-30000, 1001))
     with pytest.raises(ValueError, match="fps"):
         Video.encode([image], fps=Fraction(1, 2**32))
+
+
+@pytest.mark.parametrize(("dtype", "shape"), [("uint8", (3, 64, 66)), ("uint8", (3, 64, 66, 2)), ("uint8", (3, 64, 66, 3)), ("uint8", (3, 64, 66, 4)), ("uint16", (3, 64, 66)), ("uint16", (3, 64, 66, 3)), ("uint16", (3, 64, 66, 4))])
+def test_encode_contiguous_and_readonly_arrays_and_mapped_images(dtype: str, shape: tuple[int, ...]) -> None:
+    frames = (np.arange(np.prod(shape), dtype=np.int64) * 19).astype(dtype).reshape(shape)
+    expected = Video.encode([Image.fromarray(frame) for frame in frames], codec=Video.Codec.HEVC)
+    assert bytes(Video.encode(frames, codec=Video.Codec.HEVC)) == bytes(expected)
+    assert bytes(Video.encode(list(frames), codec=Video.Codec.HEVC)) == bytes(expected)
+
+    readonly = frames.copy()
+    readonly.setflags(write=False)
+    assert bytes(Video.encode(readonly, codec=Video.Codec.HEVC)) == bytes(expected)
+
+    if len(shape) != 4 or shape[-1] != 2 or dtype != "uint16":
+        mapped = [Image.fromarray(frame, copy=False) for frame in frames]
+        assert bytes(Video.encode(mapped, codec=Video.Codec.HEVC)) == bytes(expected)
+
+
+@pytest.mark.parametrize("depth", [10, 12])
+def test_encode_direct_wide_and_alpha_modes_match_rgb_conversion(depth: int) -> None:
+    size = (66, 64)
+    rng = np.random.default_rng(7)
+    l16 = rng.integers(0, 65536, (64, 66), dtype=np.uint16)
+    rgb16 = rng.integers(0, 65536, (64, 66, 3), dtype=np.uint16)
+    rgba16 = np.concatenate([rgb16, np.full((64, 66, 1), 12345, dtype=np.uint16)], axis=-1)
+    la8 = np.stack([rng.integers(0, 256, (64, 66), dtype=np.uint8), np.full((64, 66), 77, dtype=np.uint8)], axis=-1)
+
+    for source in [
+        Image.fromarray(l16, mode="L", bit_depth=16),
+        Image.fromarray(l16 >> (16 - depth), mode="L", bit_depth=depth),
+        Image.fromarray(l16),
+        Image.fromarray(rgb16, mode="RGB", bit_depth=16),
+        Image.fromarray(rgba16, mode="RGBA", bit_depth=16),
+        Image.fromarray(rgba16 >> (16 - depth), mode="RGBA", bit_depth=depth),
+        Image.fromarray(la8, mode="LA"),
+        Image.new("RGBX", size, (10, 20, 30, 99)),
+    ]:
+        direct = Video.encode([source], codec=Video.Codec.HEVC, bit_depth=depth)
+        if source.mode == "I;16":
+            converted = source.convert("L", bit_depth=16).convert("RGB", bit_depth=depth)
+        elif source.mode in ("LA", "RGBX"):
+            converted = source.convert("RGB").convert("RGB", bit_depth=depth)
+        else:
+            converted = source.convert("RGB", bit_depth=depth)
+        via_rgb = Video.encode([converted], codec=Video.Codec.HEVC, bit_depth=depth)
+        assert bytes(direct) == bytes(via_rgb), f"mismatch for {source.mode} ({source.bit_depth}-bit) -> {depth}-bit"
+
+    rgbx = Image.new("RGBX", size, (40, 80, 120, 255))
+    assert bytes(Video.encode([rgbx], codec=Video.Codec.AV1)) == bytes(Video.encode([rgbx.convert("RGB")], codec=Video.Codec.AV1))
+    la = Image.fromarray(la8, mode="LA")
+    assert bytes(Video.encode([la], codec=Video.Codec.AV1)) == bytes(Video.encode([la.convert("L")], codec=Video.Codec.AV1))
