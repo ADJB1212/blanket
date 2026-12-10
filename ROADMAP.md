@@ -398,15 +398,15 @@ with new processing semantics exposed explicitly.
 - [x] **Batched data augmentation** — `ImageBatch.Pipeline` composes random resized
       crop, affine, color jitter, and erase with native pixel operations and
       reproducible per-input randomness across training workers
-- [ ] **Letterbox and aspect-preserving model preprocessing** — fused resize,
-      padded letterboxing, color conversion, and CHW normalization in a single
-      native pass for detector and VLM inputs
-- [ ] **Patchify and sliding-window tiling** — extract overlapping tiles with
-      halo padding directly into batched NumPy/PyTorch tensors and reassemble
-      predictions with Hann or feather blending
-- [ ] **Geometry-aware augmentation replay** — return sampled transform
-      parameters (crop box, affine matrix, jitter factors) alongside augmented
-      images so bounding boxes, keypoints, and masks transform identically
+- [x] **Letterbox and aspect-preserving model preprocessing** — `ImageBatch.Letterbox`
+      fuses resize, centered padding, RGB or L conversion, and CHW normalization
+      for NumPy or PyTorch and returns the source placement
+- [x] **Patchify and sliding-window tiling** — `ImageBatch.TilePlan` extracts
+      overlapping tiles with halo padding directly into batched NumPy/PyTorch
+      tensors and reassembles predictions with Hann or feather blending
+- [x] **Geometry-aware augmentation replay** — `ImageBatch.Pipeline` returns
+      sampled crop, affine, jitter, and erase parameters alongside augmented
+      images and replays geometry on bounding boxes, keypoints, and masks
 
 #### Codec Controls and Inspection
 

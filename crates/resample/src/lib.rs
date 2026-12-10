@@ -13,6 +13,7 @@ use ops_simd::{RESAMPLE_BITS, RESAMPLE_ROUND, RESAMPLE_SCALE};
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
+mod model;
 mod planning;
 mod remap;
 mod seam;
@@ -20,6 +21,7 @@ type BoxI = (i64, i64, i64, i64);
 type BoxF = (f64, f64, f64, f64);
 type Mesh = Vec<(BoxI, [f64; 8])>;
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(model::_letterbox_tensor, module)?)?;
     module.add_function(wrap_pyfunction!(planning::ops_thumbnail_size, module)?)?;
     module.add_function(wrap_pyfunction!(planning::ops_rotation_geometry, module)?)?;
     module.add_function(wrap_pyfunction!(seam::ops_seam_carve, module)?)?;

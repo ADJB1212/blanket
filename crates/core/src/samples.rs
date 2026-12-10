@@ -1,4 +1,4 @@
-//! Unsigned high-depth sample access shared by processing kernels.
+//! Sample access shared by processing and export kernels.
 
 use std::borrow::Cow;
 use std::simd::{Simd, ToBytes};
@@ -8,6 +8,60 @@ use pyo3::prelude::*;
 use zerocopy::FromBytes;
 
 use crate::raster::{Image, PixelMode};
+
+/// Borrow the packed samples of an image for random access in export units.
+#[derive(Debug)]
+pub struct SampleReader<'a> {
+    source: &'a [u8],
+    mode: PixelMode,
+    bytes: usize,
+}
+
+impl<'a> SampleReader<'a> {
+    pub fn new(image: &'a Image) -> PyResult<Self> {
+        let mode = image.pixel_mode();
+        Ok(Self { source: image.raw_data()?, mode, bytes: image.raw_bytes_per_pixel() / mode.channels() })
+    }
+
+    #[inline]
+    pub fn bytes(&self) -> &'a [u8] {
+        self.source
+    }
+
+    #[inline]
+    pub fn get(&self, index: usize) -> f32 {
+        let start = index * self.bytes;
+        match self.bytes {
+            4 => {
+                let value = self.source[start..start + 4].try_into().expect("four-byte sample");
+                if self.mode.is_float() { f32::from_le_bytes(value) } else { i32::from_le_bytes(value) as f32 }
+            }
+            2 => {
+                let value = [self.source[start], self.source[start + 1]];
+                f32::from(if self.mode.is_big_endian() { u16::from_be_bytes(value) } else { u16::from_le_bytes(value) })
+            }
+            _ => {
+                let value = self.source[start];
+                match self.mode {
+                    PixelMode::One => {
+                        if value == 0 {
+                            0.0
+                        } else {
+                            255.0
+                        }
+                    }
+                    PixelMode::Lab if !index.is_multiple_of(3) => f32::from(value ^ 128),
+                    _ => f32::from(value),
+                }
+            }
+        }
+    }
+}
+
+/// Return the divisor for normalized unsigned export samples.
+pub fn export_divisor(image: &Image) -> f32 {
+    if image.pixel_mode().is_float() || image.pixel_mode() == PixelMode::I { 1.0 } else { ((1_u32 << image.bit_depth()) - 1) as f32 }
+}
 
 /// Read scalar samples in storage units without allocating a converted plane.
 pub fn scalar_values(image: &Image) -> PyResult<impl ExactSizeIterator<Item = f64> + '_> {

@@ -127,7 +127,14 @@ runtime is missing. See setup and diagnostics in the
 - **Set up the edit once.** Give `ImageBatch.Pipeline` a stack of images or file
   paths. It can run transforms in parallel and stream results in input order,
   with a cap on pending work. For training batches, compose random resized crop,
-  affine, color jitter, and erase with an optional seed.
+  affine, color jitter, and erase with an optional seed. Use
+  `apply_with_replay`, `iter_with_replay`, or `map_with_replay` to get the
+  sampled steps and transform boxes, keypoints, and label masks alongside images.
+- **Prepare model inputs.** `ImageBatch.Letterbox` writes centered, aspect-preserving
+  RGB or L inputs as CHW float32 tensors and reports the content box.
+  `ImageBatch.TilePlan` writes NCHW patches with optional overlap and halo, then
+  blends predictions back onto the source canvas with Hann or feather weights.
+  Both support NumPy and CPU PyTorch.
 - **Interop.** Array imports (including float16), fused NumPy/PyTorch exports,
   binary streams, perceptual hashes, a shared Pillow bridge, native capsules,
   and explicit Metal/CUDA pipelines.

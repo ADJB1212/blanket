@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from operator import index
 
 from . import Image
-from ._augmentation import ColorJitter, RandomAffine, RandomErase, RandomResizedCrop, _Augmentation, _random
+from ._augmentation import AffineReplay, AugmentationReplay, ColorJitter, CropReplay, EraseReplay, JitterReplay, RandomAffine, RandomErase, RandomResizedCrop, _Augmentation, _random
 from ._blanket import _deterministic_seed
+from ._model_inputs import Letterbox, LetterboxGeometry, TilePlan
 
 type Source = Image.Image | str | os.PathLike[str]
 type Step = Callable[[Image.Image], Image.Image]
+type _ReplayResult = tuple[Image.Image, AugmentationReplay]
 
 
 def _prepare(source: Source) -> Source:
@@ -27,6 +29,20 @@ def _prepare(source: Source) -> Source:
     if not isinstance(source, (str, os.PathLike)):
         raise TypeError(f"expected an image or filesystem path, got {type(source).__name__}")
     return source
+
+
+def _load(source: Source) -> Image.Image:
+    if isinstance(source, Image.Image):
+        return source
+    with closing(Image.open(source)) as opened:
+        return deepcopy(opened)
+
+
+def _workers(max_workers: int | None) -> int:
+    workers = min(32, os.cpu_count() or 1) if max_workers is None else index(max_workers)
+    if workers < 1:
+        raise ValueError(f"max_workers must be positive, got {workers}")
+    return workers
 
 
 @dataclass(frozen=True, init=False)
@@ -42,6 +58,8 @@ class Pipeline:
     An explicit seed makes built-in augmentations repeatable by input position,
     regardless of worker count. Each call starts a fresh batch, and a single
     source call uses the same random stream as the first item of a batch.
+    Use the replay methods with a pipeline of built-in augmentations to apply
+    their sampled geometry to annotations.
     """
 
     steps: tuple[Step, ...]
@@ -65,7 +83,17 @@ class Pipeline:
         object.__setattr__(self, "seed", None if seed is None else index(seed))
 
     def __call__(self, source: Source) -> Image.Image:
-        """Process one image or path synchronously, preserving the source image."""
+        """Process one source synchronously with the first input's random stream.
+
+        Args:
+            source: Image or filesystem path. Only the current frame is processed.
+
+        Returns:
+            The processed image. Source images are copied before any step runs.
+
+        Raises:
+            TypeError: The source is invalid or a step returns a non-image value.
+        """
         return self._run(_prepare(source), next(self._seeds()))
 
     def _seeds(self) -> Iterator[int | None]:
@@ -77,17 +105,107 @@ class Pipeline:
             yield None
 
     def _run(self, source: Source, seed: int | None) -> Image.Image:
-        if isinstance(source, Image.Image):
-            image = source
-        else:
-            with closing(Image.open(source)) as opened:
-                image = deepcopy(opened)
+        image = _load(source)
         rng = None if seed is None else _random(seed)
         for position, step in enumerate(self.steps):
             image = step._apply(image, rng) if isinstance(step, _Augmentation) and rng is not None else step(image)
             if not isinstance(image, Image.Image):
                 raise TypeError(f"pipeline step {position} must return an image, got {type(image).__name__}")
         return image
+
+    def _replay_runner(self) -> Callable[[Source, int | None], _ReplayResult]:
+        steps = []
+        for position, step in enumerate(self.steps):
+            if not isinstance(step, _Augmentation):
+                raise TypeError(f"pipeline step {position} does not support augmentation replay")
+            steps.append(step)
+
+        def run(source: Source, seed: int | None) -> _ReplayResult:
+            image = _load(source)
+            source_size = image.size
+            rng = _random(seed) if steps else None
+            records = []
+            if rng is not None:
+                for step in steps:
+                    record = step._sample(image.size, rng)
+                    records.append(record)
+                    image = record._apply(image)
+            return image, AugmentationReplay(source_size, image.size, tuple(records))
+
+        return run
+
+    def apply_with_replay(self, source: Source) -> _ReplayResult:
+        """Process one source and capture its sampled augmentations.
+
+        This method uses the same seed stream as calling the pipeline on one
+        source. Replay requires built-in augmentation steps so it can record
+        every operation that affects the image or its geometry.
+
+        Args:
+            source: Image or filesystem path. Only the current frame is processed.
+
+        Returns:
+            A pair containing the processed image and an ``AugmentationReplay``
+            for reproducing the augmentation or transforming annotations.
+
+        Raises:
+            TypeError: The source is invalid or a step is a custom callable.
+
+        Examples:
+            ```python
+            from blanket import Image, ImageBatch
+
+            image = Image.new("RGB", (320, 240))
+            mask = Image.new("L", image.size)
+            steps = [ImageBatch.RandomResizedCrop((224, 224)), ImageBatch.RandomAffine(10)]
+            output, replay = ImageBatch.Pipeline(steps, seed=42).apply_with_replay(image)
+            labels = replay.transform_mask(mask)
+            boxes = replay.transform_boxes([(40, 30, 180, 150)])
+            ```
+        """
+        run = self._replay_runner()
+        return run(_prepare(source), next(self._seeds()))
+
+    def iter_with_replay(self, sources: Iterable[Source], *, max_workers: int | None = None) -> Generator[_ReplayResult, None, None]:
+        """Stream processed images and their sampled augmentations in input order.
+
+        Uses the same per-input random streams, bounded submission, and
+        cleanup semantics as ``iter``. Close the generator if stopping early.
+
+        Args:
+            sources: Images or filesystem paths. Only current frames are processed.
+            max_workers: Maximum concurrent workers and pending items. Defaults
+                to the CPU count, capped at 32.
+
+        Yields:
+            Pairs of processed images and their ``AugmentationReplay`` records.
+
+        Raises:
+            ValueError: ``max_workers`` is less than 1.
+            TypeError: A source is invalid or a step is a custom callable.
+        """
+        return self._iterate(sources, _workers(max_workers), self._replay_runner())
+
+    def map_with_replay(self, sources: Iterable[Source], *, max_workers: int | None = None) -> list[_ReplayResult]:
+        """Collect processed images and their sampled augmentations in input order.
+
+        Uses the same replay and worker behavior as ``iter_with_replay`` and
+        retains all results in memory.
+
+        Args:
+            sources: Images or filesystem paths. Only current frames are processed.
+            max_workers: Maximum concurrent workers. Defaults to the CPU count,
+                capped at 32.
+
+        Returns:
+            A list of pairs containing each processed image and its
+            ``AugmentationReplay`` record.
+
+        Raises:
+            ValueError: ``max_workers`` is less than 1.
+            TypeError: A source is invalid or a step is a custom callable.
+        """
+        return list(self.iter_with_replay(sources, max_workers=max_workers))
 
     def map(self, sources: Iterable[Source], *, max_workers: int | None = None) -> list[Image.Image]:
         """Return processed images in input order, propagating worker exceptions.
@@ -155,18 +273,15 @@ class Pipeline:
                 print(image.size)
             ```
         """
-        workers = min(32, os.cpu_count() or 1) if max_workers is None else index(max_workers)
-        if workers < 1:
-            raise ValueError(f"max_workers must be positive, got {workers}")
-        return self._iterate(sources, workers)
+        return self._iterate(sources, _workers(max_workers), self._run)
 
-    def _iterate(self, sources: Iterable[Source], workers: int) -> Generator[Image.Image, None, None]:
+    def _iterate[T](self, sources: Iterable[Source], workers: int, run: Callable[[Source, int | None], T]) -> Generator[T, None, None]:
         inputs = zip(sources, self._seeds(), strict=False)
         if _deterministic_seed() is not None:
             for source, seed in inputs:
-                yield self._run(_prepare(source), seed)
+                yield run(_prepare(source), seed)
             return
-        pending: deque[Future[Image.Image]] = deque()
+        pending: deque[Future[T]] = deque()
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blanket-batch") as executor:
             try:
                 for _ in range(workers):
@@ -174,17 +289,17 @@ class Pipeline:
                         source, seed = next(inputs)
                     except StopIteration:
                         break
-                    pending.append(executor.submit(self._run, _prepare(source), seed))
+                    pending.append(executor.submit(run, _prepare(source), seed))
                 while pending:
                     yield pending.popleft().result()
                     try:
                         source, seed = next(inputs)
                     except StopIteration:
                         continue
-                    pending.append(executor.submit(self._run, _prepare(source), seed))
+                    pending.append(executor.submit(run, _prepare(source), seed))
             finally:
                 for future in pending:
                     future.cancel()
 
 
-__all__ = ["ColorJitter", "Pipeline", "RandomAffine", "RandomErase", "RandomResizedCrop"]
+__all__ = ["AffineReplay", "AugmentationReplay", "ColorJitter", "CropReplay", "EraseReplay", "JitterReplay", "Letterbox", "LetterboxGeometry", "Pipeline", "RandomAffine", "RandomErase", "RandomResizedCrop", "TilePlan"]

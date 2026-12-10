@@ -3,6 +3,7 @@
 use std::simd::num::SimdUint;
 use std::simd::{Simd, ToBytes};
 
+use blanket_core::samples::{SampleReader, export_divisor};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -27,42 +28,17 @@ pub(crate) fn tensor_export<'py>(
     if std.iter().any(|&value| value <= 0.0) {
         return Err(PyValueError::new_err("std values must be positive"));
     }
-    let source = image.raw_data()?;
+    let samples = SampleReader::new(image)?;
+    let source = samples.bytes();
     let pixels = image.width() as usize * image.height() as usize;
     let len = pixels.checked_mul(channels).and_then(|n| n.checked_mul(4)).ok_or_else(|| PyValueError::new_err("tensor dimensions are too large"))?;
-    let divisor = if normalize && !image.pixel_mode().is_float() && image.pixel_mode() != PixelMode::I {
-        ((1_u32 << image.bit_depth()) - 1) as f32
-    } else {
-        1.0
-    };
+    let divisor = if normalize { export_divisor(image) } else { 1.0 };
     let bytes = image.raw_bytes_per_pixel() / channels;
     let interleaved_means: [Simd<f32, 16>; 4] =
         std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| mean[(offset + lane) % channels])));
     let interleaved_stds: [Simd<f32, 16>; 4] =
         std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| std[(offset + lane) % channels])));
-    let read = |index: usize| -> f32 {
-        let start = index * bytes;
-        match bytes {
-            4 => {
-                let value = source[start..start + 4].try_into().unwrap();
-                if image.pixel_mode().is_float() { f32::from_le_bytes(value) } else { i32::from_le_bytes(value) as f32 }
-            }
-            2 => {
-                let value = [source[start], source[start + 1]];
-                if image.pixel_mode().is_big_endian() { u16::from_be_bytes(value) as f32 } else { u16::from_le_bytes(value) as f32 }
-            }
-            _ => {
-                let value = source[start];
-                if image.pixel_mode() == PixelMode::One {
-                    if value == 0 { 0.0 } else { 255.0 }
-                } else if image.pixel_mode() == PixelMode::Lab && !index.is_multiple_of(channels) {
-                    (value ^ 128) as f32
-                } else {
-                    value as f32
-                }
-            }
-        }
-    };
+    let read = |index| samples.get(index);
     let data = PyByteArray::new_with(py, len, |output| {
         py.detach(|| {
             if planar && bytes == 1 && !matches!(image.pixel_mode(), PixelMode::One | PixelMode::Lab) {
@@ -149,7 +125,7 @@ fn planar_bytes<const C: usize>(source: &[u8], output: &mut [u8], divisor: f32, 
     }
 }
 
-fn parameters(values: Option<Vec<f32>>, channels: usize, default: f32, name: &str) -> PyResult<Vec<f32>> {
+pub(crate) fn parameters(values: Option<Vec<f32>>, channels: usize, default: f32, name: &str) -> PyResult<Vec<f32>> {
     let values = values.unwrap_or_else(|| vec![default; channels]);
     if values.len() != channels || values.iter().any(|value| !value.is_finite()) {
         return Err(PyValueError::new_err(format!("{name} must contain {channels} finite float32 values")));

@@ -23,6 +23,77 @@ def test_pipeline_matches_serial_operations(mode):
         assert_pixels_equal(result, expected)
 
 
+def test_replay_matches_seeded_pipeline_across_workers_and_paths(tmp_path):
+    source = Image.frombytes("RGB", (17, 13), bytes(offset % 256 for offset in range(17 * 13 * 3)))
+    path = tmp_path / "image.png"
+    source.save(path)
+    pipeline = ImageBatch.Pipeline(
+        [
+            ImageBatch.RandomResizedCrop((12, 10), scale=(0.3, 0.7)),
+            ImageBatch.RandomAffine(20, translate=(0.2, 0.1), shear=15, scale=(0.75, 1.25)),
+            ImageBatch.ColorJitter(brightness=0.5, contrast=0.5, saturation=0.5, hue=0.1),
+            ImageBatch.RandomErase(probability=1, scale=(0.15, 0.3)),
+        ],
+        seed=25,
+    )
+    inputs = [path, source, source, path]
+    baseline = pipeline.map(inputs, max_workers=1)
+    serial = pipeline.map_with_replay(inputs, max_workers=1)
+    parallel = pipeline.map_with_replay(inputs, max_workers=3)
+    for expected, (_, serial_replay), (actual, replay) in zip(baseline, serial, parallel, strict=True):
+        assert replay == serial_replay
+        assert replay.source_size == source.size and replay.output_size == (12, 10)
+        assert isinstance(replay.steps[0], ImageBatch.CropReplay)
+        assert isinstance(replay.steps[1], ImageBatch.AffineReplay)
+        assert {name for name, _ in replay.steps[2].adjustments} == {"brightness", "contrast", "saturation", "hue"}
+        assert replay.steps[3].box is not None
+        assert_pixels_equal(actual, expected)
+        assert_pixels_equal(replay.apply(source), expected)
+    first, first_replay = pipeline.apply_with_replay(source)
+    assert first_replay == serial[0][1]
+    assert_pixels_equal(first, baseline[0])
+
+
+def test_replay_geometry_aligns_points_boxes_and_label_masks():
+    nearest = Image.Resampling.NEAREST
+    mask = Image.new("L", (3, 3))
+    mask.putpixel((0, 0), 7)
+    pipeline = ImageBatch.Pipeline([ImageBatch.RandomResizedCrop((6, 6), scale=(1, 1), ratio=(1, 1), resample=nearest), ImageBatch.RandomAffine((90, 90), resample=nearest)], seed=8)
+    image, replay = pipeline.apply_with_replay(mask)
+    assert replay.steps[0].box == (0, 0, 3, 3)
+    assert replay.transform_keypoints([(0.5, 0.5)])[0] == pytest.approx((1, 5))
+    assert replay.transform_boxes([(0, 0, 1, 1)])[0] == pytest.approx((0, 4, 2, 6))
+    result = replay.transform_mask(mask)
+    assert_pixels_equal(result, image)
+    assert result.getbbox() == (0, 4, 2, 6)
+    assert set(result.tobytes()) == {0, 7}
+    with pytest.raises(ValueError, match="source size"):
+        replay.transform_mask(Image.new("L", (1, 1)))
+
+
+def test_replay_encloses_boxes_after_all_affines_and_can_erase_mask_labels():
+    source = Image.new("L", (10, 10), 7)
+    pipeline = ImageBatch.Pipeline([ImageBatch.RandomAffine((45, 45)), ImageBatch.RandomAffine((-45, -45)), ImageBatch.RandomErase(probability=1, scale=(1, 1), ratio=(1, 1), fill=99)], seed=4)
+    image, replay = pipeline.apply_with_replay(source)
+    box = (2, 3, 7, 9)
+    assert replay.transform_boxes([box])[0] == pytest.approx(box)
+    assert replay.transform_mask(source).getpixel((5, 5)) == 7
+    assert replay.transform_mask(source, erase_fill=42).getpixel((5, 5)) == 42
+    assert image.getpixel((5, 5)) == 99
+    assert source.getpixel((5, 5)) == 7
+
+
+def test_replay_rejects_unrecorded_steps_and_handles_empty_pipeline():
+    source = Image.new("L", (2, 3))
+    pipeline = ImageBatch.Pipeline([ImageOps.flip])
+    with pytest.raises(TypeError, match="step 0"):
+        pipeline.iter_with_replay([source])
+    image, replay = ImageBatch.Pipeline().apply_with_replay(source)
+    assert image is not source and replay.steps == ()
+    assert replay.transform_boxes([]) == []
+    assert replay.transform_mask(source) is not source
+
+
 @pytest.mark.parametrize("depth", [10, 12, 16])
 def test_sample_depth_preserved(depth):
     raw = b"".join(((offset * 37 + 13) % (1 << depth)).to_bytes(2, "little") for offset in range(11 * 7 * 4))
