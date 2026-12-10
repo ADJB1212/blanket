@@ -8,7 +8,7 @@ from operator import index
 from typing import TYPE_CHECKING
 
 from . import Image, ImageFilter
-from ._blanket import ops_homography, ops_match_luminance, ops_match_patches, ops_page_quad, ops_panorama_geometry, ops_projective_warp, ops_rotation_geometry, ops_skew_angle, ops_stitch, ops_trim_bounds
+from ._blanket import _homography_points, ops_homography, ops_match_luminance, ops_match_patches, ops_page_quad, ops_panorama_geometry, ops_projective_warp, ops_rotation_geometry, ops_skew_angle, ops_stitch, ops_trim_bounds
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -124,6 +124,9 @@ class Homography:
         Raises:
             ValueError: A point projects to a nonfinite destination.
         """
+        points = list(points)
+        if len(points) >= 64:
+            return _homography_points(points, self.matrix)
         a, b, c, d, e, f, g, h, i = self.matrix
         result = []
         for x, y in points:

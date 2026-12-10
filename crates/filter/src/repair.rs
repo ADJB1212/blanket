@@ -1,6 +1,9 @@
 //! Patch-based hole filling and iterative float deconvolution.
 
 use std::collections::BTreeMap;
+use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
+use std::simd::num::SimdFloat;
+use std::simd::{Mask, Select, Simd};
 
 use blanket_core::buffers::{copy, output, reserved};
 use blanket_core::parallel::chunks_mut_above;
@@ -11,6 +14,8 @@ use pyo3::prelude::*;
 
 const MAX_WORK: usize = 500_000_000;
 const MAX_HOLES: usize = 4096;
+const LANES: usize = 8;
+type Float = Simd<f64, LANES>;
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(filter_inpaint, module)?)?;
@@ -48,13 +53,136 @@ impl Grid {
     }
 
     fn convolve(self, source: &[f64], target: &mut [f64], taps: &[Tap], direction: isize) {
-        const CHUNK: usize = 4096;
-        chunks_mut_above(target, CHUNK, 64 * 1024, |chunk, values| {
-            for (local, value) in values.iter_mut().enumerate() {
-                let i = chunk * CHUNK + local;
-                *value = taps.iter().filter_map(|tap| self.offset(i, tap.dx * direction, tap.dy * direction).map(|j| source[j] * tap.weight)).sum();
+        let rows = (4096 / self.width).max(1);
+        let margin = taps.iter().map(|tap| tap.dx.unsigned_abs()).max().unwrap_or(0);
+        chunks_mut_above(target, rows * self.width, 64 * 1024, |chunk, values| {
+            for (row, destination) in values.chunks_exact_mut(self.width).enumerate() {
+                let y = chunk * rows + row;
+                let scalar = |x: usize| {
+                    let i = y * self.width + x;
+                    taps.iter().filter_map(|tap| self.offset(i, tap.dx * direction, tap.dy * direction).map(|j| source[j] * tap.weight)).sum()
+                };
+                let first = margin.min(self.width);
+                let end = first + self.width.saturating_sub(margin * 2) / LANES * LANES;
+                for (x, value) in destination[..first].iter_mut().enumerate() {
+                    *value = scalar(x);
+                }
+                for (block, destination) in destination[first..end].as_chunks_mut::<LANES>().0.iter_mut().enumerate() {
+                    let x = first + block * LANES;
+                    let mut sum = Float::splat(0.0);
+                    for tap in taps {
+                        if let Some(sy) = y.checked_add_signed(tap.dy * direction).filter(|&row| row < self.height) {
+                            let start = sy * self.width + x.wrapping_add_signed(tap.dx * direction);
+                            sum += Float::from_slice(&source[start..]) * Float::splat(tap.weight);
+                        }
+                    }
+                    *destination = sum.to_array();
+                }
+                for (x, value) in destination[end..].iter_mut().enumerate() {
+                    *value = scalar(end + x);
+                }
             }
         });
+    }
+}
+
+fn ratios(prediction: &mut [f64], observed: &[f64]) {
+    let (predictions, tail) = prediction.as_chunks_mut::<LANES>();
+    let (observations, last) = observed.as_chunks::<LANES>();
+    for (prediction, &measurement) in predictions.iter_mut().zip(observations) {
+        let prediction_vec = Float::from_array(*prediction);
+        let measurement = Float::from_array(measurement);
+        let valid = measurement.is_finite() & prediction_vec.simd_gt(Float::splat(0.0));
+        *prediction = valid.select(measurement / prediction_vec.simd_max(Float::splat(1e-200)), Float::splat(0.0)).to_array();
+    }
+    for (prediction, &measurement) in tail.iter_mut().zip(last) {
+        *prediction = if measurement.is_finite() && *prediction > 0.0 { measurement / prediction.max(1e-200) } else { 0.0 };
+    }
+}
+
+fn update_estimate(estimate: &mut [f64], back: &[f64], sensitivity: &[f64], cap: f64) {
+    let (values, tail) = estimate.as_chunks_mut::<LANES>();
+    let (updates, last_updates) = back.as_chunks::<LANES>();
+    let (normalizers, last_normalizers) = sensitivity.as_chunks::<LANES>();
+    for ((value, &update), &normalizer) in values.iter_mut().zip(updates).zip(normalizers) {
+        let current = Float::from_array(*value);
+        let normalizer = Float::from_array(normalizer);
+        let scaled = (current * (Float::from_array(update) / normalizer)).simd_min(Float::splat(cap));
+        *value = normalizer.simd_gt(Float::splat(0.0)).select(scaled, current).to_array();
+    }
+    for ((value, &update), &normalizer) in tail.iter_mut().zip(last_updates).zip(last_normalizers) {
+        if normalizer > 0.0 {
+            *value = (*value * (update / normalizer)).min(cap);
+        }
+    }
+}
+
+struct Context {
+    dx: isize,
+    dy: isize,
+    bands: [f64; 4],
+}
+
+struct DonorSearch<'a> {
+    grid: Grid,
+    samples: &'a SampleReader<'a>,
+    mask: &'a [u8],
+    channels: usize,
+    context: &'a [Context],
+    missing: &'a [(isize, isize, usize)],
+}
+
+impl DonorSearch<'_> {
+    fn score(&self, center: usize) -> f64 {
+        let donor = |dx, dy| self.grid.offset(center, dx, dy).filter(|&i| self.mask[i] == 0);
+        if self.missing.iter().any(|&(dx, dy, _)| donor(dx, dy).is_none()) {
+            return f64::INFINITY;
+        }
+        let mut error = 0.0;
+        for Context { dx, dy, bands } in self.context {
+            let Some(j) = donor(*dx, *dy) else { return f64::INFINITY };
+            for (c, &a) in bands[..self.channels].iter().enumerate() {
+                let b = self.samples.get_f64(j * self.channels + c);
+                if a.is_finite() && b.is_finite() {
+                    error += (a - b).powi(2);
+                } else if a != b && !(a.is_nan() && b.is_nan()) {
+                    return f64::INFINITY;
+                }
+            }
+        }
+        error
+    }
+
+    fn score_block(&self, center: usize) -> [f64; 16] {
+        let offset = |dx, dy| self.grid.offset(center, dx, dy).expect("interior donor patch");
+        let available = |i| Simd::<u8, 16>::from_slice(&self.mask[i..]).simd_eq(Simd::splat(0)).to_bitmask();
+        let mut valid = u64::from(u16::MAX);
+        for &(dx, dy, _) in self.missing {
+            valid &= available(offset(dx, dy));
+        }
+        for Context { dx, dy, .. } in self.context {
+            valid &= available(offset(*dx, *dy));
+        }
+        if valid == 0 {
+            return [f64::INFINITY; 16];
+        }
+        let mut error = Simd::<f64, 16>::splat(0.0);
+        let mut eligible = Mask::<i64, 16>::from_bitmask(valid);
+        for Context { dx, dy, bands } in self.context {
+            let j = offset(*dx, *dy);
+            for (channel, &a) in bands[..self.channels].iter().enumerate() {
+                let b = self.samples.band_f64(j, channel);
+                let reference = Simd::splat(a);
+                if a.is_finite() {
+                    let delta = reference - b;
+                    eligible &= b.is_finite();
+                    error += delta * delta;
+                } else {
+                    eligible &= if a.is_nan() { b.is_nan() } else { reference.simd_eq(b) };
+                }
+            }
+        }
+        eligible.select(error, Simd::splat(f64::INFINITY)).to_array()
     }
 }
 
@@ -127,15 +255,9 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
             grid.convolve(&ratio, &mut sensitivity, &taps, 1);
             for _ in 0..iterations {
                 grid.convolve(&estimate, &mut ratio, &taps, -1);
-                for (prediction, &measurement) in ratio.iter_mut().zip(&observed) {
-                    *prediction = if measurement.is_finite() && *prediction > 0.0 { measurement / prediction.max(1e-200) } else { 0.0 };
-                }
+                ratios(&mut ratio, &observed);
                 grid.convolve(&ratio, &mut back, &taps, 1);
-                for ((value, &update), &normalizer) in estimate.iter_mut().zip(&back).zip(&sensitivity) {
-                    if normalizer > 0.0 {
-                        *value = (*value * (update / normalizer)).min(f64::from(f32::MAX) / scale);
-                    }
-                }
+                update_estimate(&mut estimate, &back, &sensitivity, f64::from(f32::MAX) / scale);
             }
             for (((pixel, &value), measurement), &support) in result.chunks_exact_mut(stride).zip(&estimate).zip(&observed).zip(&sensitivity) {
                 if measurement.is_finite() && support > 0.0 {
@@ -190,7 +312,12 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             for &(dx, dy) in &offsets {
                 if let Some(i) = grid.offset(target, dx, dy) {
                     if known(i) {
-                        context.push((dx, dy, donors.get(&i).copied().unwrap_or(i)));
+                        let pixel = donors.get(&i).copied().unwrap_or(i);
+                        let mut bands = [0.0; 4];
+                        for (c, value) in bands[..channels].iter_mut().enumerate() {
+                            *value = samples.get_f64(pixel * channels + c);
+                        }
+                        context.push(Context { dx, dy, bands });
                     } else {
                         missing.push((dx, dy, i));
                     }
@@ -200,37 +327,35 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
                 return Err(invalid("inpaint requires known pixels next to the hole"));
             }
             let (x, y) = (target % grid.width, target / grid.width);
+            let left = x.saturating_sub(search_radius);
+            let right = x.saturating_add(search_radius + 1).min(grid.width);
+            let top = y.saturating_sub(search_radius);
+            let bottom = y.saturating_add(search_radius + 1).min(grid.height);
+            work += (right - left) * (bottom - top) * offsets.len() * channels;
+            if work > MAX_WORK {
+                return Err(invalid("inpaint exceeds the patch comparison work limit"));
+            }
+            let search = DonorSearch { grid, samples: &samples, mask, channels, context: &context, missing: &missing };
+            let radius = patch_radius as usize;
             let mut best = None;
-            for ny in y.saturating_sub(search_radius)..=(y + search_radius).min(grid.height - 1) {
-                for nx in x.saturating_sub(search_radius)..=(x + search_radius).min(grid.width - 1) {
-                    work += offsets.len() * channels;
-                    if work > MAX_WORK {
-                        return Err(invalid("inpaint exceeds the patch comparison work limit"));
-                    }
-                    let center = ny * grid.width + nx;
-                    let donor = |dx, dy| grid.offset(center, dx, dy).filter(|&i| mask[i] == 0);
-                    if missing.iter().any(|&(dx, dy, _)| donor(dx, dy).is_none()) {
-                        continue;
-                    }
-                    let mut error = 0.0;
-                    for &(dx, dy, i) in &context {
-                        let Some(j) = donor(dx, dy) else {
-                            error = f64::INFINITY;
-                            break;
-                        };
-                        for c in 0..channels {
-                            let a = samples.get_f64(i * channels + c);
-                            let b = samples.get_f64(j * channels + c);
-                            if a.is_finite() && b.is_finite() {
-                                error += (a - b).powi(2);
-                            } else if a != b && !(a.is_nan() && b.is_nan()) {
-                                error = f64::INFINITY;
-                            }
-                        }
-                    }
+            for ny in top..bottom {
+                let base = ny * grid.width;
+                let mut consider = |nx: usize, error: f64| {
                     let distance = x.abs_diff(nx).pow(2) + y.abs_diff(ny).pow(2);
                     if error.is_finite() && best.is_none_or(|(score, near, _)| (error, distance) < (score, near)) {
-                        best = Some((error, distance, center));
+                        best = Some((error, distance, base + nx));
+                    }
+                };
+                let mut nx = left;
+                while nx < right {
+                    if ny >= radius && ny + radius < grid.height && nx >= radius && nx + 16 <= right && nx + 16 <= grid.width - radius {
+                        for (lane, error) in search.score_block(base + nx).into_iter().enumerate() {
+                            consider(nx + lane, error);
+                        }
+                        nx += 16;
+                    } else {
+                        consider(nx, search.score(base + nx));
+                        nx += 1;
                     }
                 }
             }
@@ -246,4 +371,55 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         }
         output(image, image.size(), pixels)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn convolution_matches_scalar_edges_and_preserves_guards() {
+        let taps = [Tap { dx: -3, dy: 1, weight: 0.37 }, Tap { dx: 0, dy: 0, weight: 0.53 }, Tap { dx: 1, dy: -2, weight: 0.1 }];
+        for width in [1, 5, 7, 8, 13, 14, 15, 24, 37, 813] {
+            let height = 15;
+            let grid = Grid { width, height };
+            let count = width * height;
+            let mut source: Vec<_> = (0..count + 2).map(|i| ((i * 769 + 33) % 2801) as f64 / 127.3).collect();
+            source[count / 2] = f64::INFINITY;
+            source[count / 3] = f64::NAN;
+            let source = &source[1..count + 1];
+            for direction in [-1, 1] {
+                let mut result = vec![712.0; count + 2];
+                grid.convolve(source, &mut result[1..count + 1], &taps, direction);
+                for (i, &actual) in result[1..count + 1].iter().enumerate() {
+                    let expected: f64 =
+                        taps.iter().filter_map(|tap| grid.offset(i, tap.dx * direction, tap.dy * direction).map(|j| source[j] * tap.weight)).sum();
+                    assert!(actual.to_bits() == expected.to_bits() || actual.is_nan() && expected.is_nan());
+                }
+                assert_eq!(result[0], 712.0);
+                assert_eq!(result[count + 1], 712.0);
+            }
+        }
+    }
+
+    #[test]
+    fn donor_block_preserves_mask_and_nonfinite_matching() {
+        let grid = Grid { width: 31, height: 4 };
+        let mut values: Vec<_> = (0..grid.width * grid.height).map(|i| (i as f32 / 7.2).to_le_bytes()).collect();
+        values[33] = f32::NAN.to_le_bytes();
+        values[41] = f32::INFINITY.to_le_bytes();
+        let image = Image::from_float_bytes(grid.width as u32, grid.height as u32, values.into_flattened()).unwrap();
+        let samples = SampleReader::new(&image).unwrap();
+        let mut mask = vec![0; grid.width * grid.height];
+        mask[70] = 1;
+        let missing = [(0, 1, 0)];
+        for bands in [[5.7, 0.0, 0.0, 0.0], [f64::NAN, 0.0, 0.0, 0.0]] {
+            let context = [Context { dx: -1, dy: 0, bands }, Context { dx: 2, dy: 0, bands: [3.7, 0.0, 0.0, 0.0] }];
+            let search = DonorSearch { grid, samples: &samples, mask: &mask, channels: 1, context: &context, missing: &missing };
+            let center = grid.width + 3;
+            for (lane, actual) in search.score_block(center).into_iter().enumerate() {
+                assert_eq!(actual.to_bits(), search.score(center + lane).to_bits());
+            }
+        }
+    }
 }

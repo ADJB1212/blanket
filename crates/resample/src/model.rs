@@ -1,5 +1,8 @@
 //! Aspect-preserving resampling directly into a planar model tensor.
 
+use std::simd::num::SimdFloat;
+use std::simd::{Simd, ToBytes, simd_swizzle};
+
 use blanket_core::samples::{SampleReader, export_divisor};
 use blanket_core::{Image, PixelMode};
 use blanket_kernels::parallel::chunks_mut_above;
@@ -69,34 +72,28 @@ pub(super) fn _letterbox_tensor<'py>(
             let x_axis = Axis::new(source_size.0, fitted.0, method);
             let y_axis = Axis::new(source_size.1, fitted.1, method);
             for (channel, plane) in output.chunks_exact_mut(width * height * 4).enumerate() {
-                let standardize = |value: f32| ((value - mean[channel]) / std[channel]).to_ne_bytes();
+                let normalization = Normalization { divisor, mean: mean[channel], std: std[channel] };
                 let destination = Plane { width, content: (left, top, right, bottom), x_axis: &x_axis, y_axis: &y_axis };
-                let store = |value| standardize(value / divisor);
-                let pad = standardize(fill[channel]);
-                if let Some((mode, entries)) = palette {
+                let pad = ((fill[channel] - mean[channel]) / std[channel]).to_ne_bytes();
+                let palette = palette.map(|(mode, entries)| {
                     let stride = mode.channels();
-                    let table: [f32; 256] = std::array::from_fn(|i| {
+                    std::array::from_fn(|i| {
                         let base = i * stride;
                         let entry = |c| entries.get(base + c).copied().map_or(0.0, f32::from);
                         if count == 1 { luma(entry(0), entry(1), entry(2)) } else { entry(channel) }
-                    });
-                    destination.write(plane, source_size.0 as usize, pad, |i| table[source.bytes()[i * source_channels] as usize], store);
-                } else if image.raw_bytes_per_pixel() == source_channels && source_mode != PixelMode::One && (gray || count == 3) {
-                    let band = if gray { 0 } else { channel };
-                    destination.write(plane, source_size.0 as usize, pad, |i| f32::from(source.bytes()[i * source_channels + band]), store);
+                    })
+                });
+                let color = if let Some(table) = &palette {
+                    Color::Palette(table)
+                } else if gray {
+                    Color::Band(0)
+                } else if count == 1 {
+                    Color::Luma
                 } else {
-                    let read = |i| {
-                        let index = i * source_channels;
-                        if gray {
-                            source.get(index)
-                        } else if count == 1 {
-                            luma(source.get(index), source.get(index + 1), source.get(index + 2))
-                        } else {
-                            source.get(index + channel)
-                        }
-                    };
-                    destination.write(plane, source_size.0 as usize, pad, read, store);
-                }
+                    Color::Band(channel)
+                };
+                let samples = ModelSamples { source: &source, color, channels: source_channels, width: source_size.0 as usize };
+                destination.write(plane, pad, samples, normalization);
             }
         });
         Ok(())
@@ -108,6 +105,96 @@ fn luma(r: f32, g: f32, b: f32) -> f32 {
     0.299 * r + 0.587 * g + 0.114 * b
 }
 
+fn common_stride(columns: &[(usize, &[f32]); 4]) -> usize {
+    let step = columns[1].0 - columns[0].0;
+    if !(1..=4).contains(&step) {
+        return 0;
+    }
+    if columns.iter().enumerate().all(|(i, &(start, weights))| start == columns[0].0 + i * step && weights == columns[0].1) { step } else { 0 }
+}
+
+fn horizontal_four<const STEP: usize>(source: &[f32], weights: &[f32]) -> [f32; 4] {
+    let mut sum = Simd::<f32, 4>::splat(0.0);
+    for (tap, &weight) in weights.iter().enumerate() {
+        if weight != 0.0 {
+            let input = Simd::<f32, 16>::from_slice(&source[tap..]);
+            let values = match STEP {
+                1 => simd_swizzle!(input, [0, 1, 2, 3]),
+                2 => simd_swizzle!(input, [0, 2, 4, 6]),
+                3 => simd_swizzle!(input, [0, 3, 6, 9]),
+                4 => simd_swizzle!(input, [0, 4, 8, 12]),
+                _ => unreachable!("validated horizontal stride"),
+            };
+            sum += values * Simd::splat(weight);
+        }
+    }
+    sum.to_array()
+}
+
+fn horizontal_scalar(row: &[f32], weights: &[f32]) -> f32 {
+    let mut sum = 0.0;
+    for (&sample, &weight) in row.iter().zip(weights) {
+        if weight != 0.0 {
+            sum += sample * weight;
+        }
+    }
+    sum
+}
+
+const LANES: usize = 16;
+type Samples = Simd<f32, LANES>;
+
+enum Color<'a> {
+    Band(usize),
+    Luma,
+    Palette(&'a [f32; 256]),
+}
+
+struct ModelSamples<'a> {
+    source: &'a SampleReader<'a>,
+    color: Color<'a>,
+    channels: usize,
+    width: usize,
+}
+
+impl ModelSamples<'_> {
+    fn read(&self, pixel: usize) -> f32 {
+        let index = pixel * self.channels;
+        match self.color {
+            Color::Band(channel) => self.source.get(index + channel),
+            Color::Luma => luma(self.source.get(index), self.source.get(index + 1), self.source.get(index + 2)),
+            Color::Palette(table) => table[self.source.bytes()[index] as usize],
+        }
+    }
+
+    fn block(&self, pixel: usize) -> Samples {
+        let band = |channel| self.source.band(pixel, channel);
+        match self.color {
+            Color::Band(channel) => band(channel),
+            Color::Luma => band(0) * Simd::splat(0.299) + band(1) * Simd::splat(0.587) + band(2) * Simd::splat(0.114),
+            Color::Palette(table) => Simd::gather_or_default(table, band(0).cast()),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Normalization {
+    divisor: f32,
+    mean: f32,
+    std: f32,
+}
+
+impl Normalization {
+    fn sample(self, value: f32) -> [u8; 4] {
+        ((value / self.divisor - self.mean) / self.std).to_ne_bytes()
+    }
+
+    fn block(self, values: Samples, output: &mut [[u8; 4]; LANES]) {
+        let standardized = (values / Simd::splat(self.divisor) - Simd::splat(self.mean)) / Simd::splat(self.std);
+        output.as_flattened_mut().copy_from_slice(&standardized.to_ne_bytes().to_array());
+    }
+}
+
 struct Plane<'a> {
     width: usize,
     content: Box,
@@ -116,20 +203,32 @@ struct Plane<'a> {
 }
 
 impl Plane<'_> {
-    fn write(&self, plane: &mut [u8], input_width: usize, pad: [u8; 4], read: impl Fn(usize) -> f32 + Sync, store: impl Fn(f32) -> [u8; 4] + Sync) {
+    fn write(&self, plane: &mut [u8], pad: [u8; 4], samples: ModelSamples<'_>, normalization: Normalization) {
         let [left, top, right, bottom] = <[u32; 4]>::from(self.content).map(|n| n as usize);
         let stride = self.width * 4;
         plane[..top * stride].as_chunks_mut::<4>().0.fill(pad);
         plane[bottom * stride..].as_chunks_mut::<4>().0.fill(pad);
         let content = &mut plane[top * stride..bottom * stride];
         if matches!((self.x_axis, self.y_axis), (Axis::Nearest { .. }, Axis::Nearest { .. })) {
+            let identity_x = samples.width == right - left;
             chunks_mut_above(content, stride, 64 * 1024, |row, output| {
                 let output = output.as_chunks_mut::<4>().0;
                 output[..left].fill(pad);
                 output[right..].fill(pad);
-                let base = self.y_axis.at(row as u32).0 * input_width;
-                for (column, dst) in output[left..right].iter_mut().enumerate() {
-                    *dst = store(read(base + self.x_axis.at(column as u32).0));
+                let base = self.y_axis.at(row as u32).0 * samples.width;
+                let (blocks, tail) = output[left..right].as_chunks_mut::<LANES>();
+                for (block, dst) in blocks.iter_mut().enumerate() {
+                    let column = block * LANES;
+                    let values = if identity_x {
+                        samples.block(base + column)
+                    } else {
+                        Samples::from_array(std::array::from_fn(|i| samples.read(base + self.x_axis.at((column + i) as u32).0)))
+                    };
+                    normalization.block(values, dst);
+                }
+                for (offset, dst) in tail.iter_mut().enumerate() {
+                    let column = blocks.len() * LANES + offset;
+                    *dst = normalization.sample(samples.read(base + self.x_axis.at(column as u32).0));
                 }
             });
             return;
@@ -155,20 +254,61 @@ impl Plane<'_> {
                 for (column, weights) in horizontal[..cols].iter_mut().enumerate() {
                     *weights = self.x_axis.at((x + column) as u32);
                 }
+                let source_start = horizontal[0].0;
+                let (last_column, last_weights) = horizontal[cols - 1];
+                let span = last_column + last_weights.len() - source_start;
+                let mut decoded = [0.0; 1024];
+                let (groups, _) = horizontal[..cols].as_chunks::<4>();
+                let mut strides = [0; COLS / 4];
+                if span + 15 <= decoded.len() {
+                    for (stride, columns) in strides.iter_mut().zip(groups) {
+                        *stride = common_stride(columns);
+                    }
+                }
                 let mut accumulated = [[0.0; COLS]; ROWS];
                 for sy in vertical[0].0..last + tail.len() {
                     let mut intermediate = [0.0; COLS];
-                    let base = sy * input_width;
-                    for (value, &(start, weights)) in intermediate[..cols].iter_mut().zip(&horizontal) {
-                        for (offset, &weight) in weights.iter().enumerate() {
-                            if weight != 0.0 {
-                                *value += read(base + start + offset) * weight;
+                    let base = sy * samples.width;
+                    if let Some(row) = decoded.get_mut(..span) {
+                        let (blocks, tail) = row.as_chunks_mut::<LANES>();
+                        for (i, block) in blocks.iter_mut().enumerate() {
+                            *block = samples.block(base + source_start + i * LANES).to_array();
+                        }
+                        for (i, value) in tail.iter_mut().enumerate() {
+                            *value = samples.read(base + source_start + blocks.len() * LANES + i);
+                        }
+                        let (blocks, tail) = intermediate[..cols].as_chunks_mut::<4>();
+                        for ((dst, columns), &step) in blocks.iter_mut().zip(groups).zip(&strides) {
+                            let (start, weights) = columns[0];
+                            let source = &decoded[start - source_start..];
+                            *dst = match step {
+                                1 => horizontal_four::<1>(source, weights),
+                                2 => horizontal_four::<2>(source, weights),
+                                3 => horizontal_four::<3>(source, weights),
+                                4 => horizontal_four::<4>(source, weights),
+                                _ => columns.map(|(start, weights)| horizontal_scalar(&decoded[start - source_start..], weights)),
+                            };
+                        }
+                        for (value, &(start, weights)) in tail.iter_mut().zip(&horizontal[groups.len() * 4..]) {
+                            *value = horizontal_scalar(&decoded[start - source_start..], weights);
+                        }
+                    } else {
+                        for (value, &(start, weights)) in intermediate[..cols].iter_mut().zip(&horizontal) {
+                            for (offset, &weight) in weights.iter().enumerate() {
+                                if weight != 0.0 {
+                                    *value += samples.read(base + start + offset) * weight;
+                                }
                             }
                         }
                     }
                     for (values, &(start, weights)) in accumulated.iter_mut().zip(&vertical[..rows]) {
                         if let Some(&weight) = sy.checked_sub(start).and_then(|i| weights.get(i)).filter(|&&w| w != 0.0) {
-                            for (value, intermediate) in values[..cols].iter_mut().zip(&intermediate) {
+                            let (blocks, tail) = values[..cols].as_chunks_mut::<LANES>();
+                            let (source_blocks, source_tail) = intermediate[..cols].as_chunks::<LANES>();
+                            for (dst, &src) in blocks.iter_mut().zip(source_blocks) {
+                                *dst = (Samples::from_array(*dst) + Samples::from_array(src) * Simd::splat(weight)).to_array();
+                            }
+                            for (value, intermediate) in tail.iter_mut().zip(source_tail) {
                                 *value += intermediate * weight;
                             }
                         }
@@ -176,8 +316,13 @@ impl Plane<'_> {
                 }
                 for (destination, values) in output.chunks_exact_mut(stride).zip(&accumulated) {
                     let start = (left + x) * 4;
-                    for (dst, &value) in destination[start..start + cols * 4].as_chunks_mut::<4>().0.iter_mut().zip(values) {
-                        *dst = store(value);
+                    let (blocks, tail) = destination[start..start + cols * 4].as_chunks_mut::<4>().0.as_chunks_mut::<LANES>();
+                    let (source_blocks, source_tail) = values[..cols].as_chunks::<LANES>();
+                    for (dst, &src) in blocks.iter_mut().zip(source_blocks) {
+                        normalization.block(Samples::from_array(src), dst);
+                    }
+                    for (dst, &value) in tail.iter_mut().zip(source_tail) {
+                        *dst = normalization.sample(value);
                     }
                 }
             }
@@ -219,5 +364,34 @@ impl Axis {
             }
             Self::Filtered(weights) => weights.get(index as usize),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compare<const STEP: usize>() {
+        let mut source: Vec<_> = (0..73).map(|i| ((i * 13) % 23) as f32 / 7.0).collect();
+        source[9] = f32::NAN;
+        source[17] = f32::INFINITY;
+        for offset in [0, 1, 2, 5, 9] {
+            for len in 1..13 {
+                let weights: Vec<_> = (0..len).map(|i| if i % 3 == 0 { 0.0 } else { (i as f32 - 3.0) / 13.0 }).collect();
+                let actual = horizontal_four::<STEP>(&source[offset..], &weights);
+                for (lane, value) in actual.into_iter().enumerate() {
+                    let expected = horizontal_scalar(&source[offset + lane * STEP..], &weights);
+                    assert!(value.to_bits() == expected.to_bits() || value.is_nan() && expected.is_nan());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn horizontal_repeated_phases_keep_scalar_order_and_skip_zero_weights() {
+        compare::<1>();
+        compare::<2>();
+        compare::<3>();
+        compare::<4>();
     }
 }

@@ -1,12 +1,15 @@
 //! Sample access shared by processing and export kernels.
 
 use std::borrow::Cow;
-use std::simd::{Simd, ToBytes};
+use std::simd::cmp::SimdPartialEq;
+use std::simd::num::{SimdFloat, SimdInt, SimdUint};
+use std::simd::{Select, Simd, ToBytes};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use zerocopy::FromBytes;
 
+use crate::pixels::{load, load_sample_bytes, load_word_bytes};
 use crate::raster::{Image, PixelMode};
 
 /// Borrow the packed samples of an image for random access in export units.
@@ -39,6 +42,64 @@ impl<'a> SampleReader<'a> {
         }
     }
 
+    /// Load one band from sixteen consecutive packed pixels.
+    #[inline]
+    pub fn band(&self, pixel: usize, channel: usize) -> Simd<f32, 16> {
+        let channels = self.mode.channels();
+        let source = &self.source[pixel * channels * self.bytes..];
+        match self.bytes {
+            1 => {
+                let mut values = match channels {
+                    1 => load::<1>(source)[channel],
+                    2 => load::<2>(source)[channel],
+                    3 => load::<3>(source)[channel],
+                    4 => load::<4>(source)[channel],
+                    _ => unreachable!("validated channel count"),
+                };
+                if self.mode == PixelMode::One {
+                    values = values.simd_ne(Simd::splat(0)).select(Simd::splat(255), Simd::splat(0));
+                } else if self.mode == PixelMode::Lab && channel != 0 {
+                    values ^= Simd::splat(128);
+                }
+                values.cast()
+            }
+            2 => {
+                let mut values = match channels {
+                    1 => load_sample_bytes::<1>(source)[channel],
+                    3 => load_sample_bytes::<3>(source)[channel],
+                    4 => load_sample_bytes::<4>(source)[channel],
+                    _ => unreachable!("validated high-depth channel count"),
+                };
+                if self.mode.is_big_endian() {
+                    values = (values << 8) | (values >> 8);
+                }
+                values.cast()
+            }
+            _ if self.mode == PixelMode::I => self.signed_words(pixel).cast(),
+            _ => {
+                let words = match channels {
+                    1 => Simd::from_ne_bytes(Simd::<u8, 64>::from_slice(source)),
+                    3 => load_word_bytes::<3>(source)[channel],
+                    4 => load_word_bytes::<4>(source)[channel],
+                    _ => unreachable!("validated float channel count"),
+                };
+                let words = if cfg!(target_endian = "big") { swap_word_bytes(words) } else { words };
+                Simd::from_bits(words)
+            }
+        }
+    }
+
+    /// Load a band as f64, preserving all signed integer bits.
+    #[inline]
+    pub fn band_f64(&self, pixel: usize, channel: usize) -> Simd<f64, 16> {
+        if self.mode == PixelMode::I { self.signed_words(pixel).cast() } else { self.band(pixel, channel).cast() }
+    }
+
+    #[inline]
+    fn signed_words(&self, pixel: usize) -> Simd<i32, 16> {
+        Simd::from_le_bytes(Simd::<u8, 64>::from_slice(&self.source[pixel * 4..]))
+    }
+
     #[inline]
     pub fn get(&self, index: usize) -> f32 {
         let start = index * self.bytes;
@@ -67,6 +128,11 @@ impl<'a> SampleReader<'a> {
             }
         }
     }
+}
+
+#[inline]
+fn swap_word_bytes(value: Simd<u32, 16>) -> Simd<u32, 16> {
+    (value << 24) | ((value & Simd::splat(0xff00)) << 8) | ((value >> 8) & Simd::splat(0xff00)) | (value >> 24)
 }
 
 /// Return the divisor for normalized unsigned export samples.
@@ -200,6 +266,54 @@ pub fn with_output(image: &Image, initialize: Option<&[u16]>, process: impl FnOn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_bands_match_scalar_samples_at_unaligned_positions() {
+        for (mode, depth) in [
+            (PixelMode::One, 8),
+            (PixelMode::Lab, 8),
+            (PixelMode::La, 8),
+            (PixelMode::Rgb, 8),
+            (PixelMode::Rgba, 8),
+            (PixelMode::I16B, 16),
+            (PixelMode::Rgb, 10),
+            (PixelMode::Rgba, 12),
+            (PixelMode::I, 32),
+            (PixelMode::F, 32),
+            (PixelMode::RgbF, 32),
+            (PixelMode::RgbaF, 32),
+        ] {
+            let channels = mode.channels();
+            let mut raw = Vec::new();
+            for i in 0..43 * channels {
+                match (mode, depth) {
+                    (PixelMode::One, _) => raw.push(if i % 3 == 0 { 255 } else { 0 }),
+                    (_, 8) => raw.push((i * 91) as u8),
+                    (PixelMode::I16B, _) => raw.extend_from_slice(&((i * 311) as u16).to_be_bytes()),
+                    (PixelMode::I, _) => raw.extend_from_slice(&(1_400_000_001 - i as i32).to_le_bytes()),
+                    (_, 32) => {
+                        raw.extend_from_slice(&[f32::NAN, f32::NEG_INFINITY, -0.0, 37.123, f32::INFINITY, i as f32 / 7.13][i % 6].to_le_bytes())
+                    }
+                    (_, _) => raw.extend_from_slice(&(((i * 711) % (1 << depth)) as u16).to_le_bytes()),
+                }
+            }
+            let image = Image::from_raw_bytes(43, 1, mode, raw, depth).unwrap();
+            let samples = SampleReader::new(&image).unwrap();
+            for start in [0, 1, 2, 7, 11, 16, 27] {
+                for channel in 0..channels {
+                    let block = samples.band(start, channel);
+                    let wide = samples.band_f64(start, channel);
+                    for lane in 0..16 {
+                        let i = (start + lane) * channels + channel;
+                        let expected = samples.get(i);
+                        let expected_wide = samples.get_f64(i);
+                        assert!(block[lane].to_bits() == expected.to_bits() || block[lane].is_nan() && expected.is_nan());
+                        assert!(wide[lane].to_bits() == expected_wide.to_bits() || wide[lane].is_nan() && expected_wide.is_nan());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn output_storage_preserves_endianness_and_independence() {

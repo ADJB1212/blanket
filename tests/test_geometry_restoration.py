@@ -93,6 +93,23 @@ def test_trim_alpha_depth_palette_and_opaque_inputs():
     assert ImageOps.trim_alpha(Image.new("RGBA", (3, 2)))[0] is None
 
 
+def test_trim_vector_blocks_find_interior_extrema_and_keep_fractional_thresholds():
+    rgb = np.full((9, 37, 3), 23, dtype=np.uint8)
+    rgb[1, 16, 0] = 25
+    rgb[4, 2, 1] = 25
+    rgb[7, 35, 2] = 25
+    rgb[8, 36, 0] = 24
+    image = Image.fromarray(rgb)
+    assert ImageOps.trim_border(image, tolerance=1.5)[0] == (2, 1, 36, 8)
+    rgba = np.zeros((6, 35, 4), dtype=np.float32)
+    rgba[0, 0, 3] = np.inf
+    rgba[1, 16, 3] = np.nan
+    rgba[1, 17, 3] = 0.5
+    rgba[2, 15, 3] = 0.75
+    rgba[4, 34, 3] = 1.0
+    assert ImageOps.trim_alpha(Image.fromarray(rgba, mode="RGBA;F"), threshold=0.5)[0] == (15, 2, 35, 5)
+
+
 @pytest.mark.parametrize("angle", [-9, 0, 7.5])
 def test_deskew_estimates_correction_for_text_rows(angle):
     image = Image.new("L", (180, 120), 255)
@@ -157,6 +174,15 @@ def test_homography_can_fit_a_zero_final_coefficient():
     np.testing.assert_allclose(fit.transform_points([(2, 1)]), [(0.5, 0.5)], atol=1e-10)
 
 
+def test_homography_point_batches_preserve_scalar_order_and_errors():
+    fit = ImageOps.Homography((1, 0.5, 3, -0.25, 1, 7, 0.05, 0, 1), (), 0.0)
+    points = [(i * 1.375, (i % 13) * 3.17) for i in range(71)]
+    expected = [fit.transform_points([point])[0] for point in points]
+    assert fit.transform_points(iter(points)) == expected
+    with pytest.raises(ValueError, match="nonfinite"):
+        fit.transform_points([*points, (-20, 0)])
+
+
 def test_automatic_homography_and_stitch_overlapping_images():
     rng = Random(43)
     scene = Image.new("L", (160, 105), 12)
@@ -195,3 +221,19 @@ def test_stitch_projective_warp_preserves_float_sample_units():
     assert panorama.getpixel((0, 2)) == 100.0
     assert panorama.getpixel((4, 2)) == 0.0
     assert panorama.getpixel((6, 2)) == 22.0
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_stitch_integer_translation_matches_general_warp_including_tails(mode):
+    y, x = np.indices((15, 31))
+    a = ((y * 7 + x * 37) % 256).astype(np.uint8)
+    b = ((y * 9 + x * 13) % 256).astype(np.uint8)
+    if mode == "RGB":
+        a = np.stack((a, 255 - a, a // 2), axis=-1)
+        b = np.stack((b, b // 3, 255 - b), axis=-1)
+    transform = (1, 0, -7, 0, 1, 3, 0, 0, 1)
+    actual = ImageOps.stitch(Image.fromarray(a), Image.fromarray(b), homography=transform, feather=3.5)
+    wide_mode = "RGB" if mode == "RGB" else "I;16"
+    expected = ImageOps.stitch(Image.fromarray(a.astype(np.uint16), mode=wide_mode), Image.fromarray(b.astype(np.uint16), mode=wide_mode), homography=transform, feather=3.5)
+    assert actual.size == expected.size == (38, 18)
+    assert actual.get_flattened_data() == expected.get_flattened_data()

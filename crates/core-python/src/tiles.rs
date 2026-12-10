@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::simd::num::SimdFloat;
+use std::simd::{Simd, ToBytes};
 
 use blanket_core::Image;
 use blanket_core::samples::{SampleReader, export_divisor};
@@ -98,10 +100,21 @@ pub(crate) fn _tile_export<'py>(
                 let pad = standardize(fill);
                 let output = output.as_chunks_mut::<4>().0;
                 if let Some(sy) = y.source(tile / x.count, local_y) {
-                    for (local_x, dst) in output.iter_mut().enumerate() {
-                        *dst = x
-                            .source(tile % x.count, local_x)
-                            .map_or(pad, |sx| standardize(samples.get((sy * x.length + sx) * channels + channel) / divisor));
+                    let origin = ((tile % x.count) * x.step) as i64 - x.halo as i64;
+                    let start = (-origin).clamp(0, x.tile as i64) as usize;
+                    let end = (x.length as i64 - origin).clamp(start as i64, x.tile as i64) as usize;
+                    output[..start].fill(pad);
+                    output[end..].fill(pad);
+                    let source_pixel = sy * x.length + (origin + start as i64).max(0) as usize;
+                    let (blocks, tail) = output[start..end].as_chunks_mut::<16>();
+                    for (block, dst) in blocks.iter_mut().enumerate() {
+                        let values = samples.band(source_pixel + block * 16, channel);
+                        let scaled = (values / Simd::splat(divisor) - Simd::splat(mean[channel])) / Simd::splat(std[channel]);
+                        *dst = scaled.to_ne_bytes().to_array().as_chunks::<4>().0.try_into().unwrap();
+                    }
+                    for (i, dst) in tail.iter_mut().enumerate() {
+                        let sample = (source_pixel + blocks.len() * 16 + i) * channels + channel;
+                        *dst = standardize(samples.get(sample) / divisor);
                     }
                 } else {
                     output.fill(pad);
@@ -143,22 +156,53 @@ pub(crate) fn _tile_stitch<'py>(
             chunks_mut(output, x.length * 4, |row, output| {
                 let channel = row / y.length;
                 let py = row % y.length;
-                for (px, dst) in output.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let y_tiles = y.covering(py);
+                let byte_offset = |tx, ty, local_x, local_y| {
+                    let tile = ty * x.count + tx;
+                    (((tile * channels + channel) * height + local_y + offset_y) * width + local_x + offset_x) * 4
+                };
+                let scalar = |px| {
                     let mut sum = 0.0;
                     let mut total = 0.0;
-                    for ty in y.covering(py) {
+                    for ty in y_tiles.clone() {
                         let local_y = py - ty * y.step;
                         for tx in x.covering(px) {
                             let local_x = px - tx * x.step;
                             let weight = wy[local_y] * wx[local_x];
-                            let tile = ty * x.count + tx;
-                            let index = (((tile * channels + channel) * height + local_y + offset_y) * width + local_x + offset_x) * 4;
+                            let index = byte_offset(tx, ty, local_x, local_y);
                             let bytes = source[index..index + 4].try_into().expect("four-byte prediction");
                             sum += f64::from(f32::from_ne_bytes(bytes)) * weight;
                             total += weight;
                         }
                     }
-                    *dst = ((sum / total) as f32).to_ne_bytes();
+                    ((sum / total) as f32).to_ne_bytes()
+                };
+                let (blocks, tail) = output.as_chunks_mut::<16>();
+                for (block, dst) in blocks.iter_mut().enumerate() {
+                    let px = block * 4;
+                    let x_tiles = x.covering(px);
+                    if x_tiles != x.covering(px + 3) {
+                        let values: [[u8; 4]; 4] = std::array::from_fn(|i| scalar(px + i));
+                        dst.copy_from_slice(values.as_flattened());
+                        continue;
+                    }
+                    let mut sum = Simd::<f64, 4>::splat(0.0);
+                    let mut total = sum;
+                    for ty in y_tiles.clone() {
+                        let local_y = py - ty * y.step;
+                        for tx in x_tiles.clone() {
+                            let local_x = px - tx * x.step;
+                            let weight = Simd::splat(wy[local_y]) * Simd::from_slice(&wx[local_x..]);
+                            let index = byte_offset(tx, ty, local_x, local_y);
+                            let values = Simd::<f32, 4>::from_ne_bytes(Simd::from_slice(&source[index..])).cast::<f64>();
+                            sum += values * weight;
+                            total += weight;
+                        }
+                    }
+                    *dst = (sum / total).cast::<f32>().to_ne_bytes().to_array();
+                }
+                for (i, dst) in tail.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *dst = scalar(blocks.len() * 4 + i);
                 }
             });
             Ok(())

@@ -83,6 +83,17 @@ def test_replay_encloses_boxes_after_all_affines_and_can_erase_mask_labels():
     assert source.getpixel((5, 5)) == 7
 
 
+def test_replay_keypoint_blocks_match_scalar_composition_and_tail():
+    source = Image.new("L", (39, 33))
+    steps = [ImageBatch.RandomResizedCrop((31, 27), scale=(0.4, 0.7)), ImageBatch.RandomAffine((27, 27), scale=(0.7, 0.9), shear=12), ImageBatch.RandomResizedCrop((61, 17), scale=(0.6, 0.9))]
+    _, replay = ImageBatch.Pipeline(steps, seed=42).apply_with_replay(source)
+    points = [(i * 0.17 - 5, i * 3.13 % 20) for i in range(131)]
+    expected = [replay.transform_keypoints([point])[0] for point in points]
+    assert replay.transform_keypoints(iter(points)) == expected
+    boxes = [(x, y, x + 5, y + 3) for x, y in points]
+    assert replay.transform_boxes(boxes) == [replay.transform_boxes([box])[0] for box in boxes]
+
+
 def test_replay_rejects_unrecorded_steps_and_handles_empty_pipeline():
     source = Image.new("L", (2, 3))
     pipeline = ImageBatch.Pipeline([ImageOps.flip])

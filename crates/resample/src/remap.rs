@@ -1,6 +1,12 @@
+use std::ops::Range;
+use std::simd::num::{SimdFloat, SimdUint};
+use std::simd::{Simd, StdFloat};
+
 use blanket_core::buffers::{buffer, output};
+use blanket_core::pixels::{load, store};
 use blanket_core::{Image, PixelMode};
 use blanket_kernels::parallel::chunks_mut;
+use blanket_kernels::projective::Projection;
 use blanket_resample_kernels::remap::{Accumulator, lens_map};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -217,6 +223,46 @@ fn projected(matrix: [f64; 9], x: f64, y: f64) -> (f64, f64) {
     ((a * x + b * y + c) / w, (d * x + e * y + f) / w)
 }
 
+struct ProjectedRaster {
+    width: usize,
+    origin: (f64, f64),
+    matrix: [f64; 9],
+    projection: Projection,
+}
+
+impl ProjectedRaster {
+    fn new(width: u32, origin: (f64, f64), matrix: [f64; 9]) -> Self {
+        Self { width: width as usize, origin, matrix, projection: Projection::from(matrix) }
+    }
+
+    fn points(&self, start: usize, destination: &mut [u8], stride: usize, mut sample: impl FnMut((f64, f64), (f64, f64), &mut [u8])) {
+        let positions = |index| ((index % self.width) as f64 + self.origin.0 + 0.5, (index / self.width) as f64 + self.origin.1 + 0.5);
+        let end = destination.len() / (stride * 4) * stride * 4;
+        for (i, pixels) in destination[..end].chunks_exact_mut(stride * 4).enumerate() {
+            let index = start + i * 4;
+            let column = index % self.width;
+            let row = index / self.width;
+            let (x, y) = if column + 4 <= self.width {
+                (
+                    Simd::from_array([0.0, 1.0, 2.0, 3.0]) + Simd::splat(column as f64) + Simd::splat(self.origin.0) + Simd::splat(0.5),
+                    Simd::splat(row as f64 + self.origin.1 + 0.5),
+                )
+            } else {
+                let points: [(f64, f64); 4] = std::array::from_fn(|lane| positions(index + lane));
+                (Simd::from_array(points.map(|p| p.0)), Simd::from_array(points.map(|p| p.1)))
+            };
+            let (u, v) = self.projection.project(x, y);
+            for (lane, pixel) in pixels.chunks_exact_mut(stride).enumerate() {
+                sample((x[lane], y[lane]), (u[lane], v[lane]), pixel);
+            }
+        }
+        for (i, pixel) in destination[end..].chunks_exact_mut(stride).enumerate() {
+            let (x, y) = positions(start + end / stride + i);
+            sample((x, y), projected(self.matrix, x, y), pixel);
+        }
+    }
+}
+
 fn check_projection(size: (u32, u32), matrix: [f64; 9]) -> PyResult<()> {
     if size.0 == 0 || size.1 == 0 || u64::from(size.0) * u64::from(size.1) > 67_108_864 || matrix.iter().any(|v| !v.is_finite()) {
         return Err(PyValueError::new_err("projective warp requires finite coefficients and a positive canvas of at most 67108864 pixels"));
@@ -230,14 +276,10 @@ pub(crate) fn ops_projective_warp(py: Python<'_>, image: &Image, size: (u32, u32
     let sampler = sampler(image, method, Border::Constant, &fill)?;
     let stride = image.raw_bytes_per_pixel();
     let mut pixels = buffer(size, stride)?;
+    let raster = ProjectedRaster::new(size.0, (0.0, 0.0), matrix);
     py.detach(|| {
         chunks_mut(&mut pixels, stride * 4096, |chunk, destination| {
-            for (i, pixel) in destination.chunks_exact_mut(stride).enumerate() {
-                let index = chunk * 4096 + i;
-                let (x, y) = ((index % size.0 as usize) as f64 + 0.5, (index / size.0 as usize) as f64 + 0.5);
-                let (x, y) = projected(matrix, x, y);
-                sampler.sample(x, y, method, true, pixel);
-            }
+            raster.points(chunk * 4096, destination, stride, |_, (x, y), pixel| sampler.sample(x, y, method, true, pixel));
         });
         output(image, size, pixels)
     })
@@ -245,6 +287,74 @@ pub(crate) fn ops_projective_warp(py: Python<'_>, image: &Image, size: (u32, u32
 
 fn edge_distance(sampler: &Sampler<'_>, x: f64, y: f64) -> f64 {
     x.min(y).min(sampler.width as f64 - x).min(sampler.height as f64 - y)
+}
+
+fn placed_row<'a>(image: &Sampler<'a>, width: usize, x: i64, y: i64) -> Option<(Range<usize>, &'a [u8])> {
+    if !(0..image.height as i64).contains(&y) {
+        return None;
+    }
+    let first = (-x).clamp(0, width as i64) as usize;
+    let last = (image.width as i64 - x).clamp(first as i64, width as i64) as usize;
+    if first == last {
+        return None;
+    }
+    let offset = (y as usize * image.width + (first as i64 + x) as usize) * image.channels;
+    Some((first..last, &image.source[offset..offset + (last - first) * image.channels]))
+}
+
+fn stitch_translated<const C: usize>(
+    destination: &mut [u8], width: usize, reference: &Sampler<'_>, moving: &Sampler<'_>, origin: (i64, i64), offset: (i64, i64), feather: f64,
+) {
+    let position = |x: usize, shift: i64| (x as i64 + shift) as f64 + 0.5;
+    chunks_mut(destination, width * C, |row, output| {
+        let ay = origin.1 + row as i64;
+        let by = ay + offset.1;
+        let ax = origin.0;
+        let bx = ax + offset.0;
+        let first = placed_row(reference, width, ax, ay);
+        let second = placed_row(moving, width, bx, by);
+        if let Some((range, source)) = &first {
+            output[range.start * C..range.end * C].copy_from_slice(source);
+        }
+        if let Some((range, source)) = &second {
+            output[range.start * C..range.end * C].copy_from_slice(source);
+        }
+        let (Some((ar, first)), Some((br, second))) = (first, second) else { return };
+        let left = ar.start.max(br.start);
+        let right = ar.end.min(br.end);
+        if left >= right {
+            return;
+        }
+        let end = left + (right - left) / 16 * 16;
+        let ay = ay as f64 + 0.5;
+        let by = by as f64 + 0.5;
+        let weights = |x: Simd<f64, 16>, y: f64, image: &Sampler<'_>| {
+            x.simd_min(Simd::splat(image.width as f64) - x)
+                .simd_min(Simd::splat(y.min(image.height as f64 - y)))
+                .simd_max(Simd::splat(0.5))
+                .simd_min(Simd::splat(feather))
+        };
+        let offsets = Simd::from_array(std::array::from_fn(|i| i as f64));
+        for (i, dst) in output[left * C..end * C].chunks_exact_mut(16 * C).enumerate() {
+            let x = left + i * 16;
+            let wa = weights(Simd::splat(position(x, ax)) + offsets, ay, reference);
+            let wb = weights(Simd::splat(position(x, bx)) + offsets, by, moving);
+            let a = load::<C>(&first[(x - ar.start) * C..]);
+            let b = load::<C>(&second[(x - br.start) * C..]);
+            let values = std::array::from_fn(|channel| ((a[channel].cast::<f64>() * wa + b[channel].cast::<f64>() * wb) / (wa + wb)).round().cast());
+            store::<C>(dst, values);
+        }
+        for (i, dst) in output[end * C..right * C].as_chunks_mut::<C>().0.iter_mut().enumerate() {
+            let x = end + i;
+            let wa = edge_distance(reference, position(x, ax), ay).max(0.5).min(feather);
+            let wb = edge_distance(moving, position(x, bx), by).max(0.5).min(feather);
+            for (channel, value) in dst.iter_mut().enumerate() {
+                let a = f64::from(first[(x - ar.start) * C + channel]);
+                let b = f64::from(second[(x - br.start) * C + channel]);
+                *value = ((a * wa + b * wb) / (wa + wb)).round() as u8;
+            }
+        }
+    });
 }
 
 type Canvas = ((u32, u32), (f64, f64), [f64; 9]);
@@ -266,13 +376,25 @@ pub(crate) fn ops_stitch(py: Python<'_>, reference: &Image, moving: &Image, canv
     let alpha = matches!(a.mode, PixelMode::La | PixelMode::Rgba | PixelMode::RgbaF).then(|| channels - 1);
     let stride = reference.raw_bytes_per_pixel();
     let mut pixels = buffer(size, stride)?;
+    let [a11, a12, dx, a21, a22, dy, p, q, scale] = matrix;
+    let translated_bytes = matches!(a.mode, PixelMode::L | PixelMode::Rgb)
+        && a.sample_bytes == 1
+        && [a11, a12, a21, a22, p, q, scale] == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        && [origin.0, origin.1, dx, dy].into_iter().all(|v| v.fract() == 0.0 && v.abs() <= f64::from(u32::MAX));
+    let raster = ProjectedRaster::new(size.0, origin, matrix);
     py.detach(|| {
+        if translated_bytes {
+            let origin = (origin.0 as i64, origin.1 as i64);
+            let offset = (dx as i64, dy as i64);
+            if channels == 1 {
+                stitch_translated::<1>(&mut pixels, size.0 as usize, &a, &b, origin, offset, feather);
+            } else {
+                stitch_translated::<3>(&mut pixels, size.0 as usize, &a, &b, origin, offset, feather);
+            }
+            return output(reference, size, pixels);
+        }
         chunks_mut(&mut pixels, stride * 4096, |chunk, destination| {
-            for (i, pixel) in destination.chunks_exact_mut(stride).enumerate() {
-                let index = chunk * 4096 + i;
-                let x = (index % size.0 as usize) as f64 + origin.0 + 0.5;
-                let y = (index / size.0 as usize) as f64 + origin.1 + 0.5;
-                let (u, v) = projected(matrix, x, y);
+            raster.points(chunk * 4096, destination, stride, |(x, y), (u, v), pixel| {
                 let inside = |image: &Sampler<'_>, x, y| (0.0..image.width as f64).contains(&x) && (0.0..image.height as f64).contains(&y);
                 let first = inside(&a, x, y).then(|| a.pixel(x.floor() as i64, y.floor() as i64).unwrap());
                 let mut second = [0; 16];
@@ -285,9 +407,9 @@ pub(crate) fn ops_stitch(py: Python<'_>, reference: &Image, moving: &Image, canv
                     (Some(first), Some(second)) => (first, second),
                     (Some(source), None) | (None, Some(source)) => {
                         pixel.copy_from_slice(source);
-                        continue;
+                        return;
                     }
-                    (None, None) => continue,
+                    (None, None) => return,
                 };
                 let opacity = |sampler: &Sampler<'_>, source: &[u8]| {
                     alpha.map_or(1.0, |c| {
@@ -299,23 +421,27 @@ pub(crate) fn ops_stitch(py: Python<'_>, reference: &Image, moving: &Image, canv
                 let opacity_b = opacity(&b, second);
                 if opacity_a == 0.0 || opacity_b == 0.0 {
                     pixel.copy_from_slice(if opacity_a > 0.0 { first } else { second });
-                    continue;
+                    return;
                 }
                 let weight_a = edge_distance(&a, x, y).max(0.5).min(feather);
                 let weight_b = edge_distance(&b, u, v).max(0.5).min(feather);
-                let values: [f64; 4] = std::array::from_fn(|c| {
-                    if c >= channels {
-                        0.0
-                    } else if alpha == Some(c) {
-                        (a.read(first, c) * weight_a + b.read(second, c) * weight_b) / (weight_a + weight_b)
-                    } else {
-                        let first_weight = weight_a * opacity_a;
-                        let second_weight = weight_b * opacity_b;
-                        (a.read(first, c) * first_weight + b.read(second, c) * second_weight) / (first_weight + second_weight)
-                    }
-                });
+                if channels == 1 {
+                    let value = (a.read(first, 0) * weight_a + b.read(second, 0) * weight_b) / (weight_a + weight_b);
+                    a.write(&[value], pixel);
+                    return;
+                }
+                let first_values = Simd::<f64, 4>::from_array(std::array::from_fn(|c| if c < channels { a.read(first, c) } else { 0.0 }));
+                let second_values = Simd::<f64, 4>::from_array(std::array::from_fn(|c| if c < channels { b.read(second, c) } else { 0.0 }));
+                let first_weight = weight_a * opacity_a;
+                let second_weight = weight_b * opacity_b;
+                let mut values = ((first_values * Simd::splat(first_weight) + second_values * Simd::splat(second_weight))
+                    / Simd::splat(first_weight + second_weight))
+                .to_array();
+                if let Some(c) = alpha {
+                    values[c] = (first_values[c] * weight_a + second_values[c] * weight_b) / (weight_a + weight_b);
+                }
                 a.write(&values[..channels], pixel);
-            }
+            });
         });
         output(reference, size, pixels)
     })

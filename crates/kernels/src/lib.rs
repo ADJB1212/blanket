@@ -4,3 +4,4 @@ pub mod color;
 pub mod ops;
 pub mod parallel;
 pub mod pixels;
+pub mod projective;

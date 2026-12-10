@@ -1,3 +1,5 @@
+#![feature(portable_simd)]
+
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock, Mutex};

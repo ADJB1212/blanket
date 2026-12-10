@@ -1,9 +1,13 @@
 //! Native trim bounds, text skew estimation, and page boundary detection.
 
 use std::collections::VecDeque;
+use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
+use std::simd::num::SimdFloat;
+use std::simd::{Mask, Simd, StdFloat};
 
 use blanket_core::Image;
 use blanket_core::samples::SampleReader;
+use blanket_kernels::parallel::chunks_mut_above;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -36,9 +40,45 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
     py.detach(|| {
         let read = |i| samples.get_f64(i);
         let border = color.unwrap_or_else(|| (0..channels).map(read).collect());
-        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-        for y in 0..height {
-            for x in 0..width {
+        let bytes = image.bit_depth() == 8;
+        let exact_bytes = bytes && tolerance == 0.0 && border.iter().all(|&v| v == f64::from(v as f32));
+        let limit = Simd::splat(tolerance);
+        let end = width / 16 * 16;
+        let row_bounds = |y: u32| {
+            let (mut left, mut right) = (width, 0);
+            for x in (0..end).step_by(16) {
+                let pixel = y as usize * width as usize + x as usize;
+                let content = if alpha && bytes {
+                    samples.band(pixel, channels - 1).simd_gt(Simd::splat(tolerance.floor() as f32)).to_bitmask()
+                } else if alpha {
+                    let values = samples.band_f64(pixel, channels - 1);
+                    (values.is_finite() & values.simd_gt(limit)).to_bitmask()
+                } else if exact_bytes {
+                    let mut content = Mask::<i32, 16>::splat(false);
+                    for (channel, &background) in border.iter().enumerate() {
+                        content |= samples.band(pixel, channel).simd_ne(Simd::splat(background as f32));
+                    }
+                    content.to_bitmask()
+                } else {
+                    let mut content = Mask::<i64, 16>::splat(false);
+                    for (channel, &background) in border.iter().enumerate() {
+                        let values = samples.band_f64(pixel, channel);
+                        let matches = if background.is_nan() {
+                            values.is_nan()
+                        } else {
+                            let background = Simd::splat(background);
+                            values.simd_eq(background) | (values - background).abs().simd_le(limit)
+                        };
+                        content |= !matches;
+                    }
+                    content.to_bitmask()
+                };
+                if content != 0 {
+                    left = left.min(x + content.trailing_zeros());
+                    right = right.max(x + (u64::BITS - content.leading_zeros()));
+                }
+            }
+            for x in end..width {
                 let i = (y as usize * width as usize + x as usize) * channels;
                 let content = if alpha {
                     let value = read(i + channels - 1);
@@ -51,14 +91,51 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
                 };
                 if content {
                     left = left.min(x);
-                    top = top.min(y);
                     right = right.max(x + 1);
-                    bottom = y + 1;
                 }
             }
+            (left < right).then_some((left, right))
+        };
+        let Some((top, (mut left, mut right))) = (0..height).find_map(|y| row_bounds(y).map(|bounds| (y, bounds))) else {
+            return Ok(None);
+        };
+        let mut bottom = top;
+        if let Some((y, (lo, hi))) = (top + 1..height).rev().find_map(|y| row_bounds(y).map(|bounds| (y, bounds))) {
+            bottom = y;
+            left = left.min(lo);
+            right = right.max(hi);
         }
-        Ok((left < right).then_some((left, top, right, bottom)))
+        for y in top + 1..bottom {
+            if left == 0 && right == width {
+                break;
+            }
+            if let Some((lo, hi)) = row_bounds(y) {
+                left = left.min(lo);
+                right = right.max(hi);
+            }
+        }
+        Ok(Some((left, top, right, bottom + 1)))
     })
+}
+
+fn contrast(samples: &[f64], level: f64) -> f64 {
+    let (blocks, tail) = samples.as_chunks::<8>();
+    let mut maximum = Simd::<f64, 8>::splat(0.0);
+    for &block in blocks {
+        maximum = maximum.simd_max((Simd::from_array(block) - Simd::splat(level)).abs());
+    }
+    tail.iter().map(|v| (v - level).abs()).fold(maximum.reduce_max(), f64::max)
+}
+
+fn foreground_mask(samples: &[f64], level: f64, contrast: f64) -> Vec<bool> {
+    let (blocks, tail) = samples.as_chunks::<8>();
+    let mut mask = Vec::with_capacity(samples.len());
+    for &block in blocks {
+        let strength = (Simd::from_array(block) - Simd::splat(level)).abs() / Simd::splat(contrast);
+        mask.extend(strength.simd_ge(Simd::splat(0.35)).to_array());
+    }
+    mask.extend(tail.iter().map(|v| (v - level).abs() / contrast >= 0.35));
+    mask
 }
 
 fn document_samples(image: &Image) -> PyResult<(Vec<f64>, usize, usize)> {
@@ -88,47 +165,66 @@ fn ops_skew_angle(py: Python<'_>, image: &Image, max_angle: f64, step: f64) -> P
     py.detach(|| {
         let (samples, width, height) = document_samples(image)?;
         let level = border_level(&samples, width, height);
-        let contrast = samples.iter().map(|v| (v - level).abs()).fold(0.0, f64::max);
+        let contrast = contrast(&samples, level);
         if contrast == 0.0 || max_angle == 0.0 || width.min(height) < 2 {
             return Ok(0.0);
         }
-        let mut ink = Vec::new();
+        let (mut xs, mut ys, mut weights) = (Vec::new(), Vec::new(), Vec::new());
         for (i, &value) in samples.iter().enumerate() {
             let weight = ((value - level).abs() / contrast - 0.2).max(0.0);
             if weight > 0.0 {
-                ink.push(((i % width) as f64, (i / width) as f64, weight));
+                xs.push((i % width) as f64);
+                ys.push((i / width) as f64);
+                weights.push(weight);
             }
         }
-        if ink.len() < 8 {
+        if weights.len() < 8 {
             return Ok(0.0);
         }
-        let mut rows = vec![0.0; width * 2 + height + 2];
-        let mut score = |angle: f64| {
+        let score = |angle: f64, rows: &mut [f64]| {
             rows.fill(0.0);
             let (sin, cos) = angle.to_radians().sin_cos();
-            for &(x, y, weight) in &ink {
-                let row = y * cos - x * sin + width as f64;
+            let end = weights.len() / 4 * 4;
+            for i in (0..end).step_by(4) {
+                let row = Simd::<f64, 4>::from_slice(&ys[i..]) * Simd::splat(cos) - Simd::from_slice(&xs[i..]) * Simd::splat(sin)
+                    + Simd::splat(width as f64);
+                let floor = row.floor();
+                let first = floor.cast::<usize>();
+                let fraction = row - floor;
+                let weight = Simd::from_slice(&weights[i..]);
+                let upper = (Simd::splat(1.0) - fraction) * weight;
+                let lower = fraction * weight;
+                for lane in 0..4 {
+                    let row = first[lane];
+                    rows[row] += upper[lane];
+                    rows[row + 1] += lower[lane];
+                }
+            }
+            for i in end..weights.len() {
+                let row = ys[i] * cos - xs[i] * sin + width as f64;
                 let first = row as usize;
                 let fraction = row - first as f64;
-                rows[first] += (1.0 - fraction) * weight;
-                rows[first + 1] += fraction * weight;
+                rows[first] += (1.0 - fraction) * weights[i];
+                rows[first + 1] += fraction * weights[i];
             }
             rows.iter().map(|v| v * v).sum::<f64>()
         };
-        let mut angle = 0.0;
-        let mut best = score(angle);
         let steps = (max_angle / step).ceil() as usize;
+        let mut scores = Vec::with_capacity(steps * 2 + 1);
+        scores.push((0.0, 0.0));
         for i in 1..=steps {
             let offset = (i as f64 * step).min(max_angle);
-            for candidate in [-offset, offset] {
-                let energy = score(candidate);
-                if energy > best {
-                    angle = candidate;
-                    best = energy;
-                }
-            }
+            scores.extend([(-offset, 0.0), (offset, 0.0)]);
         }
-        Ok(angle)
+        let minimum_bytes = if weights.len() >= 4096 { 0 } else { usize::MAX };
+        chunks_mut_above(&mut scores, 4, minimum_bytes, |_, scores| {
+            let mut rows = vec![0.0; width * 2 + height + 2];
+            for (angle, energy) in scores {
+                *energy = score(*angle, &mut rows);
+            }
+        });
+        let best = scores.into_iter().reduce(|best, sample| if sample.1 > best.1 { sample } else { best }).unwrap();
+        Ok(best.0)
     })
 }
 
@@ -157,11 +253,11 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
     py.detach(|| {
         let (samples, width, height) = document_samples(image)?;
         let level = border_level(&samples, width, height);
-        let contrast = samples.iter().map(|v| (v - level).abs()).fold(0.0, f64::max);
+        let contrast = contrast(&samples, level);
         if contrast == 0.0 || width.min(height) < 3 {
             return Ok(None);
         }
-        let mut foreground: Vec<_> = samples.iter().map(|v| (v - level).abs() / contrast >= 0.35).collect();
+        let mut foreground = foreground_mask(&samples, level, contrast);
         let mut queue = VecDeque::new();
         let mut largest = Vec::new();
         let mut component = Vec::new();

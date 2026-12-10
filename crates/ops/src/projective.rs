@@ -1,7 +1,12 @@
 //! Robust projective estimation and luminance patch matching.
 
+use std::simd::Simd;
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::num::SimdFloat;
+
 use blanket_core::Image;
 use blanket_core::buffers::reserved;
+use blanket_kernels::projective::Projection;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -11,11 +16,14 @@ pub(super) type Point = (f64, f64);
 type Matrix = [f64; 9];
 type Pair = (Point, Point);
 type Estimate = (Matrix, Vec<usize>, f64);
+type Coords = Simd<f64, 4>;
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ops_homography, module)?)?;
     module.add_function(wrap_pyfunction!(ops_match_luminance, module)?)?;
     module.add_function(wrap_pyfunction!(ops_match_patches, module)?)?;
+    module.add_function(wrap_pyfunction!(_replay_keypoints, module)?)?;
+    module.add_function(wrap_pyfunction!(_homography_points, module)?)?;
     module.add_function(wrap_pyfunction!(ops_panorama_geometry, module)?)
 }
 
@@ -116,14 +124,46 @@ fn error(h: Matrix, (from, to): Pair) -> f64 {
     (predicted.0 - to.0).powi(2) + (predicted.1 - to.1).powi(2)
 }
 
-fn score(h: Matrix, pairs: &[Pair], limit: f64) -> (usize, f64) {
-    pairs
-        .iter()
-        .filter_map(|&pair| {
-            let residual = error(h, pair);
-            (residual <= limit).then_some(residual)
-        })
-        .fold((0, 0.0), |(count, sum), residual| (count + 1, sum + residual))
+struct PairBlock {
+    x: Coords,
+    y: Coords,
+    u: Coords,
+    v: Coords,
+}
+
+impl From<[Pair; 4]> for PairBlock {
+    fn from(pairs: [Pair; 4]) -> Self {
+        Self {
+            x: Coords::from_array(pairs.map(|p| p.0.0)),
+            y: Coords::from_array(pairs.map(|p| p.0.1)),
+            u: Coords::from_array(pairs.map(|p| p.1.0)),
+            v: Coords::from_array(pairs.map(|p| p.1.1)),
+        }
+    }
+}
+
+fn score(h: Matrix, blocks: &[PairBlock], tail: &[Pair], limit: f64) -> (usize, f64) {
+    let projection = Projection::from(h);
+    let (mut count, mut sum) = (0, 0.0);
+    for block in blocks {
+        let (u, v) = projection.project(block.x, block.y);
+        let (dx, dy) = (u - block.u, v - block.v);
+        let residuals = dx * dx + dy * dy;
+        let mut included = residuals.simd_le(Coords::splat(limit)).to_bitmask();
+        count += included.count_ones() as usize;
+        while included != 0 {
+            sum += residuals[included.trailing_zeros() as usize];
+            included &= included - 1;
+        }
+    }
+    for &pair in tail {
+        let residual = error(h, pair);
+        if residual <= limit {
+            count += 1;
+            sum += residual;
+        }
+    }
+    (count, sum)
 }
 
 #[pyfunction]
@@ -139,6 +179,8 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
     }
     py.detach(|| {
         let cutoff = threshold.powi(2);
+        let (blocks, tail) = pairs.as_chunks::<4>();
+        let blocks: Vec<_> = blocks.iter().copied().map(PairBlock::from).collect();
         let mut best = None;
         let mut rng = 0x96b7_3ac5_184d_2e01_u64;
         let mut next = || {
@@ -162,7 +204,7 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
                 chosen[i] = index;
             }
             let Some(h) = fit(chosen.into_iter().map(|i| pairs[i]), 4) else { continue };
-            let (count, sum) = score(h, &pairs, cutoff);
+            let (count, sum) = score(h, &blocks, tail, cutoff);
             if count >= 4 && best.is_none_or(|(_, n, e)| count > n || count == n && sum < e) {
                 best = Some((h, count, sum));
             }
@@ -175,7 +217,7 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
         };
         let inliers = |h| pairs.iter().copied().filter(move |&pair| error(h, pair) <= cutoff);
         if let Some(refined) = fit(inliers(matrix), count) {
-            let (new_count, new_sum) = score(refined, &pairs, cutoff);
+            let (new_count, new_sum) = score(refined, &blocks, tail, cutoff);
             if new_count > count || new_count == count && new_sum <= sum {
                 matrix = refined;
             }
@@ -231,23 +273,67 @@ fn descriptors(image: &Image, positions: Vec<Point>) -> PyResult<Vec<(Point, Des
     Ok(output)
 }
 
-fn nearest_matches(left: &[(Point, Descriptor)], right: &[(Point, Descriptor)]) -> Vec<Option<(usize, f64)>> {
-    left.iter()
-        .map(|(_, patch)| {
-            let mut best = (usize::MAX, f64::INFINITY);
-            let mut second = f64::INFINITY;
-            for (i, (_, candidate)) in right.iter().enumerate() {
-                let distance = patch.iter().zip(candidate).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
-                if distance < best.1 {
-                    second = best.1;
-                    best = (i, distance);
-                } else {
-                    second = second.min(distance);
-                }
+#[derive(Clone, Copy)]
+struct Neighbors {
+    best: (usize, f64),
+    second: f64,
+}
+
+impl Neighbors {
+    const EMPTY: Self = Self { best: (usize::MAX, f64::INFINITY), second: f64::INFINITY };
+
+    fn consider(&mut self, index: usize, distance: f64) {
+        if distance < self.best.1 {
+            self.second = self.best.1;
+            self.best = (index, distance);
+        } else {
+            self.second = self.second.min(distance);
+        }
+    }
+
+    fn distinctive(self) -> Option<(usize, f64)> {
+        (self.best.1 < 0.6 && self.best.1 < self.second * 0.64).then_some(self.best)
+    }
+}
+
+fn mutual_matches(left: &[(Point, Descriptor)], right: &[(Point, Descriptor)]) -> Vec<Pair> {
+    let (blocks, tail) = right.as_chunks::<4>();
+    let packed: Vec<[Coords; PATCH * PATCH]> =
+        blocks.iter().map(|block| std::array::from_fn(|i| Coords::from_array(std::array::from_fn(|lane| block[lane].1[i])))).collect();
+    let mut forward = Vec::with_capacity(left.len());
+    let mut reverse = vec![Neighbors::EMPTY; right.len()];
+    for (i, (_, patch)) in left.iter().enumerate() {
+        let mut nearest = Neighbors::EMPTY;
+        for (group, block) in packed.iter().enumerate() {
+            let mut distances = Coords::splat(0.0);
+            for (&a, &b) in patch.iter().zip(block) {
+                let difference = Coords::splat(a) - b;
+                distances += difference * difference;
             }
-            (best.1 < 0.6 && best.1 < second * 0.64).then_some(best)
-        })
-        .collect()
+            for (lane, distance) in distances.to_array().into_iter().enumerate() {
+                let j = group * 4 + lane;
+                nearest.consider(j, distance);
+                reverse[j].consider(i, distance);
+            }
+        }
+        for (offset, (_, candidate)) in tail.iter().enumerate() {
+            let j = packed.len() * 4 + offset;
+            let distance = patch.iter().zip(candidate).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+            nearest.consider(j, distance);
+            reverse[j].consider(i, distance);
+        }
+        forward.push(nearest);
+    }
+    let mut matches = Vec::new();
+    for (i, candidate) in forward.into_iter().enumerate() {
+        if let Some((j, distance)) = candidate.distinctive()
+            && reverse[j].distinctive().is_some_and(|(k, _)| k == i)
+        {
+            matches.push((distance, (left[i].0, right[j].0)));
+        }
+    }
+    matches.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    matches.into_iter().map(|(_, pair)| pair).collect()
 }
 
 #[pyfunction]
@@ -255,18 +341,90 @@ fn ops_match_patches(py: Python<'_>, source: &Image, target: &Image, points: (Ve
     py.detach(|| {
         let source = descriptors(source, points.0)?;
         let target = descriptors(target, points.1)?;
-        let forward = nearest_matches(&source, &target);
-        let reverse = nearest_matches(&target, &source);
-        let mut matches = Vec::new();
-        for (i, candidate) in forward.into_iter().enumerate() {
-            if let Some((j, distance)) = candidate
-                && reverse[j].is_some_and(|(k, _)| k == i)
-            {
-                matches.push((distance, (source[i].0, target[j].0)));
+        Ok(mutual_matches(&source, &target))
+    })
+}
+
+enum PointTransform {
+    Crop([f64; 6]),
+    Affine([f64; 6]),
+}
+
+impl PointTransform {
+    fn block(&self, x: Coords, y: Coords) -> (Coords, Coords) {
+        match self {
+            Self::Crop(values) => {
+                let [left, top, width, height, crop_width, crop_height] = values.map(Coords::splat);
+                ((x - left) * width / crop_width, (y - top) * height / crop_height)
+            }
+            Self::Affine(values) => {
+                let [a, b, c, d, e, f] = values.map(Coords::splat);
+                (a * x + b * y + c, d * x + e * y + f)
             }
         }
-        matches.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-        Ok(matches.into_iter().map(|(_, pair)| pair).collect())
+    }
+
+    fn point(&self, (x, y): Point) -> Point {
+        match *self {
+            Self::Crop([left, top, width, height, crop_width, crop_height]) => ((x - left) * width / crop_width, (y - top) * height / crop_height),
+            Self::Affine([a, b, c, d, e, f]) => (a * x + b * y + c, d * x + e * y + f),
+        }
+    }
+}
+
+#[pyfunction]
+fn _replay_keypoints(py: Python<'_>, mut points: Vec<Point>, steps: Vec<(u8, [f64; 6])>) -> PyResult<Vec<Point>> {
+    let steps: Vec<_> = steps
+        .into_iter()
+        .map(|(kind, values)| match kind {
+            0 => Ok(PointTransform::Crop(values)),
+            1 => Ok(PointTransform::Affine(values)),
+            _ => Err(invalid("unknown replay geometry")),
+        })
+        .collect::<PyResult<_>>()?;
+    py.detach(|| {
+        let (blocks, tail) = points.as_chunks_mut::<4>();
+        for block in blocks {
+            let mut x = Coords::from_array(block.map(|p| p.0));
+            let mut y = Coords::from_array(block.map(|p| p.1));
+            for step in &steps {
+                (x, y) = step.block(x, y);
+            }
+            *block = std::array::from_fn(|lane| (x[lane], y[lane]));
+        }
+        for point in tail {
+            for step in &steps {
+                *point = step.point(*point);
+            }
+        }
+        Ok(points)
+    })
+}
+
+#[pyfunction]
+fn _homography_points(py: Python<'_>, mut points: Vec<Point>, matrix: Matrix) -> PyResult<Vec<Point>> {
+    py.detach(|| {
+        let (blocks, tail) = points.as_chunks_mut::<4>();
+        let projection = Projection::from(matrix);
+        for block in blocks {
+            let x = Coords::from_array(block.map(|p| p.0));
+            let y = Coords::from_array(block.map(|p| p.1));
+            let divisor = Coords::splat(matrix[6]) * x + Coords::splat(matrix[7]) * y + Coords::splat(matrix[8]);
+            let (u, v) = projection.project(x, y);
+            if !(divisor.is_finite() & u.is_finite() & v.is_finite()).all() {
+                return Err(invalid("point projects to a nonfinite destination"));
+            }
+            *block = std::array::from_fn(|lane| (u[lane], v[lane]));
+        }
+        for point in tail {
+            let divisor = denominator(matrix, *point);
+            let (x, y) = project(matrix, *point);
+            if !divisor.is_finite() || !x.is_finite() || !y.is_finite() {
+                return Err(invalid("point projects to a nonfinite destination"));
+            }
+            *point = (x, y);
+        }
+        Ok(points)
     })
 }
 

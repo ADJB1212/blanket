@@ -12,7 +12,7 @@ from random import Random
 from typing import TYPE_CHECKING
 
 from . import Image, ImageEnhance
-from ._blanket import _deterministic_seed, _shift_hue
+from ._blanket import _deterministic_seed, _replay_keypoints, _shift_hue
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -264,6 +264,18 @@ class AugmentationReplay:
             ValueError: A recorded affine matrix cannot be inverted.
         """
         result = list(points)
+        if len(result) >= 64:
+            geometry = []
+            for step in self.steps:
+                if isinstance(step, CropReplay):
+                    left, top, right, bottom = step.box
+                    width, height = step.size
+                    if left == right or top == bottom:
+                        raise ZeroDivisionError("division by zero")
+                    geometry.append((0, (left, top, width, height, right - left, bottom - top)))
+                elif isinstance(step, AffineReplay) and step.matrix != _IDENTITY:
+                    geometry.append((1, step._forward()))
+            return _replay_keypoints(result, geometry) if geometry else result
         for step in self.steps:
             if isinstance(step, CropReplay):
                 result = [step._point(x, y) for x, y in result]
