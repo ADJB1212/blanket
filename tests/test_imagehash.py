@@ -260,6 +260,13 @@ def test_group_hashes_large_radius_one_search() -> None:
     assert ImageHash.group_hashes(hashes, 1) == [[i] for i in range(300)] + [[300, 301, 302, 303]]
 
 
+def test_group_hashes_full_radius_still_validates_input():
+    hashes = [ImageHash.ImageHash(value) for value in (0, (1 << 64) - 1, 0)]
+    assert ImageHash.group_hashes(iter(hashes), 64) == [[0, 1, 2]]
+    with pytest.raises(ValueError, match="sizes"):
+        ImageHash.group_hashes([*hashes, ImageHash.ImageHash(0, 9)], 1 << 100)
+
+
 @pytest.mark.parametrize("size", [9, 64])
 def test_wide_hash_radius_scans_keep_word_and_tail_matches(size: int) -> None:
     high_bit = 1 << (size**2 - 1)

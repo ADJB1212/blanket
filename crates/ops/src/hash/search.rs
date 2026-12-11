@@ -70,7 +70,12 @@ fn nearest_neighbors<const EARLY_EXIT: bool>(query: &[u8], hashes: ChunksExact<'
 #[pyfunction]
 pub(super) fn hash_group(py: Python<'_>, packed: &[u8], width: usize, max_distance: usize) -> PyResult<Vec<Vec<usize>>> {
     let hashes = hash_chunks(packed, width)?;
-    Ok(py.detach(|| group_hashes(hashes, max_distance)))
+    Ok(py.detach(|| {
+        if hashes.len() > 0 && max_distance >= width.saturating_mul(8) {
+            return vec![(0..hashes.len()).collect()];
+        }
+        group_hashes(hashes, max_distance)
+    }))
 }
 
 fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize) -> Vec<Vec<usize>> {
