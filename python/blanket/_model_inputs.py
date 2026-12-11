@@ -28,7 +28,8 @@ def _pair(name: str, value: _Size, *, minimum: int = 1) -> _Size:
 
 @dataclass(frozen=True, slots=True)
 class LetterboxGeometry:
-    """Describe the source image's placement in a letterboxed tensor.
+    """
+    Describe the source image's placement in a letterboxed tensor.
 
     Coordinates refer to pixel edges. To map a source point into the tensor,
     multiply x and y by their respective ``scale`` values and add the left
@@ -39,6 +40,7 @@ class LetterboxGeometry:
         source_size: Original image dimensions in ``(width, height)`` order.
         content_box: ``(left, top, right, bottom)`` bounds of the resized
             content within the tensor. Right and bottom are exclusive.
+
     """
 
     source_size: _Size
@@ -46,7 +48,8 @@ class LetterboxGeometry:
 
     @property
     def scale(self) -> tuple[float, float]:
-        """Return the content-to-source size ratios as ``(scale_x, scale_y)``.
+        """
+        Return the content-to-source size ratios as ``(scale_x, scale_y)``.
 
         Rounding the content dimensions to whole pixels can give the two axes
         slightly different ratios.
@@ -57,7 +60,8 @@ class LetterboxGeometry:
 
 @dataclass(frozen=True, slots=True)
 class Letterbox:
-    """Fit an image inside a centered canvas and export a CHW float32 model input.
+    """
+    Fit an image inside a centered canvas and export a CHW float32 model input.
 
     The image can be enlarged or reduced to fit. Odd padding puts the extra
     pixel on the right or bottom. Supported sources include grayscale,
@@ -88,6 +92,7 @@ class Letterbox:
         left, top, right, bottom = geometry.content_box
         content = inputs[:, top:bottom, left:right]
         ```
+
     """
 
     size: _Size
@@ -119,7 +124,8 @@ class Letterbox:
         return data, (channels, height, width), LetterboxGeometry(image.size, box)
 
     def to_numpy(self, image: Image.Image) -> tuple[np.ndarray, LetterboxGeometry]:
-        """Letterbox the current frame for use with NumPy.
+        """
+        Letterbox the current frame for use with NumPy.
 
         Args:
             image: Source image whose current frame supplies the pixels.
@@ -132,6 +138,7 @@ class Letterbox:
             ValueError: The source is empty, its mode is unsupported, the
                 tensor dimensions are too large, or fill, mean, or std is invalid.
             ImportError: NumPy is unavailable.
+
         """
         import numpy as np
 
@@ -139,7 +146,8 @@ class Letterbox:
         return np.frombuffer(data, dtype=np.float32).reshape(shape), geometry
 
     def to_torch(self, image: Image.Image) -> tuple[Tensor, LetterboxGeometry]:
-        """Letterbox the current frame for use with PyTorch.
+        """
+        Letterbox the current frame for use with PyTorch.
 
         Args:
             image: Source image whose current frame supplies the pixels.
@@ -153,6 +161,7 @@ class Letterbox:
             ValueError: The source is empty, its mode is unsupported, the
                 tensor dimensions are too large, or fill, mean, or std is invalid.
             ImportError: PyTorch is unavailable.
+
         """
         import torch
 
@@ -162,7 +171,8 @@ class Letterbox:
 
 @dataclass(frozen=True, slots=True)
 class TilePlan:
-    """Extract a row-major grid of image patches and stitch predictions back together.
+    """
+    Extract a row-major grid of image patches and stitch predictions back together.
 
     All dimensions use ``(width, height)`` order. Core origins start at
     ``(0, 0)`` and advance by the stride until they cover the image. A final
@@ -191,6 +201,7 @@ class TilePlan:
         tiles = plan.to_numpy(image)
         reconstructed = plan.stitch_numpy(tiles, blend="hann")
         ```
+
     """
 
     size: _Size
@@ -226,7 +237,8 @@ class TilePlan:
         return self.tile_size[0] + 2 * self.halo[0], self.tile_size[1] + 2 * self.halo[1]
 
     def origins(self) -> Iterator[_Size]:
-        """Yield the ``(x, y)`` origin of each core in row-major batch order.
+        """
+        Yield the ``(x, y)`` origin of each core in row-major batch order.
 
         The first core starts at the top-left corner of the image. Subtract
         ``halo`` from each origin to locate the top-left of its padded tile.
@@ -245,7 +257,8 @@ class TilePlan:
         return data, (columns * rows, len(image.getbands()), height, width)
 
     def to_numpy(self, image: Image.Image, *, normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None, fill: float = 0.0) -> np.ndarray:
-        """Export the current frame as a batch of NumPy tiles.
+        """
+        Export the current frame as a batch of NumPy tiles.
 
         Samples use the same units and band order as ``Image.Image.to_numpy``.
         Indexed images export palette indices.
@@ -268,6 +281,7 @@ class TilePlan:
             ValueError: The source size differs from the plan, the tensor
                 dimensions are too large, or fill, mean, or std is invalid.
             ImportError: NumPy is unavailable.
+
         """
         import numpy as np
 
@@ -275,7 +289,8 @@ class TilePlan:
         return np.frombuffer(data, dtype=np.float32).reshape(shape)
 
     def to_torch(self, image: Image.Image, *, normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None, fill: float = 0.0) -> Tensor:
-        """Export the current frame as a batch of PyTorch tiles.
+        """
+        Export the current frame as a batch of PyTorch tiles.
 
         Uses the sample units and band order of ``to_numpy``.
 
@@ -296,6 +311,7 @@ class TilePlan:
             ValueError: The source size differs from the plan, the tensor
                 dimensions are too large, or fill, mean, or std is invalid.
             ImportError: PyTorch is unavailable.
+
         """
         import torch
 
@@ -318,7 +334,8 @@ class TilePlan:
         return (count, channels, height, width), (h, w) if single else (channels, h, w)
 
     def stitch_numpy(self, predictions: np.ndarray, *, blend: str = "hann") -> np.ndarray:
-        """Blend NHW or NCHW predictions into one float32 array.
+        """
+        Blend NHW or NCHW predictions into one float32 array.
 
         Full-tile predictions have their halo discarded. The blend normalizes
         the weights at each output pixel, including at the image edges.
@@ -339,6 +356,7 @@ class TilePlan:
             ValueError: The prediction shape or blend name is invalid.
             TypeError: The predictions have a non-real or non-numeric dtype.
             ImportError: NumPy is unavailable.
+
         """
         import numpy as np
 
@@ -350,7 +368,8 @@ class TilePlan:
         return np.frombuffer(result, dtype=np.float32).reshape(output_shape)
 
     def stitch_torch(self, predictions: Tensor, *, blend: str = "hann") -> Tensor:
-        """Blend predictions as in ``stitch_numpy`` and return a CPU float32 tensor.
+        """
+        Blend predictions as in ``stitch_numpy`` and return a CPU float32 tensor.
 
         Args:
             predictions: Real, dense CPU predictions in ``origins()`` order.
@@ -367,6 +386,7 @@ class TilePlan:
             ValueError: The prediction shape, device, layout, dtype, or blend
                 name is invalid. Complex and quantized tensors are unsupported.
             ImportError: PyTorch is unavailable.
+
         """
         import torch
 

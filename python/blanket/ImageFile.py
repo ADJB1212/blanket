@@ -1,4 +1,5 @@
-"""Progressive JPEG and JPEG XL input and incremental PNG row output.
+"""
+Progressive JPEG and JPEG XL input and incremental PNG row output.
 
 Streaming consumes encoded chunks without retaining the encoded file. Decoders
 still allocate a full raster and codec working memory. PNG output requires only
@@ -27,7 +28,8 @@ if TYPE_CHECKING:
 
 
 class Parser:
-    """Feed JPEG or JPEG XL chunks and close to obtain the decoded image.
+    """
+    Feed JPEG or JPEG XL chunks and close to obtain the decoded image.
 
     The image property returns an independent snapshot once a progressive pass
     is available. Container metadata is not retained. Instances
@@ -43,7 +45,8 @@ class Parser:
 
     @property
     def image(self) -> Image | None:
-        """Return the latest available raster snapshot, or None before a pass.
+        """
+        Return the latest available raster snapshot, or None before a pass.
 
         Returns:
             An independent image once a progressive pass is available, otherwise None.
@@ -57,6 +60,7 @@ class Parser:
             parser.feed(data)
             preview = parser.image
             ```
+
         """
         if self._closed or self._decoder is None:
             return self._image
@@ -64,7 +68,8 @@ class Parser:
         return Image(native) if native is not None else None
 
     def feed(self, data: bytes | bytearray | memoryview) -> None:
-        """Consume the next input chunk, raising OSError for malformed data.
+        """
+        Consume the next input chunk, raising OSError for malformed data.
 
         Args:
             data: The next bytes of a JPEG or JPEG XL image, in file order.
@@ -84,6 +89,7 @@ class Parser:
                 parser.feed(data[offset : offset + 256])
             image = parser.close()
             ```
+
         """
         if self._closed:
             raise ValueError("closed image parser")
@@ -122,7 +128,8 @@ class Parser:
             raise
 
     def close(self) -> Image:
-        """Finish decoding; raise OSError if the image is incomplete.
+        """
+        Finish decoding; raise OSError if the image is incomplete.
 
         Returns:
             The decoded image.
@@ -140,6 +147,7 @@ class Parser:
             parser.feed(data)
             image = parser.close()
             ```
+
         """
         if self._closed:
             if self._image is None:
@@ -155,7 +163,8 @@ class Parser:
 
 
 class PngWriter:
-    """Encode complete PNG rows directly to a path or binary output stream.
+    """
+    Encode complete PNG rows directly to a path or binary output stream.
 
     Supported modes are 1, L, LA, RGB, and RGBA at 8 bits, with 10/12/16-bit
     samples supported for L, RGB, and RGBA. Mode 1 uses packed rows; wide samples
@@ -164,7 +173,8 @@ class PngWriter:
     """
 
     def __init__(self, fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO, mode: str, size: tuple[int, int], *, bit_depth: int = 8, compress_level: int = 6) -> None:
-        """Start a PNG stream with the declared mode, size, and sample depth.
+        """
+        Start a PNG stream with the declared mode, size, and sample depth.
 
         Args:
             fp: Filename, path, or binary stream with write().
@@ -175,6 +185,7 @@ class PngWriter:
 
         Raises:
             ValueError: The dimensions, bit depth, compression level, or mode is invalid.
+
         """
         width, height = size
         if width <= 0 or height <= 0:
@@ -188,7 +199,8 @@ class PngWriter:
             self._stack = stack.pop_all()
 
     def write(self, data: bytes | bytearray | memoryview) -> None:
-        """Encode one or more complete rows, without exceeding the image height.
+        """
+        Encode one or more complete rows, without exceeding the image height.
 
         Args:
             data: Raw rows in the declared mode and sample depth.
@@ -206,13 +218,15 @@ class PngWriter:
                 writer.write(bytes([0, 128, 255]))
                 writer.write(bytes([255, 128, 0]))
             ```
+
         """
         if self._writer is None:
             raise ValueError("closed PNG writer")
         self._writer.write(data if isinstance(data, bytes) else memoryview(data).tobytes())
 
     def close(self) -> None:
-        """Finish PNG output and close owned files; reject missing rows.
+        """
+        Finish PNG output and close owned files; reject missing rows.
 
         Examples:
             ```python
@@ -225,6 +239,7 @@ class PngWriter:
             writer.close()
             png = output.getvalue()
             ```
+
         """
         writer, self._writer = self._writer, None
         try:

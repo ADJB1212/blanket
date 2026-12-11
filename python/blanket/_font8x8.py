@@ -1,4 +1,5 @@
-"""Public-domain font8x8 by Daniel Hepper, based on Marcel Sondaar's VGA font.
+"""
+Public-domain font8x8 by Daniel Hepper, based on Marcel Sondaar's VGA font.
 
 Source: https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h
 Rows use the most significant bit for the leftmost pixel.

@@ -47,7 +47,8 @@ def _workers(max_workers: int | None) -> int:
 
 @dataclass(frozen=True, init=False)
 class Pipeline:
-    """Reuse an ordered sequence of image transforms across a batch.
+    """
+    Reuse an ordered sequence of image transforms across a batch.
 
     Each step receives an independent current-frame image and must return an
     image. Steps may mutate that working image. Configuration is captured as a
@@ -66,7 +67,8 @@ class Pipeline:
     seed: int | None
 
     def __init__(self, steps: Iterable[Step] = (), *, seed: int | None = None) -> None:
-        """Capture the transforms, rejecting non-callable steps.
+        """
+        Capture the transforms, rejecting non-callable steps.
 
         Args:
             steps: Callables that each accept an image and return an image.
@@ -74,6 +76,7 @@ class Pipeline:
 
         Raises:
             TypeError: A step is not callable.
+
         """
         configured = tuple(steps)
         for position, step in enumerate(configured):
@@ -83,7 +86,8 @@ class Pipeline:
         object.__setattr__(self, "seed", None if seed is None else index(seed))
 
     def __call__(self, source: Source) -> Image.Image:
-        """Process one source synchronously with the first input's random stream.
+        """
+        Process one source synchronously with the first input's random stream.
 
         Args:
             source: Image or filesystem path. Only the current frame is processed.
@@ -93,6 +97,7 @@ class Pipeline:
 
         Raises:
             TypeError: The source is invalid or a step returns a non-image value.
+
         """
         return self._run(_prepare(source), next(self._seeds()))
 
@@ -135,7 +140,8 @@ class Pipeline:
         return run
 
     def apply_with_replay(self, source: Source) -> _ReplayResult:
-        """Process one source and capture its sampled augmentations.
+        """
+        Process one source and capture its sampled augmentations.
 
         This method uses the same seed stream as calling the pipeline on one
         source. Replay requires built-in augmentation steps so it can record
@@ -162,12 +168,14 @@ class Pipeline:
             labels = replay.transform_mask(mask)
             boxes = replay.transform_boxes([(40, 30, 180, 150)])
             ```
+
         """
         run = self._replay_runner()
         return run(_prepare(source), next(self._seeds()))
 
     def iter_with_replay(self, sources: Iterable[Source], *, max_workers: int | None = None) -> Generator[_ReplayResult, None, None]:
-        """Stream processed images and their sampled augmentations in input order.
+        """
+        Stream processed images and their sampled augmentations in input order.
 
         Uses the same per-input random streams, bounded submission, and
         cleanup semantics as ``iter``. Close the generator if stopping early.
@@ -183,11 +191,13 @@ class Pipeline:
         Raises:
             ValueError: ``max_workers`` is less than 1.
             TypeError: A source is invalid or a step is a custom callable.
+
         """
         return self._iterate(sources, _workers(max_workers), self._replay_runner())
 
     def map_with_replay(self, sources: Iterable[Source], *, max_workers: int | None = None) -> list[_ReplayResult]:
-        """Collect processed images and their sampled augmentations in input order.
+        """
+        Collect processed images and their sampled augmentations in input order.
 
         Uses the same replay and worker behavior as ``iter_with_replay`` and
         retains all results in memory.
@@ -204,11 +214,13 @@ class Pipeline:
         Raises:
             ValueError: ``max_workers`` is less than 1.
             TypeError: A source is invalid or a step is a custom callable.
+
         """
         return list(self.iter_with_replay(sources, max_workers=max_workers))
 
     def map(self, sources: Iterable[Source], *, max_workers: int | None = None) -> list[Image.Image]:
-        """Return processed images in input order, propagating worker exceptions.
+        """
+        Return processed images in input order, propagating worker exceptions.
 
         See :meth:`iter` for concurrency, ownership, and failure semantics. This
         method retains all output images; use the iterator for large batches.
@@ -231,11 +243,13 @@ class Pipeline:
             pipeline = ImageBatch.Pipeline([ImageOps.grayscale])
             results = pipeline.map(["first.png", "second.png"], max_workers=2)
             ```
+
         """
         return list(self.iter(sources, max_workers=max_workers))
 
     def iter(self, sources: Iterable[Source], *, max_workers: int | None = None) -> Generator[Image.Image, None, None]:
-        """Yield processed images once, in input order, with bounded pending work.
+        """
+        Yield processed images once, in input order, with bounded pending work.
 
         At most ``max_workers`` items are submitted at a time. The default is
         the CPU count, capped at 32. Source images are copied on the consuming
@@ -272,6 +286,7 @@ class Pipeline:
             for image in pipeline.iter(["first.png", "second.png"], max_workers=2):
                 print(image.size)
             ```
+
         """
         return self._iterate(sources, _workers(max_workers), self._run)
 

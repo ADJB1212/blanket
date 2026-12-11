@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Resolution:
-    """Normalized DPI and physical pixel width/height ratio.
+    """
+    Normalized DPI and physical pixel width/height ratio.
 
     dpi is None for unitless densities. unit names the source unit before
     conversion; conflicts names other sources that disagree beyond rounding.

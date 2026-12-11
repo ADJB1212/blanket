@@ -1,4 +1,5 @@
-"""Pillow-shaped image constructors and the Image type, backed by Blanket's Rust extension.
+"""
+Pillow-shaped image constructors and the Image type, backed by Blanket's Rust extension.
 
 Supported modes are `1`, `L`, `LA`, `La`, `P`, `PA`, `RGB`, `RGBA`, `RGBa`, `RGBX`, `HSV`, `CMYK`,
 `YCbCr`, `LAB`, integer `I`/`I;16` variants, and float `F`/`RGB;F`/`RGBA;F`.
@@ -186,7 +187,8 @@ _MODE_BANDS = _BANDS | {**dict.fromkeys(("I;16S", "I;16LS", "I;16BS", "I;16NS", 
 
 
 def getmodebandnames(mode: str) -> tuple[str, ...]:
-    """Return mode metadata, including modes without native raster support.
+    """
+    Return mode metadata, including modes without native raster support.
 
     Args:
         mode: Pillow-style mode name.
@@ -203,12 +205,14 @@ def getmodebandnames(mode: str) -> tuple[str, ...]:
 
         bands = Image.getmodebandnames("RGBA")
         ```
+
     """
     return _MODE_BANDS[mode]
 
 
 def getmodebands(mode: str) -> int:
-    """Return the number of bands described by a mode.
+    """
+    Return the number of bands described by a mode.
 
     Args:
         mode: Pillow-style mode name.
@@ -225,12 +229,14 @@ def getmodebands(mode: str) -> int:
 
         channels = Image.getmodebands("RGBA")
         ```
+
     """
     return len(getmodebandnames(mode))
 
 
 def getmodebase(mode: str) -> str:
-    """Return the grayscale, palette, or color base mode.
+    """
+    Return the grayscale, palette, or color base mode.
 
     Args:
         mode: Pillow-style mode name.
@@ -247,6 +253,7 @@ def getmodebase(mode: str) -> str:
 
         base = Image.getmodebase("RGBA")
         ```
+
     """
     bands = getmodebandnames(mode)
     if mode == "P":
@@ -255,7 +262,8 @@ def getmodebase(mode: str) -> str:
 
 
 def getmodetype(mode: str) -> str:
-    """Return the L, I, or F storage type described by a mode.
+    """
+    Return the L, I, or F storage type described by a mode.
 
     Args:
         mode: Pillow-style mode name.
@@ -272,6 +280,7 @@ def getmodetype(mode: str) -> str:
 
         storage = Image.getmodetype("F")
         ```
+
     """
     getmodebandnames(mode)
     if mode in ("F", "RGB;F", "RGBA;F"):
@@ -332,7 +341,8 @@ _MIME_TYPES = {
 
 
 def registered_extensions() -> dict[str, str]:
-    """Return known filename extensions, including read-only formats.
+    """
+    Return known filename extensions, including read-only formats.
 
     Returns:
         A copy of the extension-to-format map. Keys include the leading dot.
@@ -343,6 +353,7 @@ def registered_extensions() -> dict[str, str]:
 
         format_name = Image.registered_extensions()[".png"]
         ```
+
     """
     return _EXTENSIONS.copy()
 
@@ -458,7 +469,8 @@ class SupportsGetData(Protocol):
     """Protocol for objects supplying a transformation method and coefficients."""
 
     def getdata(self) -> tuple[int, Sequence[object]]:
-        """Return the transformation identifier and its associated data.
+        """
+        Return the transformation identifier and its associated data.
 
         Returns:
             The transformation method and the data it requires.
@@ -476,6 +488,7 @@ class SupportsGetData(Protocol):
             image = Image.new("RGB", (8, 8), "navy")
             result = image.transform(image.size, IdentityTransform())
             ```
+
         """
         ...
 
@@ -484,7 +497,8 @@ class ImageTransformHandler:
     """Base class for custom transformation handlers."""
 
     def transform(self, size: tuple[int, int], image: Image, resample: int = Resampling.NEAREST, fill: int = 1) -> Image:
-        """Implement this method in a custom handler to return a transformed image.
+        """
+        Implement this method in a custom handler to return a transformed image.
 
         Args:
             size: Output `(width, height)` in pixels.
@@ -511,6 +525,7 @@ class ImageTransformHandler:
             image = Image.new("RGB", (8, 8), "navy")
             result = image.transform((16, 16), CopyHandler())
             ```
+
         """
         raise NotImplementedError
 
@@ -526,7 +541,8 @@ def _pixel_coordinates(xy: Sequence[float | SupportsIndex]) -> tuple[int, int]:
 
 
 class PixelAccess(_PixelAccess):
-    """Read and write pixels in the raster selected by Image.load().
+    """
+    Read and write pixels in the raster selected by Image.load().
 
     ``pixels[x, y]`` returns a pixel and ``pixels[x, y] = value`` sets one.
     Coordinates are an ``(x, y)`` tuple; floats truncate toward zero and
@@ -541,10 +557,12 @@ class PixelAccess(_PixelAccess):
         pixels[1, 1] = (255, 255, 255)
         color = pixels[1, 1]
         ```
+
     """
 
     def __init__(self, native: _Image) -> None:
-        """Initialize pixel access for a native image.
+        """
+        Initialize pixel access for a native image.
 
         Args:
             native: Image storage supplied by the Rust extension.
@@ -556,6 +574,7 @@ class PixelAccess(_PixelAccess):
             image = Image.new("RGB", (4, 4), "black")
             pixels = image.load()
             ```
+
         """
         self._pixel_raster = native
 
@@ -566,7 +585,8 @@ class PixelAccess(_PixelAccess):
 
 
 class Image:
-    """An image whose pixels and supported operations live in Rust.
+    """
+    An image whose pixels and supported operations live in Rust.
 
     Modes include `1`, `L`, `LA`, `La`, `P`, `PA`, `RGB`, `RGBA`, `RGBa`, `RGBX`, `HSV`, `CMYK`,
     `YCbCr`, `LAB`, `I`, `I;16` variants, `F`, `RGB;F`, and `RGBA;F`. Indexed, premultiplied, integer, and float
@@ -574,7 +594,8 @@ class Image:
     """
 
     def __init__(self, native: _Image | ImageHeader) -> None:
-        """Wrap a native image and initialize its Python metadata.
+        """
+        Wrap a native image and initialize its Python metadata.
 
         Args:
             native: Image storage supplied by the Rust extension.
@@ -586,6 +607,7 @@ class Image:
             source = Image.new("RGB", (8, 8), (40, 100, 180))
             image = Image.Image(source._native)
             ```
+
         """
         self._header = native if isinstance(native, ImageHeader) else None
         self._format = native.format
@@ -674,7 +696,8 @@ class Image:
 
     @property
     def mode(self) -> str:
-        """Pixel mode of this image.
+        """
+        Pixel mode of this image.
 
         Returns:
             The mode string, such as ``"RGB"``.
@@ -686,12 +709,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.mode)
             ```
+
         """
         return self._header.mode if self._header is not None else cast("_Image", self._decoded).mode
 
     @property
     def bit_depth(self) -> int:
-        """Sample depth: 8, 10, 12, 16, or 32 for signed integer and float modes.
+        """
+        Sample depth: 8, 10, 12, 16, or 32 for signed integer and float modes.
 
         Returns:
             Significant bits per sample.
@@ -703,12 +728,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.bit_depth)
             ```
+
         """
         return self._header.bit_depth if self._header is not None else cast("_Image", self._decoded).bit_depth
 
     @property
     def size(self) -> tuple[int, int]:
-        """Image dimensions as (width, height).
+        """
+        Image dimensions as (width, height).
 
         Returns:
             ``(width, height)`` in pixels.
@@ -720,12 +747,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.size)
             ```
+
         """
         return self._header.size if self._header is not None else cast("_Image", self._decoded).size
 
     @property
     def width(self) -> int:
-        """Image width in pixels.
+        """
+        Image width in pixels.
 
         Returns:
             The width in pixels.
@@ -737,12 +766,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.width)
             ```
+
         """
         return self.size[0]
 
     @property
     def height(self) -> int:
-        """Image height in pixels.
+        """
+        Image height in pixels.
 
         Returns:
             The height in pixels.
@@ -754,12 +785,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.height)
             ```
+
         """
         return self.size[1]
 
     @property
     def format(self) -> str | None:
-        """Detected input format, or None for a newly created image.
+        """
+        Detected input format, or None for a newly created image.
 
         Returns:
             The format name, such as ``"PNG"``, or None.
@@ -771,12 +804,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.format)
             ```
+
         """
         return self._format
 
     @property
     def info(self) -> dict[object, object]:
-        """Mutable metadata dictionary.
+        """
+        Mutable metadata dictionary.
 
         Returns:
             Metadata copied from the source and updated by later operations.
@@ -788,12 +823,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.info)
             ```
+
         """
         return self._info
 
     @property
     def is_animated(self) -> bool:
-        """Whether the image contains more than one frame or page.
+        """
+        Whether the image contains more than one frame or page.
 
         Returns:
             True when ``n_frames`` is greater than one.
@@ -805,12 +842,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.is_animated)
             ```
+
         """
         return self.n_frames > 1
 
     @property
     def n_frames(self) -> int:
-        """Number of frames or pages.
+        """
+        Number of frames or pages.
 
         Returns:
             The frame or page count. A still image returns 1.
@@ -821,6 +860,7 @@ class Image:
 
             assert Image.new("RGB", (2, 2)).n_frames == 1
             ```
+
         """
         if self._declared_frames is not None:
             return self._declared_frames
@@ -829,7 +869,8 @@ class Image:
         return len(self._frames) if self._frames is not None else 1
 
     def tell(self) -> int:
-        """Return the current zero-based frame index.
+        """
+        Return the current zero-based frame index.
 
         Examples:
             ```python
@@ -843,12 +884,14 @@ class Image:
 
         Raises:
             ValueError: The image is closed.
+
         """
         self._check_open()
         return self._frame
 
     def seek(self, frame: int, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> None:
-        """Select a frame; raise EOFError when the index is outside the image.
+        """
+        Select a frame; raise EOFError when the index is outside the image.
 
         Args:
             frame: Zero-based frame or page index.
@@ -867,6 +910,7 @@ class Image:
             EOFError: ``frame`` is outside the sequence.
             TypeError: A progress option has the wrong type.
             ValueError: The image is closed or its frame changes during decoding.
+
         """
         validate_progress(progress, show_progress=show_progress)
         self._check_open()
@@ -915,7 +959,8 @@ class Image:
 
     @property
     def has_transparency_data(self) -> bool:
-        """Whether alpha or transparency metadata exists, even if opaque.
+        """
+        Whether alpha or transparency metadata exists, even if opaque.
 
         Returns:
             True when the image has an alpha band or transparency metadata.
@@ -927,11 +972,13 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(image.has_transparency_data)
             ```
+
         """
         return self.mode in ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F") or "transparency" in self.info or (self.palette is not None and self.palette.mode == "RGBA")
 
     def load(self, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> PixelAccess:
-        """Return a pixel accessor for the current raster.
+        """
+        Return a pixel accessor for the current raster.
 
         Access pixels with ``pixels[x, y]``; negative coordinates count from
         the right or bottom. The accessor stays bound to this raster across
@@ -958,6 +1005,7 @@ class Image:
             pixels = image.load()
             pixels[0, 0] = (255, 0, 0)
             ```
+
         """
         validate_progress(progress, show_progress=show_progress)
         if self._encoded is not None and (progress is not None or show_progress):
@@ -971,7 +1019,8 @@ class Image:
 
     @property
     def __array_interface__(self) -> dict[str, object]:
-        """Expose a read-only pixel snapshot without requiring NumPy.
+        """
+        Expose a read-only pixel snapshot without requiring NumPy.
 
         Arrays have shape ``(height, width)`` for single-band images and
         ``(height, width, channels)`` otherwise. Palette modes expose indices,
@@ -1006,7 +1055,8 @@ class Image:
         return shape, typestr
 
     def buffer_view(self) -> memoryview:
-        """Return a read-only byte view without copying pixel storage.
+        """
+        Return a read-only byte view without copying pixel storage.
 
                 The view keeps its allocation alive after image mutation, frame changes,
                 or close. Native image writes detach through copy-on-write. Mode 1 and
@@ -1015,13 +1065,13 @@ class Image:
         their physical buffer, including row padding and storage orientation;
         external writes remain visible. Release the view to relinquish its owner.
 
-                Returns:
+        Returns:
                     A read-only ``memoryview`` of the pixel bytes.
 
-                Raises:
+        Raises:
                     ValueError: The image is closed or its mode cannot be viewed directly.
 
-                Examples:
+        Examples:
                     ```python
                     from blanket import Image
 
@@ -1030,12 +1080,14 @@ class Image:
                     assert pixels.readonly
                     pixels.release()
                     ```
+
         """
         self.load()
         return image_buffer_view(self._native)
 
     def array_view(self) -> np.ndarray:
-        """Return a read-only NumPy view of unscaled samples without copying.
+        """
+        Return a read-only NumPy view of unscaled samples without copying.
 
         Use (height, width) for single-band images and HWC otherwise, retaining
         dtype and byte order. Ownership follows buffer_view; mapped arrays retain
@@ -1058,6 +1110,7 @@ class Image:
             pixels = image.array_view()
             assert pixels.shape == (8, 8, 3)
             ```
+
         """
         import numpy as np
 
@@ -1065,7 +1118,8 @@ class Image:
         return np.frombuffer(self.buffer_view(), dtype=typestr).reshape(shape)
 
     def to_capsule(self, *, copy: bool = False) -> object:
-        """Export a read-only native snapshot as a ``blanket.image.v1`` capsule.
+        """
+        Export a read-only native snapshot as a ``blanket.image.v1`` capsule.
 
         The capsule owns its pixels until its last reference is released, even
         after this image is changed or closed. copy=True creates independent
@@ -1093,6 +1147,7 @@ class Image:
             image.close()
             # The capsule still owns the pixel snapshot.
             ```
+
         """
         if not isinstance(copy, bool):
             raise TypeError("copy must be a boolean")
@@ -1101,7 +1156,8 @@ class Image:
 
     @property
     def im(self) -> _Image:
-        """Blanket's native image core, available after loading the image.
+        """
+        Blanket's native image core, available after loading the image.
 
         This is a Blanket ``_Image`` object, not a Pillow ``ImagingCore``.
 
@@ -1115,12 +1171,14 @@ class Image:
             image = Image.new("RGB", (2, 2))
             core = image.im
             ```
+
         """
         self.load()
         return self._native
 
     def getim(self) -> _Image:
-        """Return Blanket's native image core.
+        """
+        Return Blanket's native image core.
 
         The result is the same object as ``im``; it is not a Pillow capsule.
 
@@ -1134,11 +1192,13 @@ class Image:
             image = Image.new("RGB", (2, 2))
             assert image.getim() is image.im
             ```
+
         """
         return self.im
 
     def verify(self) -> None:
-        """Check the image container without decoding deferred pixels.
+        """
+        Check the image container without decoding deferred pixels.
 
         PNG verification checks chunk lengths and checksums. JPEG and WebP
         headers are checked when opening; pixel data is checked on load.
@@ -1152,6 +1212,7 @@ class Image:
             image = Image.new("RGB", (2, 2))
             image.verify()
             ```
+
         """
         if self._encoded is not None:
             if self.format == "PNG":
@@ -1162,7 +1223,8 @@ class Image:
         self.load()
 
     def load_djpeg(self) -> None:
-        """Load the raster and emit a deprecation warning for this compatibility method.
+        """
+        Load the raster and emit a deprecation warning for this compatibility method.
 
         Examples:
             ```python
@@ -1171,12 +1233,14 @@ class Image:
             image = Image.new("RGB", (2, 2))
             image.load_djpeg()
             ```
+
         """
         warnings.warn("load_djpeg is deprecated and will be removed in Pillow 14 (2027-10-15). Use the built-in JPEG decoder instead, or call djpeg yourself.", DeprecationWarning, stacklevel=2)
         self.load()
 
     def draft(self, mode: str | None, size: tuple[int, int] | None) -> tuple[str, tuple[int, int, float, float]] | None:
-        """Configure reduced JPEG or still WebP decoding before loading pixels.
+        """
+        Configure reduced JPEG or still WebP decoding before loading pixels.
 
         JPEG uses native 1/2, 1/4, or 1/8 decoding. Still WebP uses native
         scaling by an integer divisor. Output is rounded up to cover the
@@ -1202,6 +1266,7 @@ class Image:
             image = Image.new("RGB", (8, 8))
             image.draft("L", (4, 4))
             ```
+
         """
         self._check_open()
         data = self._draft_source
@@ -1239,7 +1304,8 @@ class Image:
         return self.mode, (0, 0, width / scale, height / scale)
 
     def show(self, title: str | None = None) -> None:
-        """Save a temporary PNG and launch the system image viewer.
+        """
+        Save a temporary PNG and launch the system image viewer.
 
         Set ``BLANKET_IMAGE_VIEWER`` to a command and optional arguments to
         select another viewer. The temporary file remains available while the
@@ -1255,6 +1321,7 @@ class Image:
             image = Image.new("RGB", (8, 8), "navy")
             image.show()
             ```
+
         """
         self.load()
         display = self if self.mode in ("1", "L", "LA", "P", "PA", "RGB", "RGBA") else self.convert("RGB")
@@ -1275,7 +1342,8 @@ class Image:
             cleanup.pop_all()
 
     def close(self) -> None:
-        """Release the image's pixel buffer.
+        """
+        Release the image's pixel buffer.
 
         Examples:
             ```python
@@ -1284,6 +1352,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.close()
             ```
+
         """
         if self._decoded is not None:
             self._decoded.close()
@@ -1304,7 +1373,8 @@ class Image:
             self.readonly = 0
 
     def convert(self, mode: str | None = None, matrix: Sequence[float] | None = None, dither: int | None = None, palette: int = Palette.WEB, colors: int = 256, *, bit_depth: int | None = None) -> Image:
-        """Return a new image converted to a supported mode.
+        """
+        Return a new image converted to a supported mode.
 
         Args:
             mode: Destination mode: `1`, `L`, `LA`, `P`, `PA`, `RGB`, `RGBA`, `HSV`, `CMYK`, `YCbCr`, `LAB`, `I`, `F`, or an `I;16` variant.
@@ -1328,6 +1398,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.convert("L")
             ```
+
         """
         if mode is None or mode == "":
             mode = ("RGBA" if self.has_transparency_data else "RGB") if self.mode == "P" else self.mode
@@ -1454,7 +1525,8 @@ class Image:
             self._native.set_palette(palette.mode, palette.tobytes())
 
     def copy(self) -> Image:
-        """Return an independent copy of the pixels, palette, and metadata.
+        """
+        Return an independent copy of the pixels, palette, and metadata.
 
         Returns:
             A new image with the same pixels and metadata.
@@ -1466,6 +1538,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.copy()
             ```
+
         """
         self._sync_palette()
         result = Image(self._native.copy())
@@ -1473,7 +1546,8 @@ class Image:
         return result
 
     def __copy__(self) -> Image:
-        """Return a shallow copy of the image.
+        """
+        Return a shallow copy of the image.
 
         Examples:
             ```python
@@ -1483,11 +1557,13 @@ class Image:
             image = Image.new("RGB", (4, 4), "red")
             copied = copy.copy(image)
             ```
+
         """
         return self.copy()
 
     def __deepcopy__(self, memo: dict[int, object]) -> Image:
-        """Return a deep copy of the image and its metadata.
+        """
+        Return a deep copy of the image and its metadata.
 
         Args:
             memo: Dictionary tracking copied objects.
@@ -1500,6 +1576,7 @@ class Image:
             image = Image.new("RGB", (4, 4), "red")
             copied = copy.deepcopy(image)
             ```
+
         """
         self._sync_palette()
         result = Image(self._native.copy())
@@ -1508,7 +1585,8 @@ class Image:
         return result
 
     def getexif(self) -> Exif:
-        """Return the image's editable EXIF tags, including nested IFDs.
+        """
+        Return the image's editable EXIF tags, including nested IFDs.
 
         Returns:
             The image EXIF object. Later edits are stored on this image.
@@ -1520,6 +1598,7 @@ class Image:
             image = Image.new("RGB", (8, 8))
             image.getexif()[305] = "Blanket"
             ```
+
         """
         if self._encoded is None:
             self._native.load()
@@ -1615,7 +1694,8 @@ class Image:
         return mp
 
     def get_child_images(self) -> list[Image]:
-        """Return embedded thumbnail or child images referenced in EXIF.
+        """
+        Return embedded thumbnail or child images referenced in EXIF.
 
         Returns:
             Decoded child images, in the order referenced by the EXIF.
@@ -1627,6 +1707,7 @@ class Image:
             image = Image.new("RGB", (8, 8))
             children = image.get_child_images()
             ```
+
         """
         exif = self.getexif()
         if exif.thumbnail is not None:
@@ -1636,7 +1717,8 @@ class Image:
         return []
 
     def getxmp(self, *, strip_namespaces: bool = True) -> dict[str, object]:
-        """Parse XMP XML into nested dictionaries.
+        """
+        Parse XMP XML into nested dictionaries.
 
         Args:
             strip_namespaces: Strip namespace URIs from tag and attribute names.
@@ -1654,6 +1736,7 @@ class Image:
             image = Image.new("RGB", (8, 8))
             xmp = image.getxmp()
             ```
+
         """
         raw = self.info.get("xmp")
         if not isinstance(raw, bytes):
@@ -1667,7 +1750,8 @@ class Image:
             raise ParseError(str(error)) from error
 
     def _repr_png_(self) -> bytes | None:
-        """Return PNG encoded bytes for Jupyter rich display, or None if unavailable.
+        """
+        Return PNG encoded bytes for Jupyter rich display, or None if unavailable.
 
         Examples:
             ```python
@@ -1676,6 +1760,7 @@ class Image:
             image = Image.new("RGB", (8, 8), "white")
             png_bytes = image._repr_png_()
             ```
+
         """
         try:
             return self.encode("PNG", compress_level=1)
@@ -1683,7 +1768,8 @@ class Image:
             return None
 
     def _repr_jpeg_(self) -> bytes | None:
-        """Return JPEG encoded bytes for Jupyter rich display, or None if unavailable.
+        """
+        Return JPEG encoded bytes for Jupyter rich display, or None if unavailable.
 
         Examples:
             ```python
@@ -1692,6 +1778,7 @@ class Image:
             image = Image.new("RGB", (8, 8), "white")
             jpeg_bytes = image._repr_jpeg_()
             ```
+
         """
         try:
             return self.encode("JPEG")
@@ -1699,7 +1786,8 @@ class Image:
             return None
 
     def get_format_mimetype(self) -> str | None:
-        """Return the detected format's MIME type, or None when unknown.
+        """
+        Return the detected format's MIME type, or None when unknown.
 
         Returns:
             A MIME type such as ``"image/png"``, or None.
@@ -1711,6 +1799,7 @@ class Image:
             image = Image.new("RGB", (8, 8))
             mimetype = image.get_format_mimetype()
             ```
+
         """
         if self.format == "PNG" and "loop" in self.info:
             return "image/apng"
@@ -1745,7 +1834,8 @@ class Image:
             self.info["transparency"] = key[0] if self.mode == "L" else tuple(key)
 
     def getpixel(self, xy: tuple[int, int] | list[int]) -> int | tuple[int, ...]:
-        """Return a pixel value, accepting negative coordinates as Pillow does.
+        """
+        Return a pixel value, accepting negative coordinates as Pillow does.
 
         Args:
             xy: Pixel `(x, y)` coordinates. Negative coordinates count from the right or bottom.
@@ -1760,6 +1850,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             pixel = image.getpixel((0, 0))
             ```
+
         """
         if isinstance(xy, (tuple, list)) and len(xy) == 2 and isinstance(xy[0], int) and isinstance(xy[1], int):
             # Native access already validates the image and coordinates.
@@ -1768,7 +1859,8 @@ class Image:
         return self._native.getpixel(_pixel_coordinates(xy))
 
     def getpalette(self, rawmode: str | None = "RGB") -> list[int] | None:
-        """Return interleaved palette entries, or None for non-palette images.
+        """
+        Return interleaved palette entries, or None for non-palette images.
 
         Args:
             rawmode: Channel layout of the palette data, normally `RGB` or `RGBA`.
@@ -1786,6 +1878,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             palette = image.quantize(colors=8).getpalette()
             ```
+
         """
         self.load()
         if self.palette is None:
@@ -1797,7 +1890,8 @@ class Image:
         return palette_channels(data, self.palette.mode, mode)
 
     def remap_palette(self, dest_map: Sequence[int], source_palette: bytes | bytearray | None = None) -> Image:
-        """Return a P image whose palette follows ``dest_map``.
+        """
+        Return a P image whose palette follows ``dest_map``.
 
         The map lists old palette indices in their new order. Unlisted source
         indices become index zero, matching Pillow's remapping behavior.
@@ -1820,8 +1914,8 @@ class Image:
             image.putpalette([0, 0, 0, 255, 0, 0])
             swapped = image.remap_palette([1, 0])
             ```
-        """
 
+        """
         self.load()
         if self.mode not in ("L", "P"):
             raise ValueError("illegal image mode")
@@ -1849,7 +1943,8 @@ class Image:
         return result
 
     def putpixel(self, xy: tuple[int, int], value: float | tuple[int, ...]) -> None:
-        """Write a pixel, accepting negative coordinates.
+        """
+        Write a pixel, accepting negative coordinates.
 
         Palette images accept numeric indices, not RGB color allocation.
 
@@ -1867,6 +1962,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.putpixel((0, 0), (255, 0, 0))
             ```
+
         """
         if self.mode == "P" and isinstance(value, tuple) and len(value) != 1:
             raise ValueError("palette putpixel requires an index")
@@ -1877,7 +1973,8 @@ class Image:
         self._native.putpixel(coordinates, value)
 
     def getdata(self, band: int | None = None) -> list[int | float | tuple[int, ...]]:
-        """Return a flat pixel snapshot, optionally selecting one band.
+        """
+        Return a flat pixel snapshot, optionally selecting one band.
 
         Args:
             band: Zero-based channel index, or None for all channels.
@@ -1895,6 +1992,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             pixels = image.getdata()
             ```
+
         """
         if band is None:
             return self._native.getdata()
@@ -1905,7 +2003,8 @@ class Image:
         return self._native.getbanddata(band, False)
 
     def get_flattened_data(self, band: int | None = None) -> tuple[int | float | tuple[int, ...], ...]:
-        """Return an immutable flat pixel snapshot, as in recent Pillow versions.
+        """
+        Return an immutable flat pixel snapshot, as in recent Pillow versions.
 
         Args:
             band: Zero-based channel index, or None for all channels.
@@ -1923,6 +2022,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             pixels = image.get_flattened_data()
             ```
+
         """
         if band is None:
             return self._native.get_flattened_data()
@@ -1933,7 +2033,8 @@ class Image:
         return self._native.getbanddata(band, True)
 
     def putdata(self, data: Sequence[int | float | tuple[int | float, ...]], scale: float = 1.0, offset: float = 0.0) -> None:
-        """Write pixels in row order.
+        """
+        Write pixels in row order.
 
         Args:
             data: Pixel values in row order. Short input leaves remaining pixels unchanged.
@@ -1947,12 +2048,14 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.putdata([(255, 0, 0)] * 64)
             ```
+
         """
         self._ensure_mutable()
         self._native.putdata(data, scale, offset)
 
     def getcolors(self, maxcolors: int = 256) -> list[tuple[int, int | float | tuple[int, ...]]] | None:
-        """Return unordered (count, pixel) pairs, or None above maxcolors.
+        """
+        Return unordered (count, pixel) pairs, or None above maxcolors.
 
         Args:
             maxcolors: Maximum number of distinct colors to return; exceeding it returns None.
@@ -1967,20 +2070,22 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             counts = image.getcolors(maxcolors=256)
             ```
+
         """
         return self._native.getcolors(max(0, index(maxcolors)))
 
     def putpalette(self, data: Sequence[int] | bytes | ImagePalette, rawmode: str = "RGB") -> None:
-        """Attach an RGB or RGBA palette to an L, P, or PA image.
+        """
+        Attach an RGB or RGBA palette to an L, P, or PA image.
 
-            Args:
+        Args:
         data: Interleaved palette entries or an ImagePalette object.
         rawmode: Channel layout of the palette data, normally `RGB` or `RGBA`.
 
-            Raises:
+        Raises:
                 ValueError: The image mode or palette data is unsupported.
 
-            Examples:
+        Examples:
                 ```python
                 from blanket import Image
 
@@ -1988,6 +2093,7 @@ class Image:
                 image = Image.new("P", (8, 8))
                 image.putpalette([0, 0, 0, 255, 0, 0])
                 ```
+
         """
         from .ImagePalette import ImagePalette
 
@@ -2000,7 +2106,8 @@ class Image:
         self._bands = _BANDS["PA" if self.mode == "PA" else "P"]
 
     def quantize(self, colors: int = 256, method: int | None = None, kmeans: int = 0, palette: Image | None = None, dither: int = Dither.FLOYDSTEINBERG) -> Image:
-        """Return an indexed P image using a generated or supplied palette.
+        """
+        Return an indexed P image using a generated or supplied palette.
 
         MEDIANCUT, MAXCOVERAGE, and FASTOCTREE run in the native backend.
         LIBIMAGEQUANT is unavailable in this build. Generated palette ordering
@@ -2028,8 +2135,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.quantize(colors=8)
             ```
-        """
 
+        """
         self.load()
         indexed_alpha = self.mode == "P" and self.has_transparency_data
         rgba = self.mode == "RGBA" or indexed_alpha
@@ -2063,7 +2170,8 @@ class Image:
         return result
 
     def tobytes(self, encoder_name: str = "raw", *args: object) -> bytes:
-        """Return packed pixels.
+        """
+        Return packed pixels.
 
         Mode `1` uses row-packed bits. `I` is little-endian int32, `F` is
         little-endian float32, and `I;16B` is big-endian uint16. Other
@@ -2087,11 +2195,13 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             pixels = image.tobytes()
             ```
+
         """
         return image_tobytes(self._native, *_raw_args(self.mode, encoder_name, args))
 
     def to_numpy(self, *, layout: str = "HWC", normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None, dtype: str = "float32") -> np.ndarray:
-        """Export an independent, writable, contiguous floating-point NumPy array.
+        """
+        Export an independent, writable, contiguous floating-point NumPy array.
 
         Fuse layout conversion, normalization, and ``(x - mean) / std`` in
         Rust. Layout is HWC, CHW, or HW (single-band only); HWC and CHW keep
@@ -2127,6 +2237,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             array = image.to_numpy(layout="CHW", mean=(0.5, 0.5, 0.5))
             ```
+
         """
         import numpy as np
 
@@ -2135,7 +2246,8 @@ class Image:
         return np.frombuffer(data, dtype=dtype).reshape(self._tensor_shape(layout))
 
     def to_torch(self, *, layout: str = "CHW", normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None) -> Tensor:
-        """Export an independent, writable, contiguous CPU float32 tensor.
+        """
+        Export an independent, writable, contiguous CPU float32 tensor.
 
         Use the normalization, band, and standardization rules of to_numpy.
         The default layout is CHW. PyTorch is imported on demand; NumPy is
@@ -2160,6 +2272,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             tensor = image.to_torch(mean=(0.5, 0.5, 0.5), std=(0.25, 0.25, 0.25))
             ```
+
         """
         import torch
 
@@ -2179,7 +2292,8 @@ class Image:
         return self.height, self.width, channels
 
     def frombytes(self, data: object, decoder_name: str = "raw", *args: object) -> None:
-        """Replace pixels from a raw buffer while retaining image metadata.
+        """
+        Replace pixels from a raw buffer while retaining image metadata.
 
         Args:
             data: Buffer or byte sequence containing packed pixel values.
@@ -2197,6 +2311,7 @@ class Image:
             image = Image.new("RGB", (2, 2))
             image.frombytes(bytes([255, 0, 0]) * 4)
             ```
+
         """
         self.load()
         replacement = frombytes(self.mode, self.size, data, decoder_name, *args, bit_depth=self.bit_depth)
@@ -2209,7 +2324,8 @@ class Image:
         self.readonly = 0
 
     def tobitmap(self, name: str = "image") -> bytes:
-        """Return a mode ``1`` image as X11 bitmap source bytes.
+        """
+        Return a mode ``1`` image as X11 bitmap source bytes.
 
         Args:
             name: ASCII prefix for the bitmap width, height, and data names.
@@ -2227,8 +2343,8 @@ class Image:
             image = Image.new("1", (8, 8))
             bitmap = image.tobitmap("icon")
             ```
-        """
 
+        """
         self.load()
         if self.mode != "1":
             raise ValueError("not a bitmap")
@@ -2236,7 +2352,8 @@ class Image:
         return ops_xbm(self._native, name)
 
     def effect_spread(self, distance: int) -> Image:
-        """Return an image with pixels randomly sampled from nearby positions.
+        """
+        Return an image with pixels randomly sampled from nearby positions.
 
         With `BLANKET_DETERMINISTIC=1`, each call uses the same seed.
 
@@ -2253,15 +2370,16 @@ class Image:
             image = Image.new("RGB", (8, 8), "navy")
             spread = image.effect_spread(2)
             ```
-        """
 
+        """
         self.load()
         result = Image(ops_spread(self._native, index(distance)))
         result.info.update(self._metadata_info())
         return result
 
     def filter(self, filter: Filter | type[Filter]) -> Image:
-        """Return a filtered image, accepting a filter instance or class.
+        """
+        Return a filtered image, accepting a filter instance or class.
 
         Args:
             filter: Filter instance or filter class from `ImageFilter`.
@@ -2282,8 +2400,8 @@ class Image:
 
             result = image.filter(ImageFilter.GaussianBlur(radius=2))
             ```
-        """
 
+        """
         self.load()
         operation = filter() if callable(filter) else filter
         apply_filter = getattr(operation, "filter", None)
@@ -2300,7 +2418,8 @@ class Image:
         return result
 
     def paste(self, im: Image | str | int | tuple[int, ...], box: Image | tuple[int, ...] | None = None, mask: Image | None = None) -> None:
-        """Paste pixels or a color, optionally interpolating through an L/RGBA mask.
+        """
+        Paste pixels or a color, optionally interpolating through an L/RGBA mask.
 
         High-depth images retain sample precision. Masks can be 8-bit or match
         the image depth. Numeric fills use sample units; CSS colors scale to
@@ -2322,8 +2441,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.paste("red", (0, 0, 4, 4))
             ```
-        """
 
+        """
         if isinstance(box, Image):
             if mask is not None:
                 raise ValueError("If using second argument as mask, third argument must be None")
@@ -2371,7 +2490,8 @@ class Image:
         image_paste(self._native, source._native, box[:2], mask._native if mask is not None else None, not isinstance(im, Image), fill_size)
 
     def alpha_composite(self, im: Image, dest: tuple[int, int] = (0, 0), source: tuple[int, ...] = (0, 0), *, linear_light: bool = False, transfer: str = "srgb", blend_mode: str = "normal") -> None:
-        """Composite an RGBA source region onto this image in place.
+        """
+        Composite an RGBA source region onto this image in place.
 
         Args:
             im: RGBA source image.
@@ -2393,6 +2513,7 @@ class Image:
             overlay = Image.new("RGBA", (4, 4), (255, 0, 0, 128))
             image.alpha_composite(overlay, dest=(2, 2))
             ```
+
         """
         if not isinstance(source, (list, tuple)) or len(source) not in (2, 4):
             raise ValueError("Source must be a sequence of length 2 or 4")
@@ -2426,7 +2547,8 @@ class Image:
         self.paste(alpha_composite(self.crop(box), overlay), box)
 
     def putalpha(self, alpha: Image | int) -> None:
-        """Replace alpha in place, promoting 1/L, P, and RGB to LA, PA, and RGBA.
+        """
+        Replace alpha in place, promoting 1/L, P, and RGB to LA, PA, and RGBA.
 
         LA, PA, and RGBA retain their color channels. La/RGBa and RGBX convert
         to straight alpha before replacement. High-depth alpha
@@ -2445,8 +2567,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.putalpha(128)
             ```
-        """
 
+        """
         if self.mode not in ("1", "L", "LA", "La", "P", "PA", "RGB", "RGBA", "RGBa", "RGBX"):
             raise ValueError("image has wrong mode")
         if isinstance(alpha, Image):
@@ -2470,7 +2592,8 @@ class Image:
         self.info.pop("transparency", None)
 
     def split(self) -> tuple[Image, ...]:
-        """Return independent single-band images in channel order.
+        """
+        Return independent single-band images in channel order.
 
         Returns:
             One image per band, in channel order.
@@ -2482,8 +2605,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             red, green, blue = image.split()
             ```
-        """
 
+        """
         if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
             return (self.copy(),)
         bands = tuple(Image(native) for native in ops_split(self._native))
@@ -2495,7 +2618,8 @@ class Image:
         return bands
 
     def getbands(self) -> tuple[str, ...]:
-        """Return channel names in pixel order.
+        """
+        Return channel names in pixel order.
 
         Returns:
             Band names such as ``("R", "G", "B")``.
@@ -2507,11 +2631,13 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             bands = image.getbands()
             ```
+
         """
         return self._bands
 
     def getchannel(self, channel: int | str) -> Image:
-        """Return an independent image for a channel name or index.
+        """
+        Return an independent image for a channel name or index.
 
         Args:
             channel: Channel name, such as `R`, or zero-based channel index.
@@ -2529,6 +2655,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             red = image.getchannel("R")
             ```
+
         """
         self.load()
         channel = self._channel_index(channel)
@@ -2553,7 +2680,8 @@ class Image:
         return channel
 
     def histogram(self, mask: Image | None = None, extrema: tuple[float, float] | None = None) -> list[int]:
-        """Return 256 bins per band; extrema controls I and F binning.
+        """
+        Return 256 bins per band; extrema controls I and F binning.
 
         Args:
             mask: Optional 1 or L mask; pixels with a zero mask value are excluded.
@@ -2572,8 +2700,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             counts = image.histogram()
             ```
-        """
 
+        """
         self.load()
         if mask is not None:
             mask.load()
@@ -2586,7 +2714,8 @@ class Image:
         return ops_histogram(self._native, None if mask is None else mask._native)
 
     def getextrema(self) -> tuple[int | float, int | float] | tuple[tuple[int | float, int | float], ...] | None:
-        """Return the minimum and maximum sample value of each band.
+        """
+        Return the minimum and maximum sample value of each band.
 
         Returns:
             One ``(minimum, maximum)`` pair, or a tuple of pairs for multiband images. None when the image is empty.
@@ -2598,6 +2727,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             extrema = image.getextrema()
             ```
+
         """
         if self.mode in ("RGB;F", "RGBA;F"):
             ranges = self._native.getextrema_float()
@@ -2612,7 +2742,8 @@ class Image:
         return tuple(ranges)
 
     def getbbox(self, *, alpha_only: bool = True) -> tuple[int, int, int, int] | None:
-        """Return the nonzero bounding box, using alpha for LA, PA, and RGBA by default.
+        """
+        Return the nonzero bounding box, using alpha for LA, PA, and RGBA by default.
 
         Args:
             alpha_only: For LA, La, PA, RGBA, and RGBa images, inspect only alpha when true; otherwise inspect all channels.
@@ -2627,11 +2758,13 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             box = image.getbbox()
             ```
+
         """
         return self._native.getbbox(alpha_only)
 
     def point(self, lut: Sequence[float] | Callable[[int], float], mode: str | None = None) -> Image:
-        """Map 8-bit channels through a table or a function evaluated 256 times.
+        """
+        Map 8-bit channels through a table or a function evaluated 256 times.
 
         Mode `F` accepts a callable applied to each floating-point sample.
 
@@ -2652,8 +2785,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.point(lambda value: 255 - value)
             ```
-        """
 
+        """
         self.load()
         if mode is not None and mode != self.mode:
             raise ValueError("point mode conversion is not supported")
@@ -2678,7 +2811,8 @@ class Image:
         return result
 
     def thumbnail(self, size: tuple[float, float], resample: int = Resampling.BICUBIC, reducing_gap: float | None = 2.0) -> None:
-        """Shrink in place to fit size, preserving aspect ratio without upscaling.
+        """
+        Shrink in place to fit size, preserving aspect ratio without upscaling.
 
         Before loading pixels, request native reduced decoding for unopened
         JPEG and still WebP rasters. Other formats and loaded images use full
@@ -2700,6 +2834,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             image.thumbnail((4, 4))
             ```
+
         """
         self._check_open()
         target = ops_thumbnail_size(self.size, size)
@@ -2721,7 +2856,8 @@ class Image:
         self.palette = resized.palette
 
     def reduce(self, factor: int | tuple[int, int], box: tuple[int, int, int, int] | None = None) -> Image:
-        """Average integer blocks, rounding the output dimensions up.
+        """
+        Average integer blocks, rounding the output dimensions up.
 
         factor can specify horizontal and vertical factors separately.
         box selects a nonempty source rectangle within the image.
@@ -2745,8 +2881,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.reduce(2)
             ```
-        """
 
+        """
         self.load()
         factor = factor if isinstance(factor, (list, tuple)) else (factor, factor)
         factors = tuple(index(value) for value in factor)
@@ -2772,7 +2908,8 @@ class Image:
         return result
 
     def entropy(self, mask: Image | None = None, extrema: tuple[float, float] | None = None) -> float:
-        """Return Shannon entropy over all channel histogram bins.
+        """
+        Return Shannon entropy over all channel histogram bins.
 
         An L mask selects pixels with nonzero values. Each channel uses 256
         bins. Extrema controls binning for high-bit-depth and wide scalar
@@ -2792,15 +2929,16 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             entropy = image.entropy()
             ```
-        """
 
+        """
         self.load()
         if mask is not None:
             mask.load()
         return ops_entropy(self._native, None if mask is None else mask._native, extrema)
 
     def transpose(self, method: int) -> Image:
-        """Return a flipped or right-angle rotated copy using ``Transpose``.
+        """
+        Return a flipped or right-angle rotated copy using ``Transpose``.
 
         Args:
             method: Flip or right-angle rotation from `Image.Transpose`.
@@ -2818,8 +2956,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.transpose(Image.Transpose.ROTATE_90)
             ```
-        """
 
+        """
         method = index(method)
         if method not in range(7):
             raise ValueError("No such transpose operation")
@@ -2831,7 +2969,8 @@ class Image:
     def transform(
         self, size: tuple[int, int], method: int | ImageTransformHandler | SupportsGetData, data: Sequence[object] | None = None, resample: int = Resampling.NEAREST, fill: int = 1, fillcolor: str | int | tuple[int, ...] | None = None
     ) -> Image:
-        """Map source pixels to a new canvas using a ``Transform`` method.
+        """
+        Map source pixels to a new canvas using a ``Transform`` method.
 
         AFFINE and PERSPECTIVE use inverse mapping coefficients. EXTENT takes
         a source rectangle. QUAD takes NW, SW, SE, NE source corners; MESH
@@ -2860,8 +2999,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.transform((8, 8), Image.Transform.AFFINE, (1, 0, 1, 0, 1, 0))
             ```
-        """
 
+        """
         if isinstance(method, ImageTransformHandler):
             return method.transform(size, self, resample=resample, fill=fill)
         if hasattr(method, "getdata"):
@@ -2913,7 +3052,8 @@ class Image:
         return result
 
     def crop(self, box: tuple[float, float, float, float] | None = None) -> Image:
-        """Return the rectangular region defined by ``box``.
+        """
+        Return the rectangular region defined by ``box``.
 
         Coordinates are ``(left, upper, right, lower)``. Areas outside the
         source image are padded with zero-valued pixels, as in Pillow.
@@ -2934,8 +3074,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.crop((1, 1, 7, 7))
             ```
-        """
 
+        """
         if box is None:
             self.load()
             native = ops_transpose(self._native, 1)
@@ -2966,7 +3106,8 @@ class Image:
         progress: ProgressCallback | None = None,
         show_progress: bool = False,
     ) -> Image:
-        """Return a resized copy, using BICUBIC unless a filter is specified.
+        """
+        Return a resized copy, using BICUBIC unless a filter is specified.
 
         ``box`` selects a source rectangle within the image. ``reducing_gap``
         optionally enables integer reduction before filtering (at least 1.0).
@@ -2998,8 +3139,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.resize((16, 16), Image.Resampling.LANCZOS)
             ```
-        """
 
+        """
         validate_progress(progress, show_progress=show_progress)
         method = Resampling.BICUBIC if resample is None else resample
         if method not in range(8):
@@ -3051,7 +3192,8 @@ class Image:
         return result
 
     def remap(self, coordinates: Image, resample: int = Resampling.NEAREST, *, border: str = "constant", fillcolor: float | Sequence[float] = 0, premultiply_alpha: bool = True) -> Image:
-        """Sample through a reusable RGB;F coordinate map.
+        """
+        Sample through a reusable RGB;F coordinate map.
 
         Red stores source x, green stores source y, and blue is ignored.
         Pixel centers are (x + 0.5, y + 0.5); map dimensions set output size.
@@ -3087,6 +3229,7 @@ class Image:
             coordinates = image.lens_map(k1=0.1)
             result = image.remap(coordinates, Image.Resampling.BILINEAR, border="clamp")
             ```
+
         """
         return self._remap(coordinates, resample, border, fillcolor, premultiply_alpha)
 
@@ -3112,7 +3255,8 @@ class Image:
         return result
 
     def polar_map(self, size: tuple[int, int] | None = None, *, center: tuple[float, float] | None = None, radius: float | None = None, scaling: str = "linear") -> Image:
-        """Build a reusable RGB;F map from polar output to Cartesian source.
+        """
+        Build a reusable RGB;F map from polar output to Cartesian source.
 
         Columns represent radius and rows represent angle. At output (x, y),
         t=(x+0.5)/width and theta=2*pi*(y+0.5)/height. Linear scaling uses
@@ -3141,6 +3285,7 @@ class Image:
             coordinates = image.polar_map((256, 360), scaling="log")
             result = image.remap(coordinates, Image.Resampling.BILINEAR, border="reflect")
             ```
+
         """
         self._check_open()
         if not self.width or not self.height:
@@ -3165,7 +3310,8 @@ class Image:
         fillcolor: float | Sequence[float] = 0,
         premultiply_alpha: bool = True,
     ) -> Image:
-        """Resample into polar coordinates using polar_map followed by remap.
+        """
+        Resample into polar coordinates using polar_map followed by remap.
 
         Preserve mode, sample depth, and current-frame metadata. See polar_map
         for radial spacing, angular orientation, and pixel-center conventions;
@@ -3191,6 +3337,7 @@ class Image:
             ```python
             result = image.polar((256, 360), scaling="log", border="clamp")
             ```
+
         """
         coordinates = self.polar_map(size, center=center, radius=radius, scaling=scaling)
         try:
@@ -3199,7 +3346,8 @@ class Image:
             coordinates.close()
 
     def lens_map(self, *, k1: float = 0, k2: float = 0, k3: float = 0, center: tuple[float, float] | None = None, focal: tuple[float, float] | None = None) -> Image:
-        """Build a reusable radial lens correction map for this image size.
+        """
+        Build a reusable radial lens correction map for this image size.
 
         For each destination pixel center, let u=(x-cx)/fx, v=(y-cy)/fy,
         r2=u*u+v*v, and s=1+k1*r2+k2*r2*r2+k3*r2*r2*r2. Sample the source
@@ -3234,6 +3382,7 @@ class Image:
             coordinates = image.lens_map(k1=-0.1, k2=0.01)
             result = image.remap(coordinates)
             ```
+
         """
         self._check_open()
         center, focal = self._lens_geometry(center, focal)
@@ -3262,7 +3411,8 @@ class Image:
         fillcolor: float | Sequence[float] = 0,
         premultiply_alpha: bool = True,
     ) -> Image:
-        """Correct radial distortion, lateral color shifts, and radial falloff.
+        """
+        Correct radial distortion, lateral color shifts, and radial falloff.
 
         Use the destination-to-source direction described by `lens_map`.
         For RGB images, green uses that map directly while red and blue
@@ -3314,6 +3464,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.lens_correct(k1=-0.1, chromatic=(1.01, 0.99), vignetting=(-0.12, 0.02), border="clamp")
             ```
+
         """
         coordinates = self.lens_map(k1=k1, k2=k2, k3=k3, center=center, focal=focal)
         try:
@@ -3325,7 +3476,8 @@ class Image:
             coordinates.close()
 
     def seam_carve(self, size: tuple[int, int], *, progress: ProgressCallback | None = None, show_progress: bool = False) -> Image:
-        """Return a content-aware resized copy by removing or inserting seams.
+        """
+        Return a content-aware resized copy by removing or inserting seams.
 
         Support 8-bit L/LA/RGB/RGBA and 10/12/16-bit L/RGB/RGBA. Retarget
         width first, then height, using minimum-energy connected seams and
@@ -3358,6 +3510,7 @@ class Image:
             image = Image.new("RGB", (12, 8), (40, 100, 180))
             result = image.seam_carve((9, 8))
             ```
+
         """
         validate_progress(progress, show_progress=show_progress)
         dimensions = tuple(index(value) for value in size)
@@ -3373,7 +3526,8 @@ class Image:
         return result
 
     def rotate(self, angle: float, resample: int = Resampling.NEAREST, expand: bool = False, center: tuple[float, float] | None = None, translate: tuple[float, float] | None = None, fillcolor: str | int | tuple[int, ...] | None = None) -> Image:
-        """Return a copy rotated counterclockwise by an angle in degrees.
+        """
+        Return a copy rotated counterclockwise by an angle in degrees.
 
         Supports NEAREST (default), BILINEAR, and BICUBIC. The default center
         is the image midpoint; translate shifts the result after rotation.
@@ -3401,8 +3555,8 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.rotate(30, expand=True)
             ```
-        """
 
+        """
         angle %= 360.0
         if not math.isfinite(angle):
             raise ValueError("angle must be finite")
@@ -3427,7 +3581,8 @@ class Image:
         return result
 
     def to_pillow(self) -> object:
-        """Return an equivalent Pillow image for interoperability.
+        """
+        Return an equivalent Pillow image for interoperability.
 
         High-bit-depth `L`/`RGB`/`RGBA` images must be converted to 8 bits first.
         `I`, `F`, and `I;16` variants transfer at their native sample width.
@@ -3446,6 +3601,7 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             pillow_image = image.to_pillow()
             ```
+
         """
         if self.bit_depth != 8 and self.mode not in ("I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
             raise ValueError("to_pillow requires 8-bit pixels; use convert(..., bit_depth=8) explicitly")
@@ -3467,7 +3623,8 @@ class Image:
     def save(self, fp: FilePath | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, compressor: LosslessImageCompressor | LossyImageCompressor | None, **options: object) -> CompressionReport | None: ...
 
     def save(self, fp: FilePath | Writable, format: str | None = None, *, progress: ProgressCallback | None = None, **options: object) -> CompressionReport | None:
-        """Save in a supported raster format or PDF; see the formats guide.
+        """
+        Save in a supported raster format or PDF; see the formats guide.
 
         La and RGBa require explicit conversion before saving. RGBX writes
         JPEG (discarding X); other formats require conversion first.
@@ -3535,8 +3692,8 @@ class Image:
             image = Image.new("RGB", (257, 193), (40, 100, 180))
             image.save("scan.tif", big_tiff=True, tile_size=(128, 64), compression="tiff_lzw", predictor="horizontal")
             ```
-        """
 
+        """
         if fp is None:
             raise TypeError("fp must be a path or binary stream")
         _, report = self._save(fp, format, progress=progress, **options)
@@ -3549,7 +3706,8 @@ class Image:
     def encode(self, format: str, *, progress: ProgressCallback | None = None, compressor: LosslessImageCompressor | LossyImageCompressor | None, **options: object) -> bytes | tuple[bytes, CompressionReport]: ...
 
     def encode(self, format: str, *, progress: ProgressCallback | None = None, **options: object) -> bytes | tuple[bytes, CompressionReport]:
-        """Return encoded image bytes using the same options as save().
+        """
+        Return encoded image bytes using the same options as save().
 
         TIFF accepts ``big_tiff``, ``tile_size``, and ``predictor`` as in save().
 
@@ -3579,6 +3737,7 @@ class Image:
 
             data = Image.new("RGB", (8, 6), "red").encode("WEBP", quality=85)
             ```
+
         """
         if not isinstance(format, str):
             raise TypeError("format must be a string")
@@ -3692,7 +3851,8 @@ class Image:
         return None, report
 
     def __enter__(self) -> Self:
-        """Return the open image for use in a context manager.
+        """
+        Return the open image for use in a context manager.
 
         Examples:
             ```python
@@ -3701,12 +3861,14 @@ class Image:
             with Image.new("RGB", (8, 8), (40, 100, 180)) as image:
                 print(image.size)
             ```
+
         """
         self._check_open()
         return self
 
     def __exit__(self, *exc_info: object) -> None:
-        """Leave the context manager, retaining the decoded image pixels.
+        """
+        Leave the context manager, retaining the decoded image pixels.
 
         Args:
             *exc_info: Exception type, value, and traceback supplied by the context manager.
@@ -3718,10 +3880,12 @@ class Image:
             with Image.new("RGB", (8, 8), (40, 100, 180)) as image:
                 result = image.copy()
             ```
+
         """
 
     def __repr__(self) -> str:
-        """Return a representation containing the image mode and dimensions.
+        """
+        Return a representation containing the image mode and dimensions.
 
         Examples:
             ```python
@@ -3730,11 +3894,13 @@ class Image:
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             print(repr(image))
             ```
+
         """
         return f"<blanket.Image.Image image mode={self.mode} size={self.width}x{self.height}>"
 
     def __eq__(self, other: object) -> bool:
-        """Check equality of mode, size, bit depth, info, palette, and pixel bytes.
+        """
+        Check equality of mode, size, bit depth, info, palette, and pixel bytes.
 
         Args:
             other: Object to compare against.
@@ -3747,6 +3913,7 @@ class Image:
             b = Image.new("RGB", (4, 4), "black")
             print(a == b)
             ```
+
         """
         if not isinstance(other, Image) or type(self) is not type(other):
             return False
@@ -3754,7 +3921,8 @@ class Image:
 
 
 def linear_gradient(mode: str) -> Image:
-    """Return a 256 by 256 vertical L or F gradient.
+    """
+    Return a 256 by 256 vertical L or F gradient.
 
     Args:
         mode: Output mode, L or F.
@@ -3772,6 +3940,7 @@ def linear_gradient(mode: str) -> Image:
         gradient = Image.linear_gradient("L")
         assert gradient.getpixel((0, 255)) == 255
         ```
+
     """
     return Image(ops_linear_gradient(mode))
 
@@ -3791,7 +3960,8 @@ def _float_pixel(mode: str, color: str | float | tuple[float, ...] | None) -> by
 
 
 def new(mode: str, size: tuple[int, int], color: str | float | tuple[float, ...] | None = 0) -> Image:
-    """Create a supported-mode image filled with color.
+    """
+    Create a supported-mode image filled with color.
 
     Args:
         mode: Image mode: `1`, `L`, `LA`, `La`, `P`, `PA`, `RGB`, `RGBA`, `RGBa`, `RGBX`, `HSV`, `CMYK`, `YCbCr`, `LAB`, `I`, `F`, `RGB;F`, `RGBA;F`, or an `I;16` variant.
@@ -3810,8 +3980,8 @@ def new(mode: str, size: tuple[int, int], color: str | float | tuple[float, ...]
 
         image = Image.new("RGB", (64, 64), "navy")
         ```
-    """
 
+    """
     if not isinstance(size, (list, tuple)) or len(size) != 2:
         raise ValueError("Size must be a list or tuple of length 2")
     dimensions = size if type(size) is tuple and type(size[0]) is int and type(size[1]) is int else tuple(index(v) for v in size)
@@ -3839,7 +4009,8 @@ def new(mode: str, size: tuple[int, int], color: str | float | tuple[float, ...]
 
 
 def stack(bands: Iterable[Image]) -> NBandImage:
-    """Stack equal-sized single-band images in input order.
+    """
+    Stack equal-sized single-band images in input order.
 
     Each band retains its sample mode and bit depth. Call `split()` on a
     color image to extract its bands before stacking.
@@ -3864,12 +4035,14 @@ def stack(bands: Iterable[Image]) -> NBandImage:
         raster = Image.stack((*first.split(), *second.split()))
         assert len(raster) == 6
         ```
+
     """
     return NBandImage(bands)
 
 
 def merge(mode: str, bands: Sequence[Image]) -> Image:
-    """Interleave L bands, or copy a matching single-band image.
+    """
+    Interleave L bands, or copy a matching single-band image.
 
     The destination mode may be `1`, `L`, `LA`, `PA`, `RGB`, `RGBA`, `HSV`,
     `CMYK`, `YCbCr`, or `LAB`.
@@ -3892,8 +4065,8 @@ def merge(mode: str, bands: Sequence[Image]) -> Image:
         red, green, blue = image.split()
         result = Image.merge("RGB", (blue, green, red))
         ```
-    """
 
+    """
     bands = tuple(bands)
     if len(bands) == 1 and bands[0].mode == mode and getmodebands(mode) == 1:
         return bands[0].copy()
@@ -3903,7 +4076,8 @@ def merge(mode: str, bands: Sequence[Image]) -> Image:
 
 
 def blend(im1: Image, im2: Image, alpha: float) -> Image:
-    """Interpolate equal-sized images of matching depth, clipping extrapolated values.
+    """
+    Interpolate equal-sized images of matching depth, clipping extrapolated values.
 
     Indexed `P` images are unsupported. `PA` images blend their palette
     colors and quantize the result to indexed alpha.
@@ -3927,8 +4101,8 @@ def blend(im1: Image, im2: Image, alpha: float) -> Image:
         other = Image.new("RGB", image.size, "white")
         result = Image.blend(image, other, 0.25)
         ```
-    """
 
+    """
     im1.load()
     im2.load()
     if im1.mode == "P" or im2.mode == "P":
@@ -3948,7 +4122,8 @@ def blend(im1: Image, im2: Image, alpha: float) -> Image:
 
 
 def composite(image1: Image, image2: Image, mask: Image) -> Image:
-    """Select between images using an L or RGBA mask through native paste.
+    """
+    Select between images using an L or RGBA mask through native paste.
 
     Args:
         image1: First input image; its mode and dimensions must match the second image.
@@ -3970,6 +4145,7 @@ def composite(image1: Image, image2: Image, mask: Image) -> Image:
         mask = Image.new("L", image.size, 128)
         result = Image.composite(image, other, mask)
         ```
+
     """
     if image1.size != image2.size:
         raise ValueError("images do not match")
@@ -3979,7 +4155,8 @@ def composite(image1: Image, image2: Image, mask: Image) -> Image:
 
 
 def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, transfer: str = "srgb", blend_mode: str = "normal") -> Image:
-    """Return im2 over im1; inputs must be equal-sized RGBA or RGBA;F of matching depth.
+    """
+    Return im2 over im1; inputs must be equal-sized RGBA or RGBA;F of matching depth.
 
     High-depth inputs use straight-alpha source-over with nearest-integer
     rounding and retain their sample depth.
@@ -4011,8 +4188,8 @@ def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, trans
         overlay = Image.new("RGBA", (8, 8), (255, 0, 0, 128))
         result = Image.alpha_composite(background, overlay)
         ```
-    """
 
+    """
     if transfer not in ("srgb", "linear"):
         raise ValueError("transfer must be 'srgb' or 'linear'")
     if linear_light or im1.mode == "RGBA;F" or blend_mode != "normal":
@@ -4025,7 +4202,8 @@ def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, trans
 
 @dataclass(frozen=True)
 class ImageHeader:
-    """Image description and container metadata without a decoded raster.
+    """
+    Image description and container metadata without a decoded raster.
 
     Mode uses the backend's header color conventions (some expose RGB/RGBA
     for converted or indexed storage). bit_depth reports header precision.
@@ -4041,6 +4219,7 @@ class ImageHeader:
         header = Image.inspect("photo.png")
         print(header.size, header.mode, header.bit_depth)
         ```
+
     """
 
     format: str
@@ -4051,7 +4230,8 @@ class ImageHeader:
 
     @property
     def width(self) -> int:
-        """Image width in pixels.
+        """
+        Image width in pixels.
 
         Returns:
             The width reported by the header.
@@ -4063,12 +4243,14 @@ class ImageHeader:
             header = Image.inspect("photo.jpg")
             width = header.width
             ```
+
         """
         return self.size[0]
 
     @property
     def height(self) -> int:
-        """Image height in pixels.
+        """
+        Image height in pixels.
 
         Returns:
             The height reported by the header.
@@ -4080,12 +4262,14 @@ class ImageHeader:
             header = Image.inspect("photo.jpg")
             height = header.height
             ```
+
         """
         return self.size[1]
 
 
 def inspect(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO, formats: list[str] | tuple[str, ...] | None = None) -> ImageHeader:
-    """Read image headers and available metadata without decoding pixels.
+    """
+    Read image headers and available metadata without decoding pixels.
 
     Accepts paths and binary streams, with an optional format allowlist.
     Reads the encoded file into memory and restores seekable stream positions.
@@ -4114,6 +4298,7 @@ def inspect(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO, 
         header = Image.inspect(stream)
         print(header.size, header.mode, header.bit_depth)
         ```
+
     """
     if formats is not None and not isinstance(formats, (list, tuple)):
         raise TypeError("formats must be a list or tuple")
@@ -4135,7 +4320,8 @@ def open(
     progress: ProgressCallback | None = None,
     show_progress: bool = False,
 ) -> Image:
-    """Open an image, optionally decoding sequence frames on demand.
+    """
+    Open an image, optionally decoding sequence frames on demand.
 
     Still JPEG, WebP, and 8-bit non-indexed PNG images retain their encoded
     bytes and decode pixels on first access. Metadata queries do not decode
@@ -4188,6 +4374,7 @@ def open(
         with Image.open(encoded) as reopened:
             print(reopened.size)
         ```
+
     """
     if mode != "r":
         raise ValueError(f"bad mode {mode!r}")
@@ -4285,7 +4472,8 @@ def decode(
     progress: ProgressCallback | None = None,
     show_progress: bool = False,
 ) -> Image:
-    """Decode encoded bytes without a file or stream.
+    """
+    Decode encoded bytes without a file or stream.
 
     Args:
         data: Bytes or another buffer containing an encoded image.
@@ -4320,6 +4508,7 @@ def decode(
         data = Image.new("RGB", (8, 6), "red").encode("PNG")
         image = Image.decode(data)
         ```
+
     """
     validate_progress(progress, show_progress=show_progress)
     frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
@@ -4461,7 +4650,8 @@ def open_region(
     progress: ProgressCallback | None = None,
     show_progress: bool = False,
 ) -> Image:
-    """Decode a nonempty region of the first image/page.
+    """
+    Decode a nonempty region of the first image/page.
 
     TIFF unsigned 8/16-bit chunky L/RGB/straight RGBA reads only intersecting
     strips or tiles. Other layouts require fallback="full", which eagerly
@@ -4494,6 +4684,7 @@ def open_region(
         region = Image.open_region(BytesIO(data), (1, 2, 5, 6))
         assert region.size == (4, 4)
         ```
+
     """
     validate_progress(progress, show_progress=show_progress)
     if fallback not in ("error", "full"):
@@ -4549,7 +4740,8 @@ def _raw_args(mode: str, codec_name: str, args: tuple[object, ...]) -> tuple[str
 
 
 def frombytes(mode: str, size: tuple[int, int], data: object, decoder_name: str = "raw", *args: object, bit_depth: int = 8) -> Image:
-    """Create an image from bytes; mode 1 uses row-packed bits.
+    """
+    Create an image from bytes; mode 1 uses row-packed bits.
 
     Args:
         mode: Image mode, including `1` (row-packed bits), indexed, integer, float, and 8-bit color modes.
@@ -4573,6 +4765,7 @@ def frombytes(mode: str, size: tuple[int, int], data: object, decoder_name: str 
 
         image = Image.frombytes("RGB", (2, 1), bytes([255, 0, 0, 0, 255, 0]))
         ```
+
     """
     raw_view = None
     try:
@@ -4594,7 +4787,8 @@ def frombytes(mode: str, size: tuple[int, int], data: object, decoder_name: str 
 
 
 def frombuffer(mode: str, size: tuple[int, int], data: Buffer, decoder_name: str = "raw", *args: object) -> Image:
-    """Create an image referencing a buffer when its raw layout can be mapped.
+    """
+    Create an image referencing a buffer when its raw layout can be mapped.
 
     L, P, RGBX, RGBA, CMYK, I;16, I;16L, and I;16B buffers remain shared.
     Source changes remain visible until an image mutation detaches its pixels.
@@ -4625,6 +4819,7 @@ def frombuffer(mode: str, size: tuple[int, int], data: Buffer, decoder_name: str
         image.putpixel((0, 0), 40)
         assert pixels[0] == 30
         ```
+
     """
     if len(args) == 1 and isinstance(args[0], tuple):
         args = args[0]
@@ -4654,7 +4849,8 @@ def frombuffer(mode: str, size: tuple[int, int], data: Buffer, decoder_name: str
 
 
 def from_pillow(image: object, *, copy: bool = False) -> Image:
-    """Import the current frame of a Pillow image, retaining palette and info.
+    """
+    Import the current frame of a Pillow image, retaining palette and info.
 
     Share compatible contiguous storage through Pillow's Arrow interface by
     default, copying modes or row layouts that require conversion. No PyArrow
@@ -4681,6 +4877,7 @@ def from_pillow(image: object, *, copy: bool = False) -> Image:
         source = PillowImage.new("RGB", (32, 32), "navy")
         converted = Image.from_pillow(source)
         ```
+
     """
     if not isinstance(copy, bool):
         raise TypeError("copy must be a boolean")
@@ -4719,7 +4916,8 @@ def from_pillow(image: object, *, copy: bool = False) -> Image:
 
 
 def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = None, copy: bool = True) -> Image:
-    """Create an image from uint8, uint16, int32, float16, float32, or float64 samples.
+    """
+    Create an image from uint8, uint16, int32, float16, float32, or float64 samples.
 
     Args:
         obj: Object exposing the array interface with uint8, uint16, int32, float16, float32, or float64 samples. Float16 samples convert to float32 storage.
@@ -4746,6 +4944,7 @@ def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = N
         pixels = np.zeros((8, 8, 3), dtype=np.uint8)
         image = Image.fromarray(pixels)
         ```
+
     """
     if not isinstance(copy, bool):
         raise TypeError("copy must be a boolean")

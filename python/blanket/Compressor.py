@@ -32,7 +32,8 @@ def _validate_target_size(target_size: int | str | None) -> int | None:
 
 
 class LossyImageCompressor:
-    """Search for smaller saves within an additional decoded-pixel error limit.
+    """
+    Search for smaller saves within an additional decoded-pixel error limit.
 
     ``max_rmse`` is the maximum RGB root-mean-square error relative to the
     normal save, on a 0-255 scale (including for high-bit-depth images).
@@ -65,7 +66,8 @@ class LossyImageCompressor:
     """
 
     def __init__(self, *, max_rmse: float = 2.0, effort: int = 7, target_size: int | str | None = None, metric: str | None = None, min_score: float | None = None, show_progress: bool = False, return_report: bool = False) -> None:
-        """Configure LossyImageCompressor.
+        """
+        Configure LossyImageCompressor.
 
         Args:
             max_rmse: Maximum additional RGB root mean square error relative to the normal save, from 0 through 255. Alpha must match exactly.
@@ -130,7 +132,8 @@ class LossyImageCompressor:
 
     @property
     def metric(self) -> str | None:
-        """Configured perceptual metric, or None.
+        """
+        Configured perceptual metric, or None.
 
         Returns:
             ``ssim``, ``ms_ssim``, ``ssimulacra2``, or None when no metric is set.
@@ -142,12 +145,14 @@ class LossyImageCompressor:
             compressor = LossyImageCompressor(metric="ssim", min_score=0.98)
             print(compressor.metric)
             ```
+
         """
         return self._native.metric
 
     @property
     def min_score(self) -> float | None:
-        """Configured minimum perceptual score, or None.
+        """
+        Configured minimum perceptual score, or None.
 
         Returns:
             The minimum accepted score for ``metric``, or None when no metric is set.
@@ -159,12 +164,14 @@ class LossyImageCompressor:
             compressor = LossyImageCompressor(metric="ssim", min_score=0.98)
             print(compressor.min_score)
             ```
+
         """
         return self._native.min_score
 
     @property
     def target_size(self) -> int | None:
-        """Configured byte budget after stripping metadata, or None.
+        """
+        Configured byte budget after stripping metadata, or None.
 
         Returns:
             The maximum encoded size in bytes, or None when no budget is set.
@@ -176,12 +183,14 @@ class LossyImageCompressor:
             compressor = LossyImageCompressor(target_size=65536)
             print(compressor.target_size)
             ```
+
         """
         return self._target_size
 
     @property
     def return_report(self) -> bool:
-        """Whether save() and encode() include a compression report.
+        """
+        Whether save() and encode() include a compression report.
 
         Examples:
             ```python
@@ -190,12 +199,14 @@ class LossyImageCompressor:
             compressor = LossyImageCompressor(return_report=True)
             print(compressor.return_report)
             ```
+
         """
         return self._return_report
 
     @property
     def max_rmse(self) -> float:
-        """Configured maximum additional RGB error.
+        """
+        Configured maximum additional RGB error.
 
         Examples:
             ```python
@@ -211,12 +222,14 @@ class LossyImageCompressor:
 
         Returns:
             The maximum additional decoded RGB error accepted by the search.
+
         """
         return self._native.max_rmse
 
     @property
     def effort(self) -> int:
-        """Configured search effort.
+        """
+        Configured search effort.
 
         Examples:
             ```python
@@ -232,12 +245,14 @@ class LossyImageCompressor:
 
         Returns:
             The search effort, from 1 through 10.
+
         """
         return self._native.effort
 
 
 class LosslessImageCompressor:
-    """Configure optimization for ``image.save(..., compressor=...)``.
+    """
+    Configure optimization for ``image.save(..., compressor=...)``.
 
     Args:
         effort: Optimization effort from 1 (fastest) to 10 (most thorough).
@@ -281,7 +296,8 @@ class LosslessImageCompressor:
     """
 
     def __init__(self, *, effort: int = 7, target_size: int | str | None = None, show_progress: bool = False, return_report: bool = False) -> None:
-        """Configure LosslessImageCompressor.
+        """
+        Configure LosslessImageCompressor.
 
         Args:
             effort: Integer search effort from 1 (fastest) through 10 (most thorough); booleans are rejected.
@@ -322,7 +338,8 @@ class LosslessImageCompressor:
 
     @property
     def return_report(self) -> bool:
-        """Whether save() and encode() include a compression report.
+        """
+        Whether save() and encode() include a compression report.
 
         Examples:
             ```python
@@ -331,12 +348,14 @@ class LosslessImageCompressor:
             compressor = LosslessImageCompressor(return_report=True)
             print(compressor.return_report)
             ```
+
         """
         return self._return_report
 
     @property
     def target_size(self) -> int | None:
-        """Configured byte budget after stripping metadata, or None.
+        """
+        Configured byte budget after stripping metadata, or None.
 
         Returns:
             The maximum encoded size in bytes, or None when no budget is set.
@@ -348,12 +367,14 @@ class LosslessImageCompressor:
             compressor = LosslessImageCompressor(target_size=65536)
             print(compressor.target_size)
             ```
+
         """
         return self._target_size
 
     @property
     def effort(self) -> int:
-        """Configured search effort.
+        """
+        Configured search effort.
 
         Examples:
             ```python
@@ -369,5 +390,6 @@ class LosslessImageCompressor:
 
         Returns:
             The search effort, from 1 through 10.
+
         """
         return self._native.effort

@@ -1,4 +1,5 @@
-"""Native focus and full-reference perceptual quality metrics for SDR images.
+"""
+Native focus and full-reference perceptual quality metrics for SDR images.
 
 Comparison metrics require current frames with matching dimensions. Supported modes are L, LA,
 RGB, RGBA (8/10/12/16-bit where available), I;16 variants, F, RGB;F, and RGBA;F.
@@ -22,7 +23,8 @@ __all__ = ["focus_measure", "ms_ssim", "ssim", "ssimulacra2"]
 
 
 def focus_measure(image: Image.Image) -> float:
-    """Return the variance of the four-neighbor Laplacian of the current frame.
+    """
+    Return the variance of the four-neighbor Laplacian of the current frame.
 
     Convert normalized RGB to grayscale using weights (0.299, 0.587, 0.114).
     Use grayscale samples directly. Compute the sum of the four orthogonal
@@ -50,6 +52,7 @@ def focus_measure(image: Image.Image) -> float:
         with Image.open("photo.jpg") as image:
             score = ImageMetrics.focus_measure(image)
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -63,7 +66,8 @@ def _score(reference: Image.Image, distorted: Image.Image, algorithm: str) -> fl
 
 
 def ssim(reference: Image.Image, distorted: Image.Image) -> float:
-    """Return mean structural similarity, from -1 to 1 (higher is better).
+    """
+    Return mean structural similarity, from -1 to 1 (higher is better).
 
     Use an 11x11 Gaussian window with sigma 1.5, population covariance,
     K1=0.01 and K2=0.03. Average valid window centers, then RGB channels.
@@ -89,12 +93,14 @@ def ssim(reference: Image.Image, distorted: Image.Image) -> float:
         distorted = Image.new("RGB", reference.size, "royalblue")
         score = ImageMetrics.ssim(reference, distorted)
         ```
+
     """
     return _score(reference, distorted, "ssim")
 
 
 def ms_ssim(reference: Image.Image, distorted: Image.Image) -> float:
-    """Return five-scale structural similarity, from 0 to 1 (higher is better).
+    """
+    Return five-scale structural similarity, from 0 to 1 (higher is better).
 
     Use SSIM's window/statistics at each scale and weights
     (0.0448, 0.2856, 0.3001, 0.2363, 0.1333). Multiply contrast-structure
@@ -122,12 +128,14 @@ def ms_ssim(reference: Image.Image, distorted: Image.Image) -> float:
         distorted = Image.new("RGB", reference.size, "royalblue")
         score = ImageMetrics.ms_ssim(reference, distorted)
         ```
+
     """
     return _score(reference, distorted, "ms_ssim")
 
 
 def ssimulacra2(reference: Image.Image, distorted: Image.Image) -> float:
-    """Return SSIMULACRA2 quality (higher is better; identical images score 100).
+    """
+    Return SSIMULACRA2 quality (higher is better; identical images score 100).
 
     The reference is the original and distorted is its modified/encoded copy;
     this metric is asymmetric. Very poor matches can have negative scores.
@@ -153,5 +161,6 @@ def ssimulacra2(reference: Image.Image, distorted: Image.Image) -> float:
         distorted = Image.new("RGB", reference.size, "royalblue")
         score = ImageMetrics.ssimulacra2(reference, distorted)
         ```
+
     """
     return _score(reference, distorted, "ssimulacra2")

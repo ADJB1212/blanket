@@ -28,7 +28,8 @@ def _crop_result(image: Image.Image, box: _Box | None) -> tuple[_Box | None, Ima
 
 
 def trim_border(image: Image.Image, color: _Fill | None = None, *, tolerance: float = 0.0) -> tuple[_Box | None, Image.Image]:
-    """Crop away margins matching a background sample.
+    """
+    Crop away margins matching a background sample.
 
     The bounding box encloses all pixels that differ in any band. Pixels
     matching the background inside that box remain part of the crop.
@@ -59,6 +60,7 @@ def trim_border(image: Image.Image, color: _Fill | None = None, *, tolerance: fl
         box, cropped = ImageOps.trim_border(image)
         assert box == (2, 3, 8, 9) and cropped.size == (6, 6)
         ```
+
     """
     image.load()
     values = None if color is None else [color] if isinstance(color, (int, float)) else list(color)
@@ -66,7 +68,8 @@ def trim_border(image: Image.Image, color: _Fill | None = None, *, tolerance: fl
 
 
 def trim_alpha(image: Image.Image, *, threshold: float = 0.0) -> tuple[_Box | None, Image.Image]:
-    """Crop transparent margins using the source alpha or transparency data.
+    """
+    Crop transparent margins using the source alpha or transparency data.
 
     Args:
         image: Source image. Palette transparency and color keys are expanded
@@ -83,6 +86,7 @@ def trim_alpha(image: Image.Image, *, threshold: float = 0.0) -> tuple[_Box | No
 
     Raises:
         ValueError: The threshold is negative or nonfinite.
+
     """
     if not isfinite(threshold) or threshold < 0:
         raise ValueError("threshold must be finite and nonnegative")
@@ -97,7 +101,8 @@ def trim_alpha(image: Image.Image, *, threshold: float = 0.0) -> tuple[_Box | No
 
 @dataclass(frozen=True, slots=True)
 class Homography:
-    """Describe a source-to-destination projective transformation.
+    """
+    Describe a source-to-destination projective transformation.
 
     Coordinates use pixel edges, so the top-left pixel center is ``(0.5, 0.5)``.
 
@@ -106,6 +111,7 @@ class Homography:
             Divide the first two transformed coordinates by the third.
         inliers: Indices of accepted correspondence pairs in their input order.
         rms_error: Root-mean-square reprojection error in destination pixels.
+
     """
 
     matrix: _Matrix
@@ -113,7 +119,8 @@ class Homography:
     rms_error: float
 
     def transform_points(self, points: Iterable[_Point]) -> list[_Point]:
-        """Project source points into destination coordinates.
+        """
+        Project source points into destination coordinates.
 
         Args:
             points: Finite ``(x, y)`` pairs in source pixel-edge coordinates.
@@ -123,6 +130,7 @@ class Homography:
 
         Raises:
             ValueError: A point projects to a nonfinite destination.
+
         """
         points = list(points)
         if len(points) >= 64:
@@ -146,7 +154,8 @@ def _estimate(pairs: Iterable[tuple[_Point, _Point]], threshold: float, trials: 
 
 
 def estimate_homography(source: Iterable[_Point], destination: Iterable[_Point], *, threshold: float = 2.0, trials: int = 512) -> Homography:
-    """Fit a projective warp from corresponding points with deterministic RANSAC.
+    """
+    Fit a projective warp from corresponding points with deterministic RANSAC.
 
     Normalize point coordinates before fitting and refine using the consensus
     inliers. Four nondegenerate correspondences determine an exact warp.
@@ -172,6 +181,7 @@ def estimate_homography(source: Iterable[_Point], destination: Iterable[_Point],
         moved = [(x + 4, y + 2) for x, y in source]
         homography = ImageOps.estimate_homography(source, moved)
         ```
+
     """
     return _estimate(zip(source, destination, strict=True), threshold, trials)
 
@@ -188,7 +198,8 @@ def _analysis_image(image: Image.Image, scale: float = 1.0) -> Image.Image:
 
 
 def match_homography(reference: Image.Image, image: Image.Image, *, threshold: float = 3.0, max_features: int = 512) -> Homography:
-    """Estimate the projective warp from a moving image to a fixed reference.
+    """
+    Estimate the projective warp from a moving image to a fixed reference.
 
     Match mean-centered 9-by-9 luminance patches around Harris corners. A
     match must be distinctive and agree in both directions. The patch
@@ -209,6 +220,7 @@ def match_homography(reference: Image.Image, image: Image.Image, *, threshold: f
     Raises:
         ValueError: The inputs or controls are invalid, or the images lack
             sufficient distinctive overlapping features.
+
     """
     max_features = index(max_features)
     if not 4 <= max_features <= 512:
@@ -229,7 +241,8 @@ def match_homography(reference: Image.Image, image: Image.Image, *, threshold: f
 
 
 def stitch(reference: Image.Image, image: Image.Image, *, homography: Homography | Sequence[float] | None = None, feather: float = 32.0, resample: int = Image.Resampling.BILINEAR) -> Image.Image:
-    """Stitch a fixed reference and a moving image onto their combined canvas.
+    """
+    Stitch a fixed reference and a moving image onto their combined canvas.
 
     Blend overlapping pixels with normalized distance-to-edge weights.
     In images with alpha, visible samples receive weights proportional to
@@ -261,6 +274,7 @@ def stitch(reference: Image.Image, image: Image.Image, *, homography: Homography
         panorama = ImageOps.stitch(left, right, homography=(1, 0, 8, 0, 1, 0, 0, 0, 1))
         assert panorama.size == (20, 8)
         ```
+
     """
     if homography is None:
         homography = match_homography(reference, image)
@@ -290,7 +304,8 @@ def _warp(image: Image.Image, size: tuple[int, int], matrix: Sequence[float], re
 
 
 def deskew(image: Image.Image, *, max_angle: float = 15.0, step: float = 0.25, resample: int = Image.Resampling.BILINEAR, expand: bool = False, fill: _Fill | None = None) -> tuple[float, Image.Image]:
-    """Detect and correct the dominant skew of text rows or horizontal grid lines.
+    """
+    Detect and correct the dominant skew of text rows or horizontal grid lines.
 
     Estimate skew by maximizing the concentration of foreground luminance in
     horizontal rows. Foreground is measured relative to the median frame edge.
@@ -313,6 +328,7 @@ def deskew(image: Image.Image, *, max_angle: float = 15.0, step: float = 0.25, r
 
     Raises:
         ValueError: The input is empty or the angle, sampling, or fill is invalid.
+
     """
     frame = _analysis_image(image, min(1.0, _FEATURE_SIDE / max(1, *image.size)))
     angle = ops_skew_angle(frame._native, max_angle, step)
@@ -326,7 +342,8 @@ def deskew(image: Image.Image, *, max_angle: float = 15.0, step: float = 0.25, r
 
 
 def document_corners(image: Image.Image) -> _Quad | None:
-    """Detect a contrasting quadrilateral page against its surrounding background.
+    """
+    Detect a contrasting quadrilateral page against its surrounding background.
 
     Find the largest connected foreground region relative to the image border,
     then simplify its convex hull to four points. Analyze images with a
@@ -342,6 +359,7 @@ def document_corners(image: Image.Image) -> _Quad | None:
 
     Raises:
         ValueError: The input is empty or its luminance contains nonfinite values.
+
     """
     frame = _analysis_image(image, min(1.0, _FEATURE_SIDE / max(1, *image.size)))
     quad = ops_page_quad(frame._native)
@@ -353,7 +371,8 @@ def document_corners(image: Image.Image) -> _Quad | None:
 
 
 def rectify_document(image: Image.Image, corners: Sequence[_Point] | None = None, *, size: tuple[int, int] | None = None, resample: int = Image.Resampling.BILINEAR, fill: _Fill = 0) -> Image.Image:
-    """Warp a quadrilateral page to an upright rectangular canvas.
+    """
+    Warp a quadrilateral page to an upright rectangular canvas.
 
     Args:
         image: Source frame containing the page.
@@ -381,6 +400,7 @@ def rectify_document(image: Image.Image, corners: Sequence[_Point] | None = None
         corners = [(8, 4), (68, 8), (72, 53), (5, 55)]
         page = ImageOps.rectify_document(image, corners, size=(64, 48))
         ```
+
     """
     quad = document_corners(image) if corners is None else tuple((float(x), float(y)) for x, y in corners)
     if quad is None:

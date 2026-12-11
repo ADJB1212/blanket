@@ -40,7 +40,8 @@ def _executor() -> ThreadPoolExecutor:
 
 
 def submit[T](operation: Callable[[], T], *, device: str) -> TransferFuture[T]:
-    """Schedule an operation while retaining the caller's CUDA stream context.
+    """
+    Schedule an operation while retaining the caller's CUDA stream context.
 
     Args:
         operation: Callable executed on a transfer worker.
@@ -49,6 +50,7 @@ def submit[T](operation: Callable[[], T], *, device: str) -> TransferFuture[T]:
 
     Returns:
         An awaitable Future propagating the callable's result or exception.
+
     """
     stream = None
     if device.startswith("cuda:"):
@@ -88,7 +90,8 @@ def submit[T](operation: Callable[[], T], *, device: str) -> TransferFuture[T]:
 
 
 class Event:
-    """A retained GPU completion point independent of an image handle.
+    """
+    A retained GPU completion point independent of an image handle.
 
     Use an image or reduction's record_event method to create events. done
     polls without waiting; wait blocks the CPU; Stream.wait_event orders later
@@ -96,7 +99,8 @@ class Event:
     """
 
     def __init__(self, resource: MetalImage | Tensor | CudaImage, runtime: str, device: str) -> None:
-        """Retain a backend resource and capture its completion point.
+        """
+        Retain a backend resource and capture its completion point.
 
         Args:
             resource: Native Metal image, MPS tensor, or CUDA image resource.
@@ -105,6 +109,7 @@ class Event:
 
         PyTorch MPS records an event on the current stream; other runtimes use
         the retained resource's existing completion point.
+
         """
         self._resource = resource
         self.runtime = runtime
@@ -117,7 +122,8 @@ class Event:
             self._event.record()
 
     def done(self) -> bool:
-        """Check completion without blocking the CPU.
+        """
+        Check completion without blocking the CPU.
 
         Returns:
             True once the retained GPU work has completed, otherwise False.
@@ -128,6 +134,7 @@ class Event:
             if event.done():
                 print("GPU work is complete")
             ```
+
         """
         if self.runtime == "native":
             return cast("MetalImage", self._resource).done()
@@ -140,7 +147,8 @@ class Event:
             return resource.event.done
 
     def wait(self) -> None:
-        """Block the CPU until this completion point finishes.
+        """
+        Block the CPU until this completion point finishes.
 
         Returns:
             None. Pixels remain resident; backend execution errors propagate.
@@ -150,6 +158,7 @@ class Event:
             event = gpu.record_event()
             event.wait()
             ```
+
         """
         if self.runtime == "torch":
             cast("MpsEvent", self._event).synchronize()
@@ -158,7 +167,8 @@ class Event:
 
 
 class Stream:
-    """A CUDA stream context or the shared native Metal ordered queue.
+    """
+    A CUDA stream context or the shared native Metal ordered queue.
 
     CUDA contexts select a nonblocking stream on the requested device and
     restore the caller's context on exit. Metal contexts use the existing
@@ -166,7 +176,8 @@ class Stream:
     """
 
     def __init__(self, backend: str = "metal", *, device: int = 0) -> None:
-        """Create an execution context for resident work.
+        """
+        Create an execution context for resident work.
 
         Args:
             backend: "metal" or "cuda".
@@ -175,6 +186,7 @@ class Stream:
         Raises:
             ValueError: The backend or device is invalid.
             RuntimeError: The requested backend is unavailable.
+
         """
         from .ImageGpu import _require
 
@@ -210,7 +222,8 @@ class Stream:
             self._local.stacks.pop().__exit__(exc_type, exc, traceback)
 
     def wait_event(self, event: Event) -> None:
-        """Order subsequent stream work after a completion event.
+        """
+        Order subsequent stream work after a completion event.
 
         Args:
             event: Event from the same device and compatible runtime. Native
@@ -232,6 +245,7 @@ class Stream:
                 stream.wait_event(event)
                 result = gpu.invert()
             ```
+
         """
         expected = f"cuda:{self.device}" if self.backend == "cuda" else "metal"
         if event.device != expected or (self.backend == "metal" and event.runtime != "native"):
@@ -244,7 +258,8 @@ class Stream:
         # Native images are already committed to the same ordered Metal queue.
 
     def synchronize(self) -> None:
-        """Block the CPU until the stream's previously submitted work completes.
+        """
+        Block the CPU until the stream's previously submitted work completes.
 
         Returns:
             None. Metal waits for its shared native queue; CUDA waits for this
@@ -258,6 +273,7 @@ class Stream:
                 result = gpu.invert()
                 stream.synchronize()
             ```
+
         """
         if self._stream is not None:
             from ._gpu_cuda import cupy

@@ -21,14 +21,16 @@ __all__ = ["Text"]
 
 
 class Text[T: (str, bytes)]:
-    """Reuse a font and text style across measurement and drawing calls.
+    """
+    Reuse a font and text style across measurement and drawing calls.
 
     Wrapping replaces the stored text and can also change its font size.
     Stroke settings apply to subsequent measurements and draws.
     """
 
     def __init__(self, text: T, font: ImageFont.ImageFont | None = None, mode: str = "RGB", spacing: float = 4, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None) -> None:
-        """Initialize text with the font and options used to lay it out.
+        """
+        Initialize text with the font and options used to lay it out.
 
         Args:
             text: Content to lay out. Byte input is decoded as UTF-8.
@@ -40,6 +42,7 @@ class Text[T: (str, bytes)]:
                 when the font supports it. The font chooses the default.
             features: OpenType feature settings such as `"-kern"`.
             language: BCP 47 language tag for font shaping.
+
         """
         self.text = text
         self.font = ImageFont.load_default() if font is None else font
@@ -53,7 +56,8 @@ class Text[T: (str, bytes)]:
         self.stroke_fill: Color = None
 
     def embed_color(self) -> None:
-        """Enable the Pillow-compatible embedded-color setting.
+        """
+        Enable the Pillow-compatible embedded-color setting.
 
         Unsupported glyph representations fall back to outlines in the drawing fill.
 
@@ -67,13 +71,15 @@ class Text[T: (str, bytes)]:
             label = Text("A caption for the image")
             label.embed_color()
             ```
+
         """
         if self.mode not in ("RGB", "RGBA"):
             raise ValueError("Embedded color supported only in RGB and RGBA modes")
         self.embedded_color = True
 
     def stroke(self, width: float = 0, fill: Color = None) -> None:
-        """Set the outline for subsequent measurement and drawing.
+        """
+        Set the outline for subsequent measurement and drawing.
 
         Args:
             width: Outline thickness in pixels. Zero clears the outline.
@@ -86,12 +92,14 @@ class Text[T: (str, bytes)]:
             label = Text("A caption for the image")
             label.stroke(width=1, fill="black")
             ```
+
         """
         self.stroke_width = width
         self.stroke_fill = fill
 
     def get_length(self) -> float:
-        """Measure where the next text run would start.
+        """
+        Measure where the next text run would start.
 
         Returns:
             The advance in pixels along the writing direction. Kerning may
@@ -108,6 +116,7 @@ class Text[T: (str, bytes)]:
             label = Text("A caption for the image")
             advance = label.get_length()
             ```
+
         """
         multiline = "\n" in self.text if isinstance(self.text, str) else b"\n" in self.text
         if multiline:
@@ -115,7 +124,8 @@ class Text[T: (str, bytes)]:
         return self._length(self.text)
 
     def get_bbox(self, xy: tuple[float, float] = (0, 0), anchor: str | None = None, align: str = "left", *, embedded_color: bool = False) -> tuple[float, float, float, float]:
-        """Measure the bounds of the laid-out text, including its stroke.
+        """
+        Measure the bounds of the laid-out text, including its stroke.
 
         Args:
             xy: Position of the anchor in pixels.
@@ -141,6 +151,7 @@ class Text[T: (str, bytes)]:
             label = Text("A caption for the image")
             bounds = label.get_bbox((8, 8), anchor="lt")
             ```
+
         """
         boxes = []
         for (x, y), line, line_anchor in self._layout(xy, anchor, align, embedded_color=embedded_color):
@@ -204,7 +215,8 @@ class Text[T: (str, bytes)]:
         return parts
 
     def wrap(self, width: int, height: int | None = None, scaling: str | tuple[str, int] | None = None) -> Text[T] | None:
-        """Reflow left-to-right text at word boundaries.
+        """
+        Reflow left-to-right text at word boundaries.
 
         Replace the stored text with the lines that fit. Successful scaling
         also updates the stored font.
@@ -233,6 +245,7 @@ class Text[T: (str, bytes)]:
             label = Text("A caption for the image")
             label.wrap(96)
             ```
+
         """
         if self.direction not in (None, "ltr"):
             raise ValueError("Only ltr direction supported")

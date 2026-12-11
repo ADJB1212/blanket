@@ -17,10 +17,12 @@ class Iterator:
     """Iterate from frame zero, yielding the source image at each position."""
 
     def __init__(self, image: Image) -> None:
-        """Retain the source image and start iteration at frame zero.
+        """
+        Retain the source image and start iteration at frame zero.
 
         Args:
             image: Image whose frames this iterator seeks.
+
         """
         self.image = image
         self.position = 0
@@ -45,7 +47,8 @@ class Iterator:
 
 
 def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | None = None) -> list[Image]:
-    """Copy all frames, optionally transform them, and restore source positions.
+    """
+    Copy all frames, optionally transform them, and restore source positions.
 
     Lazy frame caches retain their current contents and eviction order.
 
@@ -63,6 +66,7 @@ def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | 
         with Image.open("animation.gif") as animation:
             frames = ImageSequence.all_frames(animation, lambda frame: frame.convert("RGB"))
         ```
+
     """
     sources = (image,) if isinstance(image, Image) else image
     return [frame for source in sources for frame in _copy_frames(source, range(source.n_frames), func)]
@@ -122,7 +126,8 @@ def _edited_frames(frames: list[Image]) -> list[Image]:
 
 
 def trim(image: Image, start: int | None = None, stop: int | None = None) -> list[Image]:
-    """Copy a slice of the playback frames.
+    """
+    Copy a slice of the playback frames.
 
     A separate APNG fallback image is excluded from playback indices.
     Negative indices count from the end. The source position is preserved.
@@ -145,12 +150,14 @@ def trim(image: Image, start: int | None = None, stop: int | None = None) -> lis
         with Image.open("animation.png") as image:
             last_two = ImageSequence.trim(image, -2)
         ```
+
     """
     return _edited_frames(_playback_frames(image, _playback_range(image)[slice(start, stop)]))
 
 
 def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
-    """Join playback sequences as independent, save-ready frames.
+    """
+    Join playback sequences as independent, save-ready frames.
 
     Decoded GIF animations and mixed-mode APNG animations use RGBA playback
     frames. Separate APNG fallbacks are skipped. Frame durations and source
@@ -173,13 +180,15 @@ def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
         with Image.open("intro.png") as intro, Image.open("outro.png") as outro:
             frames = ImageSequence.concatenate(intro, outro)
         ```
+
     """
     frames = [frame for group in sources for source in ((group,) if isinstance(group, Image) else group) for frame in _playback_frames(source, _playback_range(source))]
     return _edited_frames(frames)
 
 
 def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
-    """Copy playback frames at a different playback speed.
+    """
+    Copy playback frames at a different playback speed.
 
     Source positions are preserved.
 
@@ -202,6 +211,7 @@ def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
         with Image.open("animation.png") as image:
             frames = ImageSequence.retime(image, speed=2)
         ```
+
     """
     if isinstance(speed, bool) or not isinstance(speed, (int, float)):
         raise TypeError("speed must be a number")
@@ -239,7 +249,8 @@ def _quantize_frames(frames: list[Image], colors: int, alpha_threshold: int | No
 
 
 def shared_palette(image: Image | Sequence[Image], colors: int = 256, *, alpha_threshold: int | None = None) -> list[Image]:
-    """Quantize frames together to one palette with stable color indices.
+    """
+    Quantize frames together to one palette with stable color indices.
 
     Opaque pixels from every frame contribute to the palette and map without
     dithering. Transparent pixels share one reserved entry. Hidden RGB is
@@ -266,6 +277,7 @@ def shared_palette(image: Image | Sequence[Image], colors: int = 256, *, alpha_t
         with Image.open("animation.png") as image:
             indexed = ImageSequence.shared_palette(image, colors=64, alpha_threshold=128)
         ```
+
     """
     colors = _bounded_int("colors", colors, 1, 256)
     if alpha_threshold is not None:

@@ -57,7 +57,8 @@ def _filtered_xmp(raw: bytes, policy: MetadataPolicy) -> bytes:
 
 @dataclass(frozen=True)
 class MetadataPolicy:
-    """Select metadata categories and optional EXIF, XMP, and PNG text fields.
+    """
+    Select metadata categories and optional EXIF, XMP, and PNG text fields.
 
     All categories are retained by default. Allowlists use numeric EXIF tags,
     expanded XML names (``{namespace}field``), and PNG text keywords.
@@ -71,6 +72,7 @@ class MetadataPolicy:
 
         policy = ImageMetadata.MetadataPolicy(location=False, text=False)
         ```
+
     """
 
     exif: bool = True
@@ -102,7 +104,8 @@ class MetadataPolicy:
             object.__setattr__(self, name, fields)
 
     def apply(self, info: Mapping[object, object]) -> dict[object, object]:
-        """Return filtered metadata without changing the source mapping.
+        """
+        Return filtered metadata without changing the source mapping.
 
         Examples:
             ```python
@@ -110,6 +113,7 @@ class MetadataPolicy:
 
             result = ImageMetadata.MetadataPolicy(icc_profile=False).apply({"icc_profile": b"profile"})
             ```
+
         """
         result = dict(info)
         for key in _EXIF_ALIASES:

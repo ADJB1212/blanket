@@ -1,4 +1,5 @@
-"""Perceptual image hashes for deduplication and similarity search.
+"""
+Perceptual image hashes for deduplication and similarity search.
 
 The spatial algorithms convert to 8-bit L and resize with Lanczos. Color and
 crop-resistant hashes use orderless histograms without resizing the image.
@@ -37,7 +38,8 @@ def _size(hash_size: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class ImageHash:
-    """Immutable square bit hash, stored as an integer and side length.
+    """
+    Immutable square bit hash, stored as an integer and side length.
 
     Bits are ordered by row, with the top-left bit most significant.
     ``str(value)`` returns lowercase hex padded to fit ``hash_size ** 2`` bits.
@@ -74,7 +76,8 @@ class ImageHash:
 
 
 def hex_to_hash(hexstr: str, hash_size: int | None = None) -> ImageHash:
-    """Restore a hash from hex, optionally specifying its square side length.
+    """
+    Restore a hash from hex, optionally specifying its square side length.
 
     If omitted, the side length is inferred from the number of hex digits.
     Leading zero digits must be retained. Nonzero padding bits are rejected.
@@ -96,6 +99,7 @@ def hex_to_hash(hexstr: str, hash_size: int | None = None) -> ImageHash:
 
         restored = ImageHash.hex_to_hash("00000000000000ff", hash_size=8)
         ```
+
     """
     if not isinstance(hexstr, str):
         raise TypeError("hexstr must be a string")
@@ -130,7 +134,8 @@ def _pack_hashes(hashes: Iterable[ImageHash], hash_size: int | None = None) -> t
 
 
 def nearest_neighbors(query: ImageHash, hashes: Iterable[ImageHash], max_distance: int) -> list[tuple[int, int]]:
-    """Return ``(index, distance)`` pairs within the inclusive Hamming radius.
+    """
+    Return ``(index, distance)`` pairs within the inclusive Hamming radius.
 
     Indices are zero-based positions in ``hashes``. Sort by distance, breaking
     ties by input order. Every occurrence of a matching hash is returned.
@@ -157,6 +162,7 @@ def nearest_neighbors(query: ImageHash, hashes: Iterable[ImageHash], max_distanc
         candidates = [ImageHash.hex_to_hash(value, hash_size=2) for value in ("1", "f")]
         matches = ImageHash.nearest_neighbors(query, candidates, max_distance=1)
         ```
+
     """
     _validate_max_distance(max_distance)
     if not isinstance(query, ImageHash):
@@ -167,7 +173,8 @@ def nearest_neighbors(query: ImageHash, hashes: Iterable[ImageHash], max_distanc
 
 
 def group_hashes(hashes: Iterable[ImageHash], max_distance: int) -> list[list[int]]:
-    """Group zero-based input positions linked within the Hamming radius.
+    """
+    Group zero-based input positions linked within the Hamming radius.
 
     Two positions share a group if a chain of pairs at distance at most
     ``max_distance`` connects them. Include singletons and duplicate positions.
@@ -195,6 +202,7 @@ def group_hashes(hashes: Iterable[ImageHash], max_distance: int) -> list[list[in
         hashes = [ImageHash.hex_to_hash(value, hash_size=2) for value in ("0", "1", "f")]
         groups = ImageHash.group_hashes(hashes, max_distance=1)
         ```
+
     """
     _validate_max_distance(max_distance)
     packed, width = _pack_hashes(hashes)
@@ -204,7 +212,8 @@ def group_hashes(hashes: Iterable[ImageHash], max_distance: int) -> list[list[in
 
 
 def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metric: str = "ssim", min_score: float | None = None) -> list[list[int]]:
-    """Group images connected by pairs that pass both pHash and metric checks.
+    """
+    Group images connected by pairs that pass both pHash and metric checks.
 
     Compute the default 64-bit pHash of each current frame. Verify pairs of
     equal dimensions within the Hamming radius using the selected native
@@ -238,6 +247,7 @@ def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metr
         reference = Image.new("RGB", (64, 64), "navy")
         groups = ImageHash.cluster_images([reference, reference.copy()], min_score=0.98)
         ```
+
     """
     _validate_max_distance(max_distance)
     if not isinstance(metric, str):
@@ -285,7 +295,8 @@ def _hash(image: Image.Image, hash_size: int, side: int, algorithm: str) -> Imag
 
 
 def average_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
-    """Return aHash: each bit is true when a sample exceeds the thumbnail mean.
+    """
+    Return aHash: each bit is true when a sample exceeds the thumbnail mean.
 
     ``hash_size`` is a side length from 2 to 64; the default produces 64 bits.
 
@@ -307,6 +318,7 @@ def average_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
         with Image.open("photo.jpg") as image:
             average = ImageHash.average_hash(image)
         ```
+
     """
     size = _size(hash_size)
     return _hash(image, size, size, "average")
@@ -339,7 +351,8 @@ def _histogram_hash(image: Image.Image, hash_size: int, algorithm: str, mode: st
 
 
 def colorhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
-    """Hash the color distribution without retaining spatial arrangement.
+    """
+    Hash the color distribution without retaining spatial arrangement.
 
     Convert the current frame to 8-bit RGB without resizing. Count a 4x4x4
     RGB histogram (each channel divided into four equal bins), take square
@@ -370,12 +383,14 @@ def colorhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
         with Image.open("photo.jpg") as image:
             colors = ImageHash.colorhash(image)
         ```
+
     """
     return _histogram_hash(image, hash_size, "color", "RGB")
 
 
 def crop_resistant_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
-    """Hash local grayscale texture while discarding spatial arrangement.
+    """
+    Hash local grayscale texture while discarding spatial arrangement.
 
     Convert the current frame to 8-bit L without resizing (float color goes
     through 8-bit RGB first). For each interior
@@ -410,12 +425,14 @@ def crop_resistant_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
         with Image.open("photo.jpg") as image:
             texture = ImageHash.crop_resistant_hash(image)
         ```
+
     """
     return _histogram_hash(image, hash_size, "crop-resistant", "L")
 
 
 def dhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
-    """Return horizontal dHash: a bit is true when the right sample is brighter.
+    """
+    Return horizontal dHash: a bit is true when the right sample is brighter.
 
     The thumbnail is ``(hash_size + 1, hash_size)``. Side lengths are 2 to 64.
 
@@ -437,13 +454,15 @@ def dhash(image: Image.Image, hash_size: int = 8) -> ImageHash:
         with Image.open("photo.jpg") as image:
             difference = ImageHash.dhash(image)
         ```
+
     """
     size = _size(hash_size)
     return _hash(image, size, size, "difference")
 
 
 def phash(image: Image.Image, hash_size: int = 8, highfreq_factor: int = 4) -> ImageHash:
-    """Return pHash using a separable, unnormalized two-dimensional DCT-II.
+    """
+    Return pHash using a separable, unnormalized two-dimensional DCT-II.
 
     Resize to ``hash_size * highfreq_factor`` square, then threshold the top-left
     ``hash_size`` square coefficients against their median, including DC.
@@ -470,6 +489,7 @@ def phash(image: Image.Image, hash_size: int = 8, highfreq_factor: int = 4) -> I
         with Image.open("photo.jpg") as image:
             perceptual = ImageHash.phash(image)
         ```
+
     """
     size = _size(hash_size)
     if isinstance(highfreq_factor, bool) or not isinstance(highfreq_factor, int):

@@ -1,4 +1,5 @@
-"""Pillow-compatible image enhancement classes backed by native kernels.
+"""
+Pillow-compatible image enhancement classes backed by native kernels.
 
 Color, Contrast, Brightness, and Sharpness operate on 8-bit images, including
 `1`, `LA`, `PA`, `HSV`, `CMYK`, `YCbCr`, and `LAB`, as well as 10/12/16-bit
@@ -36,7 +37,8 @@ class _Enhance:
         return Image.Image(operation(source._native))
 
     def enhance(self, factor: float) -> Image.Image:
-        """Return an enhanced copy, interpolated by an unrestricted factor.
+        """
+        Return an enhanced copy, interpolated by an unrestricted factor.
 
         Args:
             factor: Enhancement factor: 1 retains the image, 0 gives the degenerate image, and values above 1 strengthen the effect.
@@ -49,8 +51,8 @@ class _Enhance:
             enhancer = ImageEnhance.Contrast(image)
             result = enhancer.enhance(1.5)
             ```
-        """
 
+        """
         source = self.image
         indexed = source.mode == "PA"
         if indexed:
@@ -70,7 +72,8 @@ class Color(_Enhance):
     """Adjust image color balance."""
 
     def __init__(self, image: Image.Image) -> None:
-        """Configure Color.
+        """
+        Configure Color.
 
         Args:
             image: Input image.
@@ -83,6 +86,7 @@ class Color(_Enhance):
             enhancer = ImageEnhance.Color(image)
             result = enhancer.enhance(1.5)
             ```
+
         """
         self.image = image
         self.intermediate_mode = "LA" if image.mode == "RGBA" else "L"
@@ -95,7 +99,8 @@ class Contrast(_Enhance):
     """Adjust image contrast around the rounded mean luminance."""
 
     def __init__(self, image: Image.Image) -> None:
-        """Configure Contrast.
+        """
+        Configure Contrast.
 
         Args:
             image: Input image.
@@ -108,6 +113,7 @@ class Contrast(_Enhance):
             enhancer = ImageEnhance.Contrast(image)
             result = enhancer.enhance(1.5)
             ```
+
         """
         self.image = image
         self.degenerate = self._make_degenerate(enhance_contrast)
@@ -117,7 +123,8 @@ class Brightness(_Enhance):
     """Adjust image brightness relative to black."""
 
     def __init__(self, image: Image.Image) -> None:
-        """Configure Brightness.
+        """
+        Configure Brightness.
 
         Args:
             image: Input image.
@@ -130,6 +137,7 @@ class Brightness(_Enhance):
             enhancer = ImageEnhance.Brightness(image)
             result = enhancer.enhance(1.5)
             ```
+
         """
         self.image = image
         self.degenerate = self._make_degenerate(enhance_brightness)
@@ -139,7 +147,8 @@ class Sharpness(_Enhance):
     """Adjust sharpness relative to Pillow's 3x3 smooth filter."""
 
     def __init__(self, image: Image.Image) -> None:
-        """Configure Sharpness.
+        """
+        Configure Sharpness.
 
         Args:
             image: Input image.
@@ -152,6 +161,7 @@ class Sharpness(_Enhance):
             enhancer = ImageEnhance.Sharpness(image)
             result = enhancer.enhance(1.5)
             ```
+
         """
         self.image = image
         self.degenerate = self._make_degenerate(enhance_sharpness)

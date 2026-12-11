@@ -1,4 +1,5 @@
-"""Structured failures from image codecs and cooperative cancellation.
+"""
+Structured failures from image codecs and cooperative cancellation.
 
 File access errors and ordinary API argument errors retain their usual Python
 types. Unrecognized input retains UnidentifiedImageError. Recognized codec
@@ -16,12 +17,14 @@ class CodecError(OSError):
     """A codec failure, with an optional format and operation name."""
 
     def __init__(self, message: str, *, format: str | None = None, operation: str | None = None) -> None:
-        """Initialize a codec error with an optional format and operation identifier.
+        """
+        Initialize a codec error with an optional format and operation identifier.
 
         Args:
             message: Error text stored on the exception.
             format: Container or codec name, when known.
             operation: Operation that failed, such as decoding or encoding.
+
         """
         super().__init__(message)
         self.format = format

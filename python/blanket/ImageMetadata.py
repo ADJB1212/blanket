@@ -65,7 +65,8 @@ _GEO_MODEL_TAGS = frozenset({33550, 33922, 34264})
 
 @dataclass(frozen=True, slots=True)
 class GeoTIFF:
-    """Read-only model tags and horizontal CRS identification for a TIFF page.
+    """
+    Read-only model tags and horizontal CRS identification for a TIFF page.
 
     Attributes:
         pixel_scale: The three model-space scale values for the raster axes.
@@ -77,6 +78,7 @@ class GeoTIFF:
         epsg_code: The numeric EPSG identifier for the horizontal CRS.
 
     Each field is None when its metadata is absent.
+
     """
 
     pixel_scale: tuple[float, float, float] | None
@@ -144,7 +146,8 @@ def _geotiff_record(tags: dict[int, object], types: dict[int, int]) -> GeoTIFF:
 
 
 def get_geotiff(fp: _File, *, page: int = 0) -> GeoTIFF | None:
-    """Read georeferencing tags from a page of a classic TIFF or BigTIFF.
+    """
+    Read georeferencing tags from a page of a classic TIFF or BigTIFF.
 
     Read the selected directory without decoding the raster. Keep the
     original model coordinates and derive the CRS name from stored citations.
@@ -173,6 +176,7 @@ def get_geotiff(fp: _File, *, page: int = 0) -> GeoTIFF | None:
         if geo is not None:
             print(geo.epsg_code, geo.pixel_scale)
         ```
+
     """
     page = index(page)
     if page < 0:
@@ -267,7 +271,8 @@ def rewrite(
     dpi: tuple[float, float] | _Unchanged | None = _UNCHANGED,
     policy: MetadataPolicy | None = None,
 ) -> bytes:
-    """Rewrite JPEG, PNG/APNG, WebP, or JPEG XL metadata without decoding pixels.
+    """
+    Rewrite JPEG, PNG/APNG, WebP, or JPEG XL metadata without decoding pixels.
 
     Omitted categories are preserved; None removes a category. text replaces
     PNG text (XMP remains separate). dpi synchronizes EXIF and JPEG/PNG density;
@@ -302,6 +307,7 @@ def rewrite(
 
         ImageMetadata.rewrite("photo.jpg", "public.jpg", policy=ImageMetadata.MetadataPolicy(location=False))
         ```
+
     """
     if policy is not None and not isinstance(policy, MetadataPolicy):
         raise TypeError("policy must be a MetadataPolicy or None")
@@ -359,7 +365,8 @@ def rewrite(
 
 
 def get_resolution(fp: _File, *, conflict: Literal["container", "exif", "error"] = "container") -> Resolution:
-    """Normalize JPEG JFIF, PNG pHYs, BMP, and EXIF/TIFF physical units.
+    """
+    Normalize JPEG JFIF, PNG pHYs, BMP, and EXIF/TIFF physical units.
 
     DPI always means samples per inch; cm densities multiply by 2.54 and
     meter densities by 0.0254. Pixel aspect is physical pixel width/height
@@ -385,13 +392,15 @@ def get_resolution(fp: _File, *, conflict: Literal["container", "exif", "error"]
         resolution = ImageMetadata.get_resolution("photo.jpg")
         print(resolution.dpi, resolution.pixel_aspect)
         ```
+
     """
     data, format, info = _load(fp)
     return parse_resolution(data, format, info, conflict)
 
 
 def get_iptc(fp: _File) -> tuple[tuple[int, int, bytes], ...]:
-    """Read ordered (record, dataset, bytes) IIM fields in JPEG or classic TIFF.
+    """
+    Read ordered (record, dataset, bytes) IIM fields in JPEG or classic TIFF.
 
     Repeated datasets and character-set declarations retain their original bytes.
     Missing records return an empty tuple. Malformed records raise ValueError.
@@ -412,13 +421,15 @@ def get_iptc(fp: _File) -> tuple[tuple[int, int, bytes], ...]:
 
         fields = ImageMetadata.get_iptc("press-photo.jpg")
         ```
+
     """
     data = read_bytes(fp, restore_position=True)
     return tuple(_get_iptc(data))
 
 
 def rewrite_iptc(fp: _File, datasets: Iterable[tuple[int, int, bytes]], output: _File | None = None) -> bytes:
-    """Replace an existing JPEG APP13 or first-page TIFF IPTC IIM record.
+    """
+    Replace an existing JPEG APP13 or first-page TIFF IPTC IIM record.
 
     Return encoded bytes and optionally write output after validation. An empty
     iterable clears the record. A missing record raises ValueError. JPEG retains
@@ -445,6 +456,7 @@ def rewrite_iptc(fp: _File, datasets: Iterable[tuple[int, int, bytes]], output: 
         # The source JPEG already contains an IPTC record.
         ImageMetadata.rewrite_iptc("press-photo.jpg", [(2, 120, b"Updated caption")], "captioned.jpg")
         ```
+
     """
     if output is fp and hasattr(fp, "read"):
         raise ValueError("input and output streams must be distinct")
@@ -471,7 +483,8 @@ def _sidecar_packet(raw: bytes, policy: MetadataPolicy | None) -> bytes | None:
 
 
 def read_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], *, policy: MetadataPolicy | None = None) -> bytes | None:
-    """Read the sibling .xmp packet with the embedded XMP policy rules.
+    """
+    Read the sibling .xmp packet with the embedded XMP policy rules.
 
     Missing, empty, or policy-discarded packets return None. Other filesystem
     errors propagate. Unfiltered packets retain their bytes; no embedded packet
@@ -494,6 +507,7 @@ def read_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], *,
 
         packet = ImageMetadata.read_xmp_sidecar("photo.jpg")
         ```
+
     """
     if policy is not None and not isinstance(policy, MetadataPolicy):
         raise TypeError("policy must be a MetadataPolicy or None")
@@ -504,7 +518,8 @@ def read_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], *,
 
 
 def write_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], xmp: str | _Bytes | None, *, policy: MetadataPolicy | None = None) -> Path:
-    """Write the sibling .xmp using the same policy as embedded XMP.
+    """
+    Write the sibling .xmp using the same policy as embedded XMP.
 
     None, empty, and policy-discarded packets write an empty file, preventing an
     older packet from surviving. Returns the sidecar path. No image is opened.
@@ -528,6 +543,7 @@ def write_xmp_sidecar(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes], x
         if packet is not None:
             ImageMetadata.write_xmp_sidecar("copy.jpg", packet)
         ```
+
     """
     raw = _sidecar_packet(_bytes(xmp, "xmp"), policy)
     return Path(_write_xmp_sidecar(os.fsdecode(fp), raw or b""))
@@ -552,7 +568,8 @@ class C2PAAssertion:
 
 @dataclass(frozen=True, slots=True)
 class C2PAManifest:
-    """A standard, update, timestamp, or compressed manifest.
+    """
+    A standard, update, timestamp, or compressed manifest.
 
     Compressed manifests expose their Brotli payload in ``compressed``.
     """
@@ -573,7 +590,8 @@ class ContentCredentials:
 
 
 def get_c2pa(fp: _File) -> ContentCredentials | None:
-    """Inspect embedded Content Credentials in JPEG, PNG, WebP, HEIF, or AVIF.
+    """
+    Inspect embedded Content Credentials in JPEG, PNG, WebP, HEIF, or AVIF.
 
     Reads paths or binary streams and restores seekable stream positions.
     Returns None when no embedded store is present. The report contains
@@ -591,6 +609,7 @@ def get_c2pa(fp: _File) -> ContentCredentials | None:
 
         credentials = ImageMetadata.get_c2pa("photo.jpg")
         ```
+
     """
     report = _get_c2pa(read_bytes(fp, restore_position=True))
     if report is None:
@@ -606,7 +625,8 @@ def get_c2pa(fp: _File) -> ContentCredentials | None:
 
 
 def get_geometry(fp: _File) -> ImageGeometry:
-    """Report unapplied JPEG/TIFF/HEIF aperture and physical pixel aspect.
+    """
+    Report unapplied JPEG/TIFF/HEIF aperture and physical pixel aspect.
 
     JPEG/TIFF use EXIF DefaultCropOrigin/DefaultCropSize and ActiveArea, with
     density-based aspect. HEIF/AVIF use only primary-item clap/pasp properties.
@@ -629,6 +649,7 @@ def get_geometry(fp: _File) -> ImageGeometry:
 
         geometry = ImageMetadata.get_geometry("scan.tiff")
         ```
+
     """
     data = read_bytes(fp, restore_position=True)
     format, _, _, _ = _inspect(data, None)
@@ -638,7 +659,8 @@ def get_geometry(fp: _File) -> ImageGeometry:
 
 @dataclass(frozen=True)
 class ImageGeometry:
-    """Unapplied aperture and physical pixel width/height ratio.
+    """
+    Unapplied aperture and physical pixel width/height ratio.
 
     clean_aperture is (left, top, right, bottom) in stored-pixel coordinates, or
     None when absent. pixel_aspect defaults to 1.0. source identifies aperture
@@ -652,7 +674,8 @@ class ImageGeometry:
 
 @dataclass(frozen=True)
 class EmbeddedPreview:
-    """Independent encoded preview bytes with their format, size, and origin.
+    """
+    Independent encoded preview bytes with their format, size, and origin.
 
     HEIF/AVIF thumbnails are decoded independently and returned as lossless PNG;
     other previews retain their encoded bytes. WMF previews have no parsed size.
@@ -664,7 +687,8 @@ class EmbeddedPreview:
     source: str
 
     def open(self) -> Image.Image:
-        """Decode this preview as an independent image.
+        """
+        Decode this preview as an independent image.
 
         Returns:
             A new image. The preview bytes are not changed.
@@ -677,12 +701,14 @@ class EmbeddedPreview:
             if previews:
                 image = previews[0].open()
             ```
+
         """
         return Image.open(BytesIO(self.data))
 
 
 def get_previews(fp: _File) -> tuple[EmbeddedPreview, ...]:
-    """Extract EXIF JPEG thumbnails, HEIF/AVIF thumbnails, and EPS previews.
+    """
+    Extract EXIF JPEG thumbnails, HEIF/AVIF thumbnails, and EPS previews.
 
     Primary image pixels are never decoded. Only HEIF/AVIF thumbnail pixels are
     decoded, under the per-image and cumulative pixel budgets. Missing previews
@@ -704,6 +730,7 @@ def get_previews(fp: _File) -> tuple[EmbeddedPreview, ...]:
         for preview in ImageMetadata.get_previews("photo.jpg"):
             print(preview.source, preview.size)
         ```
+
     """
     data, format, info = _load(fp)
     result = []

@@ -78,13 +78,15 @@ def _random(seed: int | None) -> Random:
 
 @dataclass(frozen=True, slots=True)
 class CropReplay:
-    """Hold one sampled crop and resize.
+    """
+    Hold one sampled crop and resize.
 
     Attributes:
         box: ``(left, top, right, bottom)`` in the input coordinates of this
             step. Right and bottom are exclusive.
         size: Resized output dimensions in ``(width, height)`` order.
         resample: Filter selected for the image resize.
+
     """
 
     box: _Box
@@ -102,7 +104,8 @@ class CropReplay:
 
 @dataclass(frozen=True, slots=True)
 class AffineReplay:
-    """Hold one sampled affine transform on a canvas of the same size.
+    """
+    Hold one sampled affine transform on a canvas of the same size.
 
     Attributes:
         matrix: Destination-to-source coefficients ``(a, b, c, d, e, f)``.
@@ -110,6 +113,7 @@ class AffineReplay:
             ``(a*x + b*y + c, d*x + e*y + f)``.
         resample: Filter selected for image sampling.
         fill: Color outside the input bounds, interpreted by ``Image.Image.transform``.
+
     """
 
     matrix: _Matrix
@@ -136,11 +140,13 @@ class AffineReplay:
 
 @dataclass(frozen=True, slots=True)
 class JitterReplay:
-    """Hold the sampled color adjustments and their application order.
+    """
+    Hold the sampled color adjustments and their application order.
 
     Attributes:
         adjustments: Ordered ``(name, value)`` pairs. Brightness, contrast,
             and saturation use multiplicative factors. Hue uses turns.
+
     """
 
     adjustments: tuple[tuple[_Adjustment, float], ...]
@@ -157,12 +163,14 @@ class JitterReplay:
 
 @dataclass(frozen=True, slots=True)
 class EraseReplay:
-    """Hold a sampled erase rectangle or a skipped erase.
+    """
+    Hold a sampled erase rectangle or a skipped erase.
 
     Attributes:
         box: ``(left, top, right, bottom)`` in this step's input coordinates,
             with exclusive right and bottom edges. ``None`` means the step was skipped.
         fill: Color interpreted by ``Image.Image.paste``.
+
     """
 
     box: _Box | None
@@ -178,7 +186,8 @@ class EraseReplay:
 
 @dataclass(frozen=True, slots=True)
 class AugmentationReplay:
-    """Replay an ordered set of sampled steps on an image or its annotations.
+    """
+    Replay an ordered set of sampled steps on an image or its annotations.
 
     Coordinates use pixel edges, with the top-left pixel centered at (0.5, 0.5).
     Point and box mappings can extend outside the output canvas. The caller
@@ -189,6 +198,7 @@ class AugmentationReplay:
         output_size: Augmented image dimensions in the same order.
         steps: Sampled crop, affine, jitter, and erase records in pipeline
             order. Each record uses the coordinate system at its own step.
+
     """
 
     source_size: tuple[int, int]
@@ -200,7 +210,8 @@ class AugmentationReplay:
             raise ValueError(f"replay requires source size {self.source_size}, got {image.size}")
 
     def apply(self, image: Image.Image) -> Image.Image:
-        """Apply the recorded geometry, color adjustments, and erasing.
+        """
+        Apply the recorded geometry, color adjustments, and erasing.
 
         Args:
             image: Source image matching ``source_size`` and compatible with
@@ -213,6 +224,7 @@ class AugmentationReplay:
         Raises:
             ValueError: The image size differs from ``source_size`` or a
                 recorded operation is unsupported for the supplied image.
+
         """
         self._check_size(image)
         result = image
@@ -221,7 +233,8 @@ class AugmentationReplay:
         return image.copy() if result is image else result
 
     def transform_mask(self, mask: Image.Image, *, fill: _Color = 0, erase_fill: _Color | None = None) -> Image.Image:
-        """Replay geometry with nearest-neighbor sampling to preserve mask labels.
+        """
+        Replay geometry with nearest-neighbor sampling to preserve mask labels.
 
         Color jitter is skipped. Erase steps are skipped by default, so
         the returned mask continues to describe occluded pixels.
@@ -238,6 +251,7 @@ class AugmentationReplay:
         Raises:
             ValueError: The mask size differs from ``source_size`` or the
                 mask mode is incompatible with a recorded operation or fill.
+
         """
         self._check_size(mask)
         result = mask
@@ -251,7 +265,8 @@ class AugmentationReplay:
         return mask.copy() if result is mask else result
 
     def transform_keypoints(self, points: Iterable[_Point]) -> list[_Point]:
-        """Map keypoints from the source to the output canvas.
+        """
+        Map keypoints from the source to the output canvas.
 
         Args:
             points: ``(x, y)`` pairs in source pixel-edge coordinates.
@@ -262,6 +277,7 @@ class AugmentationReplay:
 
         Raises:
             ValueError: A recorded affine matrix cannot be inverted.
+
         """
         result = list(points)
         if len(result) >= 64:
@@ -285,7 +301,8 @@ class AugmentationReplay:
         return result
 
     def transform_boxes(self, boxes: Iterable[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
-        """Map each box's four corners through the recorded geometry.
+        """
+        Map each box's four corners through the recorded geometry.
 
         Args:
             boxes: Axis-aligned ``(left, top, right, bottom)`` boxes in source
@@ -298,6 +315,7 @@ class AugmentationReplay:
 
         Raises:
             ValueError: A recorded affine matrix cannot be inverted.
+
         """
         corners = self.transform_keypoints(point for left, top, right, bottom in boxes for point in ((left, top), (right, top), (right, bottom), (left, bottom)))
         result = []
@@ -311,7 +329,8 @@ class _Augmentation:
     __slots__ = ()
 
     def __call__(self, image: Image.Image, *, seed: int | None = None) -> Image.Image:
-        """Apply one random sample to an image and return an independent raster.
+        """
+        Apply one random sample to an image and return an independent raster.
 
         Args:
             image: Source image.
@@ -319,6 +338,7 @@ class _Augmentation:
 
         Returns:
             The augmented current frame as a new image.
+
         """
         result = self._apply(image, _random(seed))
         return image.copy() if result is image else result
@@ -332,7 +352,8 @@ class _Augmentation:
 
 @dataclass(frozen=True, slots=True)
 class RandomResizedCrop(_Augmentation):
-    """Resize a random source rectangle to ``size`` in width, height order.
+    """
+    Resize a random source rectangle to ``size`` in width, height order.
 
     After ten failed attempts, resize a centered crop with the closest
     allowed aspect ratio.
@@ -346,6 +367,7 @@ class RandomResizedCrop(_Augmentation):
 
     Raises:
         ValueError: The size, scale range, aspect ratio range, or filter is invalid.
+
     """
 
     size: tuple[int, int]
@@ -388,7 +410,8 @@ class RandomAffine(_Augmentation):
     fill: _Color | None
 
     def __init__(self, degrees: float | _Range = 0, *, translate: _Range = (0, 0), scale: _Range = (1, 1), shear: float | _Range = 0, resample: int = Image.Resampling.BILINEAR, fill: _Color | None = None) -> None:
-        """Configure rotation, translation, scaling, and horizontal shear.
+        """
+        Configure rotation, translation, scaling, and horizontal shear.
 
         Args:
             degrees: Counterclockwise rotation range or symmetric magnitude.
@@ -397,6 +420,7 @@ class RandomAffine(_Augmentation):
             shear: Horizontal shear in degrees, given as a range or symmetric magnitude below 90 degrees.
             resample: NEAREST, BILINEAR, or BICUBIC.
             fill: Color outside the source, interpreted by ``Image.transform``.
+
         """
         dx, dy = (float(value) for value in translate)
         if not (0 <= dx <= 1 and 0 <= dy <= 1):
@@ -458,7 +482,8 @@ class ColorJitter(_Augmentation):
     hue: _Range
 
     def __init__(self, *, brightness: float | _Range = 0, contrast: float | _Range = 0, saturation: float | _Range = 0, hue: float | _Range = 0) -> None:
-        """Configure independent adjustment ranges.
+        """
+        Configure independent adjustment ranges.
 
         Brightness, contrast, and saturation use the corresponding native
         ``ImageEnhance`` operations. Hue uses 8-bit RGB/RGBA and leaves
@@ -469,6 +494,7 @@ class ColorJitter(_Augmentation):
             contrast: Factor range or symmetric deviation from 1, clipped at 0.
             saturation: Factor range or symmetric deviation from 1, clipped at 0.
             hue: Range or symmetric magnitude in turns within [-0.5, 0.5].
+
         """
         object.__setattr__(self, "brightness", _factor_range("brightness", brightness))
         object.__setattr__(self, "contrast", _factor_range("contrast", contrast))
@@ -483,7 +509,8 @@ class ColorJitter(_Augmentation):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RandomErase(_Augmentation):
-    """Fill a sampled rectangle in the source image.
+    """
+    Fill a sampled rectangle in the source image.
 
     If no rectangle fits after ten attempts, keep the pixels unchanged.
 
@@ -496,6 +523,7 @@ class RandomErase(_Augmentation):
 
     Raises:
         ValueError: The probability, scale range, or aspect ratio range is invalid.
+
     """
 
     probability: float = 0.5

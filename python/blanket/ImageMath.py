@@ -225,7 +225,8 @@ def _compile_expression(expression: str) -> CodeType:
 
 
 def lambda_eval(expression: Callable[[dict[str, object]], object], **operands: object) -> object:
-    """Evaluate a callable receiving a dictionary of images, values, and helpers.
+    """
+    Evaluate a callable receiving a dictionary of images, values, and helpers.
 
     Helpers are int, float, convert, min, max, equal, and notequal. Image
     arithmetic runs in Rust and returns I or F images. Use split and merge
@@ -245,12 +246,14 @@ def lambda_eval(expression: Callable[[dict[str, object]], object], **operands: o
         gray = Image.linear_gradient("L")
         brightened = ImageMath.lambda_eval(lambda args: args["image"] + 10, image=gray)
         ```
+
     """
     return _unwrap(expression(_context(operands)))
 
 
 def unsafe_eval(expression: str, **operands: object) -> object:
-    """Evaluate a trusted Python expression using native image arithmetic.
+    """
+    Evaluate a trusted Python expression using native image arithmetic.
 
     This calls Python eval and is not a sandbox for untrusted expressions
     or operands. Prefer lambda_eval for callable expressions.
@@ -272,6 +275,7 @@ def unsafe_eval(expression: str, **operands: object) -> object:
         gray = Image.linear_gradient("L")
         brightened = ImageMath.unsafe_eval("image + 10", image=gray)
         ```
+
     """
     for name in operands:
         if "__" in name or hasattr(builtins, name):
@@ -293,7 +297,8 @@ def unsafe_eval(expression: str, **operands: object) -> object:
 
 
 def eval(expression: str, **operands: object) -> object:
-    """Compatibility alias for unsafe_eval; evaluate only trusted expressions.
+    """
+    Compatibility alias for unsafe_eval; evaluate only trusted expressions.
 
     Args:
         expression: Trusted Python expression compiled in ``"eval"`` mode.
@@ -312,5 +317,6 @@ def eval(expression: str, **operands: object) -> object:
         gray = Image.linear_gradient("L")
         brightened = ImageMath.eval("image + 10", image=gray)
         ```
+
     """
     return unsafe_eval(expression, **operands)

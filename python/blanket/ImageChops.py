@@ -1,4 +1,5 @@
-"""Pillow-compatible channel operations with native Rust pixel processing.
+"""
+Pillow-compatible channel operations with native Rust pixel processing.
 
 Arithmetic supports matching 8-bit `L`, `LA`, `RGB`, `RGBA`, `HSV`, `CMYK`,
 `YCbCr`, `LAB`, and indexed `P`/`PA` images. All channels, including alpha,
@@ -52,7 +53,8 @@ def _logical(image1: Image.Image, image2: Image.Image, operation: str) -> Image.
 
 
 def logical_and(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the bitwise AND of two bilevel images.
+    """
+    Return the bitwise AND of two bilevel images.
 
     Args:
         image1: First mode 1 image; output uses the top-left overlap.
@@ -72,12 +74,14 @@ def logical_and(image1: Image.Image, image2: Image.Image) -> Image.Image:
         black = Image.new("1", (2, 2), 0)
         assert ImageChops.logical_and(white, black).getpixel((0, 0)) == 0
         ```
+
     """
     return _logical(image1, image2, "and")
 
 
 def logical_or(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the bitwise OR of two bilevel images.
+    """
+    Return the bitwise OR of two bilevel images.
 
     Args:
         image1: First mode 1 image; output uses the top-left overlap.
@@ -97,12 +101,14 @@ def logical_or(image1: Image.Image, image2: Image.Image) -> Image.Image:
         black = Image.new("1", (2, 2), 0)
         assert ImageChops.logical_or(white, black).getpixel((0, 0)) == 255
         ```
+
     """
     return _logical(image1, image2, "or")
 
 
 def logical_xor(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the bitwise XOR of two bilevel images.
+    """
+    Return the bitwise XOR of two bilevel images.
 
     Args:
         image1: First mode 1 image; output uses the top-left overlap.
@@ -121,6 +127,7 @@ def logical_xor(image1: Image.Image, image2: Image.Image) -> Image.Image:
         white = Image.new("1", (2, 2), 1)
         assert ImageChops.logical_xor(white, white).getpixel((0, 0)) == 0
         ```
+
     """
     return _logical(image1, image2, "xor")
 
@@ -135,7 +142,8 @@ def _binary(image1: Image.Image, image2: Image.Image, operation: str, scale: flo
 
 
 def difference(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the absolute difference between corresponding channel values.
+    """
+    Return the absolute difference between corresponding channel values.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -155,12 +163,14 @@ def difference(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.difference(image, other)
         ```
+
     """
     return _binary(image1, image2, "difference")
 
 
 def multiply(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Multiply channel values and divide by the sample maximum (255 at 8 bits).
+    """
+    Multiply channel values and divide by the sample maximum (255 at 8 bits).
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -180,12 +190,14 @@ def multiply(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.multiply(image, other)
         ```
+
     """
     return _binary(image1, image2, "multiply")
 
 
 def screen(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Invert, multiply, and invert again to lighten the inputs.
+    """
+    Invert, multiply, and invert again to lighten the inputs.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -205,12 +217,14 @@ def screen(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.screen(image, other)
         ```
+
     """
     return _binary(image1, image2, "screen")
 
 
 def lighter(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the larger value in each channel.
+    """
+    Return the larger value in each channel.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -230,12 +244,14 @@ def lighter(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.lighter(image, other)
         ```
+
     """
     return _binary(image1, image2, "lighter")
 
 
 def darker(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Return the smaller value in each channel.
+    """
+    Return the smaller value in each channel.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -255,12 +271,14 @@ def darker(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.darker(image, other)
         ```
+
     """
     return _binary(image1, image2, "darker")
 
 
 def add(image1: Image.Image, image2: Image.Image, scale: float = 1.0, offset: int = 0) -> Image.Image:
-    """Add channels, divide by scale, add offset, and clip to the sample range.
+    """
+    Add channels, divide by scale, add offset, and clip to the sample range.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -282,12 +300,14 @@ def add(image1: Image.Image, image2: Image.Image, scale: float = 1.0, offset: in
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.add(image, other)
         ```
+
     """
     return _binary(image1, image2, "add", scale, offset)
 
 
 def subtract(image1: Image.Image, image2: Image.Image, scale: float = 1.0, offset: int = 0) -> Image.Image:
-    """Subtract channels, divide by scale, add offset, and clip to the sample range.
+    """
+    Subtract channels, divide by scale, add offset, and clip to the sample range.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -309,12 +329,14 @@ def subtract(image1: Image.Image, image2: Image.Image, scale: float = 1.0, offse
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.subtract(image, other)
         ```
+
     """
     return _binary(image1, image2, "subtract", scale, offset)
 
 
 def add_modulo(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Add channels with wraparound modulo 2 ** bit_depth (256 at 8 bits).
+    """
+    Add channels with wraparound modulo 2 ** bit_depth (256 at 8 bits).
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -334,12 +356,14 @@ def add_modulo(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.add_modulo(image, other)
         ```
+
     """
     return _binary(image1, image2, "add_modulo")
 
 
 def subtract_modulo(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Subtract channels with wraparound modulo 2 ** bit_depth (256 at 8 bits).
+    """
+    Subtract channels with wraparound modulo 2 ** bit_depth (256 at 8 bits).
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -359,12 +383,14 @@ def subtract_modulo(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.subtract_modulo(image, other)
         ```
+
     """
     return _binary(image1, image2, "subtract_modulo")
 
 
 def soft_light(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Combine images using Pillow's soft-light blend.
+    """
+    Combine images using Pillow's soft-light blend.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -384,12 +410,14 @@ def soft_light(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.soft_light(image, other)
         ```
+
     """
     return _binary(image1, image2, "soft_light")
 
 
 def hard_light(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Multiply or screen according to the second image's channel values.
+    """
+    Multiply or screen according to the second image's channel values.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -409,12 +437,14 @@ def hard_light(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.hard_light(image, other)
         ```
+
     """
     return _binary(image1, image2, "hard_light")
 
 
 def overlay(image1: Image.Image, image2: Image.Image) -> Image.Image:
-    """Multiply or screen according to the first image's channel values.
+    """
+    Multiply or screen according to the first image's channel values.
 
     Args:
         image1: First input image; modes and depths must match. Output uses the top-left overlap.
@@ -434,12 +464,14 @@ def overlay(image1: Image.Image, image2: Image.Image) -> Image.Image:
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.overlay(image, other)
         ```
+
     """
     return _binary(image1, image2, "overlay")
 
 
 def invert(image: Image.Image) -> Image.Image:
-    """Subtract every channel, including alpha, from the sample maximum.
+    """
+    Subtract every channel, including alpha, from the sample maximum.
 
     Args:
         image: Input image.
@@ -457,6 +489,7 @@ def invert(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageChops.invert(image)
         ```
+
     """
     image.load()
     result = Image.Image(chops_invert(image._native))
@@ -471,7 +504,8 @@ def invert(image: Image.Image) -> Image.Image:
 
 
 def offset(image: Image.Image, xoffset: int, yoffset: int | None = None) -> Image.Image:
-    """Translate with wraparound; the vertical offset defaults to xoffset.
+    """
+    Translate with wraparound; the vertical offset defaults to xoffset.
 
     Args:
         image: Input image.
@@ -488,6 +522,7 @@ def offset(image: Image.Image, xoffset: int, yoffset: int | None = None) -> Imag
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageChops.offset(image, xoffset=2, yoffset=1)
         ```
+
     """
     image.load()
     result = Image.Image(chops_offset(image._native, xoffset, xoffset if yoffset is None else yoffset))
@@ -496,7 +531,8 @@ def offset(image: Image.Image, xoffset: int, yoffset: int | None = None) -> Imag
 
 
 def constant(image: Image.Image, value: int) -> Image.Image:
-    """Return a constant L image with the input's dimensions.
+    """
+    Return a constant L image with the input's dimensions.
 
     Args:
         image: Input image.
@@ -512,12 +548,14 @@ def constant(image: Image.Image, value: int) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageChops.constant(image, value=128)
         ```
+
     """
     return Image.new("L", image.size, value)
 
 
 def duplicate(image: Image.Image) -> Image.Image:
-    """Return an independent copy of an image.
+    """
+    Return an independent copy of an image.
 
     Args:
         image: Input image.
@@ -532,12 +570,14 @@ def duplicate(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageChops.duplicate(image)
         ```
+
     """
     return image.copy()
 
 
 def blend(image1: Image.Image, image2: Image.Image, alpha: float) -> Image.Image:
-    """Interpolate two images with a constant blending factor.
+    """
+    Interpolate two images with a constant blending factor.
 
     Args:
         image1: First input image; its mode and dimensions must match the second image.
@@ -558,12 +598,14 @@ def blend(image1: Image.Image, image2: Image.Image, alpha: float) -> Image.Image
         other = Image.new("RGB", image.size, "white")
         result = ImageChops.blend(image, other, alpha=0.5)
         ```
+
     """
     return Image.blend(image1, image2, alpha)
 
 
 def composite(image1: Image.Image, image2: Image.Image, mask: Image.Image) -> Image.Image:
-    """Select between images using an L or RGBA mask.
+    """
+    Select between images using an L or RGBA mask.
 
     Args:
         image1: First input image; its mode and dimensions must match the second image.
@@ -585,5 +627,6 @@ def composite(image1: Image.Image, image2: Image.Image, mask: Image.Image) -> Im
         mask = Image.new("L", image.size, 128)
         result = ImageChops.composite(image, other, mask)
         ```
+
     """
     return Image.composite(image1, image2, mask)

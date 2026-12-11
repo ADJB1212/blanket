@@ -1,4 +1,5 @@
-"""Pillow-compatible filters backed by native Rust pixel kernels.
+"""
+Pillow-compatible filters backed by native Rust pixel kernels.
 
 Convolution, rank, and blur filters operate on 8-bit images, including `1`,
 `LA`, `PA`, `HSV`, `CMYK`, `YCbCr`, and `LAB`.
@@ -82,13 +83,15 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class HoughLine:
-    """A line detected by its normal angle and signed offset.
+    """
+    A line detected by its normal angle and signed offset.
 
     Attributes:
         rho: Signed distance in pixels from the image center along the normal.
         theta: Normal angle in degrees from positive x toward positive y.
         votes: Number of edge pixels that voted for the selected detector bin.
         score: Fraction of visible pixels in that bin that voted, from zero to one.
+
     """
 
     rho: float
@@ -99,7 +102,8 @@ class HoughLine:
 
 @dataclass(frozen=True, slots=True)
 class HoughCircle:
-    """A circle peak with an in-image center and a visible-support score.
+    """
+    A circle peak with an in-image center and a visible-support score.
 
     Attributes:
         x: Center column in pixels from the left edge.
@@ -108,6 +112,7 @@ class HoughCircle:
         votes: Number of edge pixels on the rasterized perimeter.
         score: Fraction of the visible perimeter covered by edge pixels,
             from zero to one. A clipped circle can score one.
+
     """
 
     x: int
@@ -118,7 +123,8 @@ class HoughCircle:
 
 
 def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, search_radius: int = 24) -> Image.Image:
-    """Fill small holes by copying samples from nearby exemplar patches.
+    """
+    Fill small holes by copying samples from nearby exemplar patches.
 
     Start at the hole boundary with the most known neighbors. Compare the
     known part of that patch to fully unmasked candidate patches by squared
@@ -153,6 +159,7 @@ def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, sea
         restored = ImageFilter.inpaint(image, mask)
         assert restored.getpixel((4, 4)) == 120
         ```
+
     """
     image.load()
     mask.load()
@@ -162,7 +169,8 @@ def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, sea
 
 
 def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, iterations: int = 10) -> Image.Image:
-    """Deblur a float image with a caller-supplied point-spread function.
+    """
+    Deblur a float image with a caller-supplied point-spread function.
 
     Use zero extension outside the image and normalize the adjoint update for
     the observations available at each location. Treat NaN and infinities as
@@ -193,6 +201,7 @@ def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, itera
         image = Image.new("F", (12, 12), 1.0)
         restored = ImageFilter.richardson_lucy(image, [[0.25, 0.5, 0.25]], iterations=5)
         ```
+
     """
     image.load()
     result = Image.Image(filter_richardson_lucy(image._native, [list(row) for row in psf], iterations))
@@ -201,7 +210,8 @@ def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, itera
 
 
 def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
-    """Project scalar samples into a Radon sinogram.
+    """
+    Project scalar samples into a Radon sinogram.
 
     A sample contributes to its two neighboring detector bins in proportion
     to its projected position. Nonfinite samples are skipped.
@@ -229,12 +239,14 @@ def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
         sinogram = ImageFilter.radon(image, [0, 90])
         assert sinogram.get_flattened_data().count(1.0) == 2
         ```
+
     """
     return Image.Image(filter_radon(image._native, list(angles)))
 
 
 def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None, min_votes: int = 1, max_results: int = 10) -> list[HoughLine]:
-    """Find line peaks in an edge mask using a Hough transform.
+    """
+    Find line peaks in an edge mask using a Hough transform.
 
     Args:
         edge_mask: Nonempty `1` or `L` image. Nonzero samples mark edges.
@@ -261,13 +273,15 @@ def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None
         [line] = ImageFilter.hough_lines(edges, angles=[0], min_votes=5)
         assert (line.rho, line.theta, line.votes, line.score) == (0, 0, 5, 1)
         ```
+
     """
     records = filter_hough_lines(edge_mask._native, None if angles is None else list(angles), min_votes, max_results)
     return [HoughLine(*record) for record in records]
 
 
 def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: int = 1, max_results: int = 10) -> list[HoughCircle]:
-    """Find circle peaks for specified radii using a Hough transform.
+    """
+    Find circle peaks for specified radii using a Hough transform.
 
     Args:
         edge_mask: Nonempty `1` or `L` image. Nonzero samples mark edges.
@@ -294,12 +308,14 @@ def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: in
         [circle] = ImageFilter.hough_circles(edges, [1], min_votes=4)
         assert (circle.x, circle.y, circle.radius) == (2, 2, 1)
         ```
+
     """
     return [HoughCircle(*record) for record in filter_hough_circles(edge_mask._native, list(radii), min_votes, max_results)]
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
-    """Smooth local variations while preserving edges with large color differences.
+    """
+    Smooth local variations while preserving edges with large color differences.
 
     Args:
         image: Nonempty L, LA, RGB, RGBA, or I;16 variant image.
@@ -324,6 +340,7 @@ def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, 
 
         smoothed = ImageFilter.bilateral(image, radius=3, range_sigma=0.08)
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -334,7 +351,8 @@ def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, 
 
 
 def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: float = 2.0) -> Image.Image:
-    """Adjust local contrast with contrast-limited adaptive histogram equalization.
+    """
+    Adjust local contrast with contrast-limited adaptive histogram equalization.
 
     Args:
         image: Nonempty L, LA, RGB, RGBA, or I;16 variant image.
@@ -361,6 +379,7 @@ def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: fl
 
         adjusted = ImageFilter.clahe(image, tiles=(4, 6), clip_limit=2.0)
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -383,7 +402,8 @@ def _restored(source: Image.Image, native: _Image) -> Image.Image:
 
 
 def fft2(image: Image.Image) -> tuple[Image.Image, Image.Image]:
-    """Return the unnormalized 2D discrete Fourier transform of a finite F image.
+    """
+    Return the unnormalized 2D discrete Fourier transform of a finite F image.
 
     The transform accepts odd and non-square dimensions. Split a float
     color image into separate bands to analyze each channel.
@@ -409,13 +429,15 @@ def fft2(image: Image.Image) -> tuple[Image.Image, Image.Image]:
         plane = Image.new("F", (9, 5), 0.5)
         real, imaginary = ImageFilter.fft2(plane)
         ```
+
     """
     real, imaginary = filter_fft2(_restore_image(image))
     return _restored(image, real), _restored(image, imaginary)
 
 
 def ifft2(real: Image.Image, imaginary: Image.Image) -> tuple[Image.Image, Image.Image]:
-    """Invert two equal-sized F coefficient planes in FFT order.
+    """
+    Invert two equal-sized F coefficient planes in FFT order.
 
     Apply the reciprocal of the pixel count as the inverse normalization.
 
@@ -441,13 +463,15 @@ def ifft2(real: Image.Image, imaginary: Image.Image) -> tuple[Image.Image, Image
         plane = Image.new("F", (9, 5), 0.5)
         reconstructed, residual = ImageFilter.ifft2(*ImageFilter.fft2(plane))
         ```
+
     """
     spatial_real, spatial_imaginary = filter_ifft2(_restore_image(real), _restore_image(imaginary))
     return _restored(real, spatial_real), _restored(real, spatial_imaginary)
 
 
 def power_spectrum(real: Image.Image, imaginary: Image.Image, *, centered: bool = True) -> Image.Image:
-    """Return power per frequency bin as an F image.
+    """
+    Return power per frequency bin as an F image.
 
     Power is the squared coefficient magnitude divided by the pixel count.
 
@@ -473,12 +497,14 @@ def power_spectrum(real: Image.Image, imaginary: Image.Image, *, centered: bool 
         plane = Image.new("F", (9, 5), 0.5)
         centered_power = ImageFilter.power_spectrum(*ImageFilter.fft2(plane))
         ```
+
     """
     return _restored(real, filter_power_spectrum(_restore_image(real), _restore_image(imaginary), centered))
 
 
 def frequency_mask(size: tuple[int, int], *, bandpass: tuple[float, float] | None = None, notches: Iterable[tuple[float, float, float]] = ()) -> Image.Image:
-    """Build an F frequency mask in FFT order.
+    """
+    Build an F frequency mask in FFT order.
 
     Frequencies and radii are in cycles per pixel. The mask starts with unit
     gain, applies the passband, then blocks any bins covered by a notch.
@@ -506,12 +532,14 @@ def frequency_mask(size: tuple[int, int], *, bandpass: tuple[float, float] | Non
 
         mask = ImageFilter.frequency_mask((80, 60), notches=[(0.125, 0, 0.01)])
         ```
+
     """
     return Image.Image(filter_frequency_mask(size, bandpass, list(notches)))
 
 
 def frequency_filter(image: Image.Image, mask: Image.Image) -> Image.Image:
-    """Apply a frequency mask to a finite, nonempty F image.
+    """
+    Apply a frequency mask to a finite, nonempty F image.
 
     Args:
         image: A nonempty mode `F` image with finite samples.
@@ -535,12 +563,14 @@ def frequency_filter(image: Image.Image, mask: Image.Image) -> Image.Image:
         lowpass = ImageFilter.frequency_mask(plane.size, bandpass=(0, 0.1))
         smoothed = ImageFilter.frequency_filter(plane, lowpass)
         ```
+
     """
     return _restored(image, filter_frequency(_restore_image(image), _restore_image(mask)))
 
 
 def guided(image: Image.Image, guide: Image.Image | None = None, *, radius: int = 4, epsilon: float = 0.001) -> Image.Image:
-    """Smooth an image with local linear models learned from a grayscale or RGB guide.
+    """
+    Smooth an image with local linear models learned from a grayscale or RGB guide.
 
     Running box sums keep the cost independent of radius. For joint
     upsampling, the filter averages the guide onto the source grid,
@@ -582,13 +612,15 @@ def guided(image: Image.Image, guide: Image.Image | None = None, *, radius: int 
         guide.paste(220, (6, 0, 12, 12))
         enlarged = ImageFilter.guided(low_resolution, guide, radius=2)
         ```
+
     """
     source = _restore_image(image)
     return _restored(image, filter_guided(source, source if guide is None else _restore_image(guide), radius, epsilon))
 
 
 def domain_transform(image: Image.Image, guide: Image.Image | None = None, *, spatial_sigma: float = 4.0, range_sigma: float = 0.1, iterations: int = 3) -> Image.Image:
-    """Apply recursive edge-aware smoothing using an equal-sized guide.
+    """
+    Apply recursive edge-aware smoothing using an equal-sized guide.
 
     Each iteration makes horizontal and vertical passes in both directions.
     Work per iteration stays constant as the spatial sigma grows.
@@ -621,13 +653,15 @@ def domain_transform(image: Image.Image, guide: Image.Image | None = None, *, sp
         image.putdata([32, 40, 45, 36, 209, 217, 212, 208])
         smoothed = ImageFilter.domain_transform(image, spatial_sigma=3, range_sigma=0.08)
         ```
+
     """
     source = _restore_image(image)
     return _restored(image, filter_domain_transform(source, source if guide is None else _restore_image(guide), spatial_sigma, range_sigma, iterations))
 
 
 def non_local_means(image: Image.Image, *, patch_radius: int = 1, search_radius: int = 3, strength: float = 0.08, chroma_strength: float | None = None) -> Image.Image:
-    """Denoise with weighted averages of pixels whose patches resemble the current patch.
+    """
+    Denoise with weighted averages of pixels whose patches resemble the current patch.
 
     Patches reflect at image edges, and candidate centers lie within the
     image. RGB is processed as luma and two color-difference channels.
@@ -663,13 +697,15 @@ def non_local_means(image: Image.Image, *, patch_radius: int = 1, search_radius:
         with Image.open("noisy.png") as image:
             denoised = ImageFilter.non_local_means(image, patch_radius=2, chroma_strength=0.12)
         ```
+
     """
     source = _restore_image(image)
     return _restored(image, filter_non_local_means(source, patch_radius, search_radius, strength, strength if chroma_strength is None else chroma_strength))
 
 
 def estimate_chromatic_aberration(image: Image.Image, red: Iterable[tuple[float, float]], green: Iterable[tuple[float, float]], blue: Iterable[tuple[float, float]], *, center: tuple[float, float] | None = None) -> tuple[float, float]:
-    """Fit red and blue radial source-coordinate scales from corresponding RGB edge points.
+    """
+    Fit red and blue radial source-coordinate scales from corresponding RGB edge points.
 
     Supply the same edge locations in each channel and in the same order.
     The least-squares fit gives samples farther from the optical center
@@ -705,6 +741,7 @@ def estimate_chromatic_aberration(image: Image.Image, red: Iterable[tuple[float,
         scales = ImageFilter.estimate_chromatic_aberration(image, red, green, blue)
         corrected = image.lens_correct(chromatic=scales)
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -714,7 +751,8 @@ def estimate_chromatic_aberration(image: Image.Image, red: Iterable[tuple[float,
 
 
 def estimate_vignetting(flat_field: Image.Image, *, center: tuple[float, float] | None = None, focal: tuple[float, float] | None = None) -> tuple[float, float]:
-    """Fit a radial brightness falloff from a uniformly lit grayscale or RGB flat field.
+    """
+    Fit a radial brightness falloff from a uniformly lit grayscale or RGB flat field.
 
     The fit uses grayscale intensity or RGB luma, ignores alpha, and
     normalizes the estimated center response to one.
@@ -750,6 +788,7 @@ def estimate_vignetting(flat_field: Image.Image, *, center: tuple[float, float] 
         falloff = ImageFilter.estimate_vignetting(flat_field)
         corrected_flat_field = flat_field.lens_correct(vignetting=falloff)
         ```
+
     """
     source = _restore_image(flat_field)
     center, focal = flat_field._lens_geometry(center, focal)
@@ -794,7 +833,8 @@ def _focus_offsets(frames: tuple[Image.Image, ...]) -> list[tuple[float, float]]
 
 
 def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radius: int = 2, levels: int | None = None) -> Image.Image:
-    """Blend a focus bracket into a single image with extended depth of field.
+    """
+    Blend a focus bracket into a single image with extended depth of field.
 
     A local modified Laplacian measures sharpness. Gaussian weight pyramids
     blend Laplacian image pyramids.
@@ -829,6 +869,7 @@ def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radi
         with Image.open("near.png") as near, Image.open("far.png") as far:
             all_in_focus = ImageFilter.focus_stack([near, far])
         ```
+
     """
     frames = _bracket(images, levels)
     native = [frame._native for frame in frames]
@@ -837,7 +878,8 @@ def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radi
 
 
 def exposure_fusion(images: Iterable[Image.Image], *, contrast: float = 1.0, saturation: float = 1.0, well_exposedness: float = 1.0, levels: int | None = None) -> Image.Image:
-    """Fuse an aligned exposure bracket into an SDR image using Mertens weights.
+    """
+    Fuse an aligned exposure bracket into an SDR image using Mertens weights.
 
     Blend Gaussian weight pyramids with Laplacian image pyramids. Each
     weight exponent is in `[0, 8]`. Zero disables its measure.
@@ -870,13 +912,15 @@ def exposure_fusion(images: Iterable[Image.Image], *, contrast: float = 1.0, sat
         with Image.open("dark.png") as dark, Image.open("normal.png") as normal, Image.open("bright.png") as bright:
             sdr = ImageFilter.exposure_fusion([dark, normal, bright])
         ```
+
     """
     frames = _bracket(images, levels)
     return _restored(frames[0], filter_exposure_fusion([frame._native for frame in frames], (contrast, saturation, well_exposedness), levels))
 
 
 def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: float | None = None) -> Image.Image:
-    """Return signed distances in pixels as a mode F image.
+    """
+    Return signed distances in pixels as a mode F image.
 
     Bilevel masks use their on/off samples. L masks use normalized intensity
     and LA, RGBA, and RGBA;F masks use alpha. Samples at or above the threshold
@@ -904,6 +948,7 @@ def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: f
         mask.paste(255, (2, 2, 7, 7))
         field = ImageFilter.distance_field(mask, max_distance=4)
         ```
+
     """
     if not isinstance(mask, Image.Image):
         raise TypeError("mask must be a Blanket Image")
@@ -926,9 +971,10 @@ def _gradients(image: Image.Image, operator: str) -> tuple[Image.Image, Image.Im
 
 
 def sobel(image: Image.Image) -> tuple[Image.Image, Image.Image]:
-    """Return signed x/y Sobel derivatives as two mode ``F`` images.
+    """
+    Return signed x/y Sobel derivatives as two mode ``F`` images.
 
-        Args:
+    Args:
             image: Nonempty L, LA, RGB, RGBA, I;16 variant, F, RGB;F, or RGBA;F image.
 
         Integer samples are normalized by their depth (8/10/12/16 bits); float
@@ -954,14 +1000,16 @@ def sobel(image: Image.Image) -> tuple[Image.Image, Image.Image]:
             image = Image.new("L", (32, 32))
             gx, gy = ImageFilter.sobel(image)
             ```
+
     """
     return _gradients(image, "sobel")
 
 
 def scharr(image: Image.Image) -> tuple[Image.Image, Image.Image]:
-    """Return signed x/y Scharr derivatives as two mode ``F`` images.
+    """
+    Return signed x/y Scharr derivatives as two mode ``F`` images.
 
-        Args:
+    Args:
             image: Nonempty image in one of the modes supported by ``sobel``.
 
         Use the 3x3 x kernel [-3, 0, 3; -10, 0, 10; -3, 0, 3] divided by 32,
@@ -981,12 +1029,14 @@ def scharr(image: Image.Image) -> tuple[Image.Image, Image.Image]:
             image = Image.new("L", (32, 32))
             gx, gy = ImageFilter.scharr(image)
             ```
+
     """
     return _gradients(image, "scharr")
 
 
 def canny(image: Image.Image, low_threshold: float = 0.1, high_threshold: float = 0.2, *, sigma: float = 1.0) -> Image.Image:
-    """Return Canny edges as a mode ``L`` mask containing only 0 and 255.
+    """
+    Return Canny edges as a mode ``L`` mask containing only 0 and 255.
 
     Args:
         image: Nonempty image in one of the modes supported by ``sobel``.
@@ -1018,6 +1068,7 @@ def canny(image: Image.Image, low_threshold: float = 0.1, high_threshold: float 
         image = Image.new("L", (32, 32))
         edges = ImageFilter.canny(image, 0.1, 0.2, sigma=1.0)
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -1028,7 +1079,8 @@ def canny(image: Image.Image, low_threshold: float = 0.1, high_threshold: float 
 
 
 def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: float = 0.2, *, sigma: float = 1.0) -> list[ImagePath.Path]:
-    """Trace Canny edges as subpixel polylines in current-frame coordinates.
+    """
+    Trace Canny edges as subpixel polylines in current-frame coordinates.
 
     Refine each retained pixel by fitting a parabola to the gradient magnitude
     along the same direction used by Canny's nonmaximum suppression. Split
@@ -1054,6 +1106,7 @@ def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: f
         paths = ImageFilter.edge_paths(image, low_threshold=0.1, high_threshold=0.2)
         vertices = paths[0].tolist()
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -1061,7 +1114,8 @@ def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: f
 
 
 def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
-    """Trace connected constant-level curves with marching squares.
+    """
+    Trace connected constant-level curves with marching squares.
 
     Interpolate crossing positions along grid edges between pixel centers.
     Samples equal to the level are classified with higher samples. Resolve
@@ -1087,6 +1141,7 @@ def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
         curves = ImageFilter.isolines(gradient, level=0.5)
         midpoint_curve = curves[0].tolist()
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -1094,7 +1149,8 @@ def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
 
 
 def corners(image: Image.Image, *, method: str = "harris", threshold: float | None = None) -> ImagePath.Path:
-    """Return subpixel Harris or FAST-9 corner points in order of response strength.
+    """
+    Return subpixel Harris or FAST-9 corner points in order of response strength.
 
     Harris uses normalized Sobel gradients and a 3x3 structure tensor with
     k = 0.04. FAST uses a radius-three ring and looks for nine consecutive
@@ -1122,6 +1178,7 @@ def corners(image: Image.Image, *, method: str = "harris", threshold: float | No
         ImageDraw.Draw(image).rectangle((16, 16, 47, 47), fill=255)
         points = ImageFilter.corners(image, method="harris").tolist()
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -1135,7 +1192,8 @@ def corners(image: Image.Image, *, method: str = "harris", threshold: float | No
 
 
 class Filter(ABC):
-    """Base class for filters applied to individual image bands.
+    """
+    Base class for filters applied to individual image bands.
 
     Examples:
         ```python
@@ -1150,11 +1208,13 @@ class Filter(ABC):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(IdentityFilter())
         ```
+
     """
 
     @abstractmethod
     def filter(self, image: _Image) -> _Image:
-        """Filter a native image band and return a native image.
+        """
+        Filter a native image band and return a native image.
 
         Args:
             image: Native image supplied by ``Image.filter``.
@@ -1177,6 +1237,7 @@ class Filter(ABC):
 
             result = Image.linear_gradient("L").filter(IdentityFilter())
             ```
+
         """
         raise NotImplementedError
 
@@ -1186,7 +1247,8 @@ class MultibandFilter(Filter):
 
 
 class BuiltinFilter(MultibandFilter):
-    """Apply a convolution defined by the filterargs class attribute.
+    """
+    Apply a convolution defined by the filterargs class attribute.
 
     Examples:
         ```python
@@ -1201,13 +1263,15 @@ class BuiltinFilter(MultibandFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(MeanFilter())
         ```
+
     """
 
     name: str
     filterargs: tuple[tuple[int, int], float, float, Sequence[float]]
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image convolved with the configured kernel.
+        """
+        Return a native image convolved with the configured kernel.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1225,6 +1289,7 @@ class BuiltinFilter(MultibandFilter):
 
         Raises:
             ValueError: The image uses a palette mode.
+
         """
         if image.mode == "P":
             raise ValueError("cannot filter palette images")
@@ -1237,7 +1302,8 @@ class Kernel(BuiltinFilter):
     name = "Kernel"
 
     def __init__(self, size: tuple[int, int], kernel: Sequence[float], scale: float | None = None, offset: float = 0) -> None:
-        """Configure Kernel.
+        """
+        Configure Kernel.
 
         Args:
             size: Kernel dimensions: `(3, 3)` or `(5, 5)`.
@@ -1255,6 +1321,7 @@ class Kernel(BuiltinFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.Kernel((3, 3), [1] * 9, scale=9))
             ```
+
         """
         if scale is None:
             scale = sum(kernel)
@@ -1269,7 +1336,8 @@ class RankFilter(Filter):
     name = "Rank"
 
     def __init__(self, size: int, rank: int) -> None:
-        """Configure RankFilter.
+        """
+        Configure RankFilter.
 
         Args:
             size: Odd neighborhood width in pixels.
@@ -1285,6 +1353,7 @@ class RankFilter(Filter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.RankFilter(size=3, rank=4))
             ```
+
         """
         if size % 2 == 0:
             raise ValueError("bad filter size")
@@ -1296,7 +1365,8 @@ class RankFilter(Filter):
         self.rank = rank
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image with each pixel replaced by its local rank value.
+        """
+        Return a native image with each pixel replaced by its local rank value.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1314,6 +1384,7 @@ class RankFilter(Filter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.RankFilter(size=3, rank=4))
             ```
+
         """
         if self.size * self.size * 4 > 2**31 - 1:
             raise ValueError("filter size too large")
@@ -1325,7 +1396,8 @@ class RankFilter(Filter):
 
 
 class MedianFilter(RankFilter):
-    """Replace each pixel with the median value in an odd-sized window.
+    """
+    Replace each pixel with the median value in an odd-sized window.
 
     Examples:
         ```python
@@ -1334,12 +1406,14 @@ class MedianFilter(RankFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.MedianFilter(size=3))
         ```
+
     """
 
     name = "Median"
 
     def __init__(self, size: int = 3) -> None:
-        """Configure MedianFilter.
+        """
+        Configure MedianFilter.
 
         Args:
             size: Odd neighborhood width in pixels.
@@ -1351,12 +1425,14 @@ class MedianFilter(RankFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.MedianFilter(size=3))
             ```
+
         """
         super().__init__(size, size * size // 2)
 
 
 class MinFilter(RankFilter):
-    """Replace each pixel with the minimum value in an odd-sized window.
+    """
+    Replace each pixel with the minimum value in an odd-sized window.
 
     Examples:
         ```python
@@ -1365,12 +1441,14 @@ class MinFilter(RankFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.MinFilter(size=3))
         ```
+
     """
 
     name = "Min"
 
     def __init__(self, size: int = 3) -> None:
-        """Configure MinFilter.
+        """
+        Configure MinFilter.
 
         Args:
             size: Odd neighborhood width in pixels.
@@ -1382,12 +1460,14 @@ class MinFilter(RankFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.MinFilter(size=3))
             ```
+
         """
         super().__init__(size, 0)
 
 
 class MaxFilter(RankFilter):
-    """Replace each pixel with the maximum value in an odd-sized window.
+    """
+    Replace each pixel with the maximum value in an odd-sized window.
 
     Examples:
         ```python
@@ -1396,12 +1476,14 @@ class MaxFilter(RankFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.MaxFilter(size=3))
         ```
+
     """
 
     name = "Max"
 
     def __init__(self, size: int = 3) -> None:
-        """Configure MaxFilter.
+        """
+        Configure MaxFilter.
 
         Args:
             size: Odd neighborhood width in pixels.
@@ -1413,6 +1495,7 @@ class MaxFilter(RankFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.MaxFilter(size=3))
             ```
+
         """
         super().__init__(size, size * size - 1)
 
@@ -1423,7 +1506,8 @@ class ModeFilter(Filter):
     name = "Mode"
 
     def __init__(self, size: int = 3) -> None:
-        """Configure ModeFilter.
+        """
+        Configure ModeFilter.
 
         Args:
             size: Odd neighborhood width in pixels.
@@ -1435,11 +1519,13 @@ class ModeFilter(Filter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.ModeFilter(size=3))
             ```
+
         """
         self.size = size
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image filtered by the most frequent nearby value.
+        """
+        Return a native image filtered by the most frequent nearby value.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1454,6 +1540,7 @@ class ModeFilter(Filter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.ModeFilter(size=3))
             ```
+
         """
         return filter_mode(image, self.size)
 
@@ -1477,7 +1564,8 @@ class GaussianBlur(MultibandFilter):
     name = "GaussianBlur"
 
     def __init__(self, radius: float | Sequence[float] = 2) -> None:
-        """Configure GaussianBlur.
+        """
+        Configure GaussianBlur.
 
         Args:
             radius: Nonnegative blur radius, or separate horizontal and vertical radii.
@@ -1489,11 +1577,13 @@ class GaussianBlur(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.GaussianBlur(radius=2))
             ```
+
         """
         self.radius = radius
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image blurred with the configured Gaussian radii.
+        """
+        Return a native image blurred with the configured Gaussian radii.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1508,6 +1598,7 @@ class GaussianBlur(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.GaussianBlur(radius=2))
             ```
+
         """
         return filter_blur(image, _radii(self.radius), True)
 
@@ -1518,7 +1609,8 @@ class BoxBlur(MultibandFilter):
     name = "BoxBlur"
 
     def __init__(self, radius: float | Sequence[float]) -> None:
-        """Configure BoxBlur.
+        """
+        Configure BoxBlur.
 
         Args:
             radius: Nonnegative blur radius, or separate horizontal and vertical radii.
@@ -1533,6 +1625,7 @@ class BoxBlur(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.BoxBlur(radius=2))
             ```
+
         """
         xy = radius if isinstance(radius, (tuple, list)) else (cast("float", radius),) * 2
         if not all(value >= 0 for value in xy):
@@ -1542,7 +1635,8 @@ class BoxBlur(MultibandFilter):
         self.radius = radius
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image blurred with the configured box radii.
+        """
+        Return a native image blurred with the configured box radii.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1557,12 +1651,14 @@ class BoxBlur(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.BoxBlur(radius=2))
             ```
+
         """
         return filter_blur(image, _radii(self.radius), False)
 
 
 class UnsharpMask(MultibandFilter):
-    """Sharpen an image by amplifying differences from a Gaussian-blurred copy.
+    """
+    Sharpen an image by amplifying differences from a Gaussian-blurred copy.
 
     Examples:
         ```python
@@ -1571,12 +1667,14 @@ class UnsharpMask(MultibandFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))
         ```
+
     """
 
     name = "UnsharpMask"
 
     def __init__(self, radius: float = 2, percent: int = 150, threshold: int = 3) -> None:
-        """Configure UnsharpMask.
+        """
+        Configure UnsharpMask.
 
         Args:
             radius: Nonnegative Gaussian blur radius.
@@ -1590,13 +1688,15 @@ class UnsharpMask(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))
             ```
+
         """
         self.radius = radius
         self.percent = percent
         self.threshold = threshold
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image sharpened with the configured unsharp mask.
+        """
+        Return a native image sharpened with the configured unsharp mask.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1611,12 +1711,14 @@ class UnsharpMask(MultibandFilter):
             image = Image.new("RGB", (8, 8), (40, 100, 180))
             result = image.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))
             ```
+
         """
         return filter_unsharp(image, self.radius, self.percent, self.threshold)
 
 
 class BLUR(BuiltinFilter):
-    """Blur with a fixed 5 by 5 convolution.
+    """
+    Blur with a fixed 5 by 5 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1627,6 +1729,7 @@ class BLUR(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.BLUR)
         ```
+
     """
 
     name = "Blur"
@@ -1634,7 +1737,8 @@ class BLUR(BuiltinFilter):
 
 
 class CONTOUR(BuiltinFilter):
-    """Emphasize outlines with a 3 by 3 contour kernel.
+    """
+    Emphasize outlines with a 3 by 3 contour kernel.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1645,6 +1749,7 @@ class CONTOUR(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.CONTOUR)
         ```
+
     """
 
     name = "Contour"
@@ -1652,7 +1757,8 @@ class CONTOUR(BuiltinFilter):
 
 
 class DETAIL(BuiltinFilter):
-    """Enhance fine detail with a 3 by 3 convolution.
+    """
+    Enhance fine detail with a 3 by 3 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1663,6 +1769,7 @@ class DETAIL(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.DETAIL)
         ```
+
     """
 
     name = "Detail"
@@ -1670,7 +1777,8 @@ class DETAIL(BuiltinFilter):
 
 
 class EDGE_ENHANCE(BuiltinFilter):
-    """Enhance edges with a 3 by 3 convolution.
+    """
+    Enhance edges with a 3 by 3 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1681,6 +1789,7 @@ class EDGE_ENHANCE(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.EDGE_ENHANCE)
         ```
+
     """
 
     name = "Edge-enhance"
@@ -1688,7 +1797,8 @@ class EDGE_ENHANCE(BuiltinFilter):
 
 
 class EDGE_ENHANCE_MORE(BuiltinFilter):
-    """Apply a stronger 3 by 3 edge enhancement.
+    """
+    Apply a stronger 3 by 3 edge enhancement.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1699,6 +1809,7 @@ class EDGE_ENHANCE_MORE(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.EDGE_ENHANCE_MORE)
         ```
+
     """
 
     name = "Edge-enhance More"
@@ -1706,7 +1817,8 @@ class EDGE_ENHANCE_MORE(BuiltinFilter):
 
 
 class EMBOSS(BuiltinFilter):
-    """Create an embossed appearance.
+    """
+    Create an embossed appearance.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1717,6 +1829,7 @@ class EMBOSS(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.EMBOSS)
         ```
+
     """
 
     name = "Emboss"
@@ -1724,7 +1837,8 @@ class EMBOSS(BuiltinFilter):
 
 
 class FIND_EDGES(BuiltinFilter):
-    """Extract edges with a 3 by 3 convolution.
+    """
+    Extract edges with a 3 by 3 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1735,6 +1849,7 @@ class FIND_EDGES(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.FIND_EDGES)
         ```
+
     """
 
     name = "Find Edges"
@@ -1742,7 +1857,8 @@ class FIND_EDGES(BuiltinFilter):
 
 
 class SHARPEN(BuiltinFilter):
-    """Sharpen with a fixed 3 by 3 convolution.
+    """
+    Sharpen with a fixed 3 by 3 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1753,6 +1869,7 @@ class SHARPEN(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.SHARPEN)
         ```
+
     """
 
     name = "Sharpen"
@@ -1760,7 +1877,8 @@ class SHARPEN(BuiltinFilter):
 
 
 class SMOOTH(BuiltinFilter):
-    """Smooth with a fixed 3 by 3 convolution.
+    """
+    Smooth with a fixed 3 by 3 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1771,6 +1889,7 @@ class SMOOTH(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.SMOOTH)
         ```
+
     """
 
     name = "Smooth"
@@ -1778,7 +1897,8 @@ class SMOOTH(BuiltinFilter):
 
 
 class SMOOTH_MORE(BuiltinFilter):
-    """Apply stronger smoothing with a 5 by 5 convolution.
+    """
+    Apply stronger smoothing with a 5 by 5 convolution.
 
     This filter takes no parameters. Pass the class or an instance to Image.filter.
 
@@ -1789,6 +1909,7 @@ class SMOOTH_MORE(BuiltinFilter):
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = image.filter(ImageFilter.SMOOTH_MORE)
         ```
+
     """
 
     name = "Smooth More"
@@ -1801,7 +1922,8 @@ class Color3DLUT(MultibandFilter):
     name = "Color 3D LUT"
 
     def __init__(self, size: int | tuple[int, int, int], table: object, channels: int = 3, target_mode: str | None = None, **kwargs: bool) -> None:
-        """Configure Color3DLUT.
+        """
+        Configure Color3DLUT.
 
         Args:
             size: Grid size from 2 through 65, or separate sizes for the red, green, and blue axes.
@@ -1822,6 +1944,7 @@ class Color3DLUT(MultibandFilter):
             lut = ImageFilter.Color3DLUT(2, table)
             result = image.filter(lut)
             ```
+
         """
         if channels not in (3, 4):
             raise ValueError("Only 3 or 4 output channels are supported")
@@ -1875,7 +1998,8 @@ class Color3DLUT(MultibandFilter):
 
     @classmethod
     def generate(cls, size: int | tuple[int, int, int], callback: Callable[[float, float, float], tuple[float, ...]], channels: int = 3, target_mode: str | None = None) -> Color3DLUT:
-        """Create a color lookup table by evaluating a callback on a regular grid.
+        """
+        Create a color lookup table by evaluating a callback on a regular grid.
 
         Args:
             size: Grid size from 2 through 65, or separate sizes for the red, green, and blue axes.
@@ -1897,6 +2021,7 @@ class Color3DLUT(MultibandFilter):
             lut = ImageFilter.Color3DLUT.generate(3, lambda r, g, b: (1 - r, g, b))
             result = image.filter(lut)
             ```
+
         """
         dimensions = cls._check_size(size)
         if channels not in (3, 4):
@@ -1910,7 +2035,8 @@ class Color3DLUT(MultibandFilter):
         return cls(dimensions, table, channels, target_mode, _copy_table=False)
 
     def transform(self, callback: Callable[..., tuple[float, ...]], with_normals: bool = False, channels: int | None = None, target_mode: str | None = None) -> Color3DLUT:
-        """Return a new lookup table by transforming the current table entries.
+        """
+        Return a new lookup table by transforming the current table entries.
 
         Args:
             callback: Callable receiving current table channel values and returning new output values.
@@ -1933,6 +2059,7 @@ class Color3DLUT(MultibandFilter):
             adjusted = lut.transform(lambda r, g, b: (r * 0.8, g, b))
             result = image.filter(adjusted)
             ```
+
         """
         if channels not in (None, 3, 4):
             raise ValueError("Only 3 or 4 output channels are supported")
@@ -1953,7 +2080,8 @@ class Color3DLUT(MultibandFilter):
         return type(self)(self.size, table, channels, target_mode or self.mode, _copy_table=False)
 
     def __repr__(self) -> str:
-        """Return a representation describing the table storage and dimensions.
+        """
+        Return a representation describing the table storage and dimensions.
 
         Examples:
             ```python
@@ -1962,6 +2090,7 @@ class Color3DLUT(MultibandFilter):
             lut = ImageFilter.Color3DLUT.generate(3, lambda r, g, b: (r, g, b))
             print(repr(lut))
             ```
+
         """
         text = f"{type(self).__name__} from {type(self.table).__name__} size={self.size[0]}x{self.size[1]}x{self.size[2]} channels={self.channels}"
         if self.mode:
@@ -1969,7 +2098,8 @@ class Color3DLUT(MultibandFilter):
         return f"<{text}>"
 
     def filter(self, image: _Image) -> _Image:
-        """Return a native image mapped through this table using trilinear interpolation.
+        """
+        Return a native image mapped through this table using trilinear interpolation.
 
         Args:
             image: Native image supplied by `Image.filter`.
@@ -1985,5 +2115,6 @@ class Color3DLUT(MultibandFilter):
             lut = ImageFilter.Color3DLUT.generate(3, lambda r, g, b: (1 - r, g, b))
             result = image.filter(lut)
             ```
+
         """
         return filter_lut(image, self.mode or image.mode, self.channels, self.size, self.table)

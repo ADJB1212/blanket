@@ -1,4 +1,5 @@
-"""Pillow-shaped image operations, backed by native Blanket pixel kernels.
+"""
+Pillow-shaped image operations, backed by native Blanket pixel kernels.
 
 Geometry, canvas, and resampling work on the current Image modes, including
 `1`, `LA`, `PA`, integer, float, and print/luma/chroma modes.
@@ -106,7 +107,8 @@ Border = int | tuple[int, ...]
 
 
 def colorize_scientific(image: Image.Image, colormap: str, *, vmin: float, vmax: float, nan_color: tuple[int, int, int] = (0, 0, 0)) -> Image.Image:
-    """Map scalar samples to RGB using a scientific colormap.
+    """
+    Map scalar samples to RGB using a scientific colormap.
 
     Interpolate between palette entries. Samples below or above the
     normalization range, including infinities, use the nearest endpoint.
@@ -138,12 +140,14 @@ def colorize_scientific(image: Image.Image, colormap: str, *, vmin: float, vmax:
         colored = ImageOps.colorize_scientific(values, "viridis", vmin=0, vmax=1)
         assert colored.getpixel((0, 0)) == (68, 1, 84)
         ```
+
     """
     return Image.Image(ops_scientific_color(image._native, colormap, vmin, vmax, nan_color))
 
 
 def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIndex | str = 0) -> Image.Image:
-    """Render a single bit of each sample in one band.
+    """
+    Render a single bit of each sample in one band.
 
     Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
     depths. Samples are read in the current frame at their stored precision.
@@ -167,6 +171,7 @@ def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIn
         image = Image.frombytes("L", (2, 1), bytes([10, 11]))
         assert ImageOps.bit_plane(image).tobytes() == bytes([0, 255])
         ```
+
     """
     native = image._native
     bit = index(bit)
@@ -176,7 +181,8 @@ def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIn
 
 
 def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsIndex | str = 0) -> bytes:
-    """Read an explicit number of bytes from one band's least significant bits.
+    """
+    Read an explicit number of bytes from one band's least significant bits.
 
     Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
     depths. Start at the top-left pixel of the current frame and scan left
@@ -204,6 +210,7 @@ def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsI
         image = Image.frombytes("L", (4, 2), bytes([1, 0, 1, 0, 0, 1, 0, 1]))
         assert ImageOps.extract_lsb(image, 1) == bytes([0xA5])
         ```
+
     """
     native = image._native
     length = index(length)
@@ -215,7 +222,8 @@ def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsI
 
 
 def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | str = 0) -> Image.Image:
-    """Write explicit payload bytes into one band's least significant bits.
+    """
+    Write explicit payload bytes into one band's least significant bits.
 
     Supports `L`, `LA`, `RGB`, `RGBA`, and `I;16` variants at their native
     depths. Start at the top-left pixel of the current frame and scan left
@@ -247,6 +255,7 @@ def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | s
         marked = ImageOps.embed_lsb(source, b"test", channel="B")
         assert ImageOps.extract_lsb(marked, 4, channel="B") == b"test"
         ```
+
     """
     native = image._native
     if isinstance(payload, bytes):
@@ -263,7 +272,8 @@ def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | s
 
 @dataclass(frozen=True, slots=True)
 class Alignment:
-    """Correction to align the moving image to its reference.
+    """
+    Correction to align the moving image to its reference.
 
     Rotate counterclockwise by ``rotation`` degrees about the image center,
     then translate by ``dx`` pixels right and ``dy`` pixels down.
@@ -278,7 +288,8 @@ class Alignment:
 
 
 def phase_correlate(reference: Image.Image, image: Image.Image, *, max_rotation: float = 0.0, rotation_step: float = 1.0, window: Literal["hann"] | None = "hann") -> Alignment:
-    """Estimate translation and optionally a small rotation to a reference.
+    """
+    Estimate translation and optionally a small rotation to a reference.
 
     Require equal dimensions, each at least 3, and at most 4,194,304 pixels.
     Accept L, LA, RGB, RGBA, I;16 variants and F/RGB;F/RGBA;F, at their
@@ -322,6 +333,7 @@ def phase_correlate(reference: Image.Image, image: Image.Image, *, max_rotation:
         alignment = ImageOps.phase_correlate(reference, reference.copy())
         print(alignment.dx, alignment.dy, alignment.confidence)
         ```
+
     """
     if not isinstance(reference, Image.Image) or not isinstance(image, Image.Image):
         raise TypeError("reference and image must be Blanket Images")
@@ -329,7 +341,8 @@ def phase_correlate(reference: Image.Image, image: Image.Image, *, max_rotation:
 
 
 def match_histogram(image: Image.Image, reference: Image.Image, *, mode: Literal["channels", "luminance"] = "channels") -> Image.Image:
-    """Match the source's cumulative histogram to a reference image.
+    """
+    Match the source's cumulative histogram to a reference image.
 
     Accept unsigned L, LA, RGB, RGBA and I;16 variants, at supported depths
     through 16 bits. Reference size and depth may differ. Channels mode
@@ -366,12 +379,14 @@ def match_histogram(image: Image.Image, reference: Image.Image, *, mode: Literal
         reference = Image.new("L", (4, 4), 100)
         result = ImageOps.match_histogram(image, reference, mode="luminance")
         ```
+
     """
     return _reference_transfer(image, reference, mode, "histogram")
 
 
 def color_transfer(image: Image.Image, reference: Image.Image, *, mode: Literal["channels", "luminance"] = "channels") -> Image.Image:
-    """Transfer a reference image's mean and population standard deviation.
+    """
+    Transfer a reference image's mean and population standard deviation.
 
     Use the same modes, depth scaling, alpha policy and luminance adjustment
     as match_histogram. Transform encoded samples by
@@ -400,6 +415,7 @@ def color_transfer(image: Image.Image, reference: Image.Image, *, mode: Literal[
         reference = Image.new("RGB", (4, 4), (60, 100, 140))
         result = ImageOps.color_transfer(image, reference)
         ```
+
     """
     return _reference_transfer(image, reference, mode, "moments")
 
@@ -426,7 +442,8 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
 def color_wheels(
     image: Image.Image, *, lift: tuple[float, float, float] = (0.0, 0.0, 0.0), gamma: tuple[float, float, float] = (1.0, 1.0, 1.0), gain: tuple[float, float, float] = (1.0, 1.0, 1.0), transfer: Literal["srgb", "linear"] = "srgb"
 ) -> Image.Image:
-    """Adjust lift, gamma, and gain independently for each RGB channel.
+    """
+    Adjust lift, gamma, and gain independently for each RGB channel.
 
     For a normalized linear sample ``x``, compute
     ``max(0, x + (1 - x) * lift) ** (1 / gamma) * gain``.
@@ -459,13 +476,15 @@ def color_wheels(
         image = Image.new("RGB", (8, 8), (40, 80, 120))
         result = ImageOps.color_wheels(image, lift=(0.0, 0.01, 0.02), gamma=(1.1, 1.0, 1.0))
         ```
+
     """
     source = _grading_source(image)
     return _result(source, ops_color_wheels(source._native, lift, gamma, gain, transfer))
 
 
 def split_tone(image: Image.Image, *, shadows: tuple[float, float, float] = (0.0, 0.0, 0.0), highlights: tuple[float, float, float] = (0.0, 0.0, 0.0), pivot: float = 0.5, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
-    """Apply separate linear RGB tints to shadows and highlights.
+    """
+    Apply separate linear RGB tints to shadows and highlights.
 
     Measure the original pixel's linear Rec.709 luminance. Each tint
     contributes its full offset at its endpoint (black for shadows, white
@@ -494,13 +513,15 @@ def split_tone(image: Image.Image, *, shadows: tuple[float, float, float] = (0.0
         image = Image.new("RGB", (8, 8), (40, 80, 120))
         result = ImageOps.split_tone(image, shadows=(0.0, 0.0, 0.03), highlights=(0.0, -0.02, -0.06))
         ```
+
     """
     source = _grading_source(image)
     return _result(source, ops_split_tone(source._native, shadows, highlights, pivot, transfer))
 
 
 def adjust_oklch(image: Image.Image, *, saturation: float = 1.0, hue: float = 0.0, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
-    """Scale chroma and rotate hue in Oklch while preserving OKLab lightness.
+    """
+    Scale chroma and rotate hue in Oklch while preserving OKLab lightness.
 
     Convert to OKLab using sRGB primaries and a D65 white point. If the
     adjusted color falls outside sRGB, reduce chroma at fixed lightness and
@@ -533,13 +554,15 @@ def adjust_oklch(image: Image.Image, *, saturation: float = 1.0, hue: float = 0.
         gray = ImageOps.adjust_oklch(red, saturation=0)
         assert gray.getpixel((0, 0)) == (136, 136, 136)
         ```
+
     """
     source = _grading_source(image)
     return _result(source, ops_adjust_oklch(source._native, saturation, hue, transfer))
 
 
 def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
-    """Interpolate two current frames along a straight line in OKLab.
+    """
+    Interpolate two current frames along a straight line in OKLab.
 
     Interpolate alpha linearly and weight each OKLab color by its alpha
     contribution. When both pixels are transparent, intermediate blends retain
@@ -574,6 +597,7 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
         midpoint = ImageOps.blend_oklab(red, blue, 0.5)
         assert midpoint.getpixel((0, 0)) == (140, 83, 162)
         ```
+
     """
     if image.mode != other.mode:
         raise ValueError("blend images must have matching modes")
@@ -672,7 +696,8 @@ def _resize(image: Image.Image, size: tuple[int, int], method: int, box: tuple[f
 
 
 def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ignore: int | Sequence[int] | None = None, mask: Image.Image | None = None, preserve_tone: bool = False) -> Image.Image:
-    """Stretch histogram endpoints with optional masks, ignored values and tails.
+    """
+    Stretch histogram endpoints with optional masks, ignored values and tails.
 
     ``cutoff`` is a percentage, or separate (low, high) percentages.
     ``preserve_tone`` uses one luminance histogram for all color channels.
@@ -698,6 +723,7 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.autocontrast(image, cutoff=1)
         ```
+
     """
     if image.mode == "P":
         raise NotImplementedError("mode P support coming soon")
@@ -717,7 +743,8 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
 
 
 def colorize(image: Image.Image, black: Color, white: Color, mid: Color | None = None, blackpoint: int = 0, whitepoint: int = 255, midpoint: int = 127) -> Image.Image:
-    """Map an L image to an RGB gradient with two or three color stops.
+    """
+    Map an L image to an RGB gradient with two or three color stops.
 
     A grayscale transparency key follows the same color mapping.
 
@@ -743,6 +770,7 @@ def colorize(image: Image.Image, black: Color, white: Color, mid: Color | None =
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.colorize(image.convert("L"), "navy", "white")
         ```
+
     """
     if image.mode != "L":
         raise ValueError(f"mode must be L, not {image.mode}")
@@ -765,7 +793,8 @@ def colorize(image: Image.Image, black: Color, white: Color, mid: Color | None =
 
 
 def contain(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC) -> Image.Image:
-    """Resize to fit inside size while preserving the aspect ratio.
+    """
+    Resize to fit inside size while preserving the aspect ratio.
 
     Args:
         image: Input image.
@@ -782,6 +811,7 @@ def contain(image: Image.Image, size: tuple[int, int], method: int = Image.Resam
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.contain(image, (4, 6))
         ```
+
     """
     size = ops_contain_size(image.size, size)
     if min(size) == 0:
@@ -790,7 +820,8 @@ def contain(image: Image.Image, size: tuple[int, int], method: int = Image.Resam
 
 
 def cover(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC) -> Image.Image:
-    """Resize to cover size while preserving the aspect ratio.
+    """
+    Resize to cover size while preserving the aspect ratio.
 
     Args:
         image: Input image.
@@ -807,6 +838,7 @@ def cover(image: Image.Image, size: tuple[int, int], method: int = Image.Resampl
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.cover(image, (4, 6))
         ```
+
     """
     empty = image.height == 0 or size[1] == 0
     size = ops_cover_size(image.size, size)
@@ -816,7 +848,8 @@ def cover(image: Image.Image, size: tuple[int, int], method: int = Image.Resampl
 
 
 def pad(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC, color: str | float | tuple[float, ...] | None = None, centering: tuple[float, float] = (0.5, 0.5)) -> Image.Image:
-    """Contain the image and pad it to size with the selected background.
+    """
+    Contain the image and pad it to size with the selected background.
 
     High-depth numeric colors use native sample units.
 
@@ -837,6 +870,7 @@ def pad(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.pad(image, (12, 8), color="white")
         ```
+
     """
     resized = contain(image, size, method)
     if resized.size == tuple(size):
@@ -847,7 +881,8 @@ def pad(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
 
 
 def crop(image: Image.Image, border: int = 0) -> Image.Image:
-    """Remove ``border`` pixels from each side of the image.
+    """
+    Remove ``border`` pixels from each side of the image.
 
     Like Pillow, also accepts (horizontal, vertical) or (left, top, right,
     bottom) border tuples. Use image.crop(box) to select a rectangle instead.
@@ -866,13 +901,15 @@ def crop(image: Image.Image, border: int = 0) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.crop(image, border=1)
         ```
+
     """
     left, top, right, bottom = _border(border)
     return image.crop((left, top, image.width - right, image.height - bottom))
 
 
 def scale(image: Image.Image, factor: float, resample: int = Image.Resampling.BICUBIC) -> Image.Image:
-    """Resize by a positive scale factor, rounding dimensions to pixels.
+    """
+    Resize by a positive scale factor, rounding dimensions to pixels.
 
     Args:
         image: Input image.
@@ -892,6 +929,7 @@ def scale(image: Image.Image, factor: float, resample: int = Image.Resampling.BI
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.scale(image, 0.5)
         ```
+
     """
     if factor == 1:
         return _copy(image)
@@ -902,7 +940,8 @@ class SupportsGetMesh(Protocol):
     """A deformer returning destination boxes and source TL, BL, BR, TR quads."""
 
     def getmesh(self, image: Image.Image) -> list[tuple[tuple[int, int, int, int], tuple[float, float, float, float, float, float, float, float]]]:
-        """Describe destination rectangles and their source quadrilaterals.
+        """
+        Describe destination rectangles and their source quadrilaterals.
 
         Args:
             image: Image being deformed, used to determine source dimensions.
@@ -925,12 +964,14 @@ class SupportsGetMesh(Protocol):
             image = Image.new("RGB", (8, 8), "navy")
             result = ImageOps.deform(image, IdentityMesh())
             ```
+
         """
         ...
 
 
 def deform(image: Image.Image, deformer: SupportsGetMesh, resample: int = Image.Resampling.BILINEAR) -> Image.Image:
-    """Warp using a deformer mesh with nearest, bilinear or bicubic sampling.
+    """
+    Warp using a deformer mesh with nearest, bilinear or bicubic sampling.
 
     Args:
         image: Input image.
@@ -959,6 +1000,7 @@ def deform(image: Image.Image, deformer: SupportsGetMesh, resample: int = Image.
 
         result = ImageOps.deform(image, IdentityMesh())
         ```
+
     """
     mesh = deformer.getmesh(image)
     if any(box[0] == box[2] or box[1] == box[3] for box, quad in mesh):
@@ -970,7 +1012,8 @@ def deform(image: Image.Image, deformer: SupportsGetMesh, resample: int = Image.
 
 
 def equalize(image: Image.Image, mask: Image.Image | None = None) -> Image.Image:
-    """Equalize each channel using the histogram selected by an optional mask.
+    """
+    Equalize each channel using the histogram selected by an optional mask.
 
     Args:
         image: Input image.
@@ -986,6 +1029,7 @@ def equalize(image: Image.Image, mask: Image.Image | None = None) -> Image.Image
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.equalize(image)
         ```
+
     """
     if image.mode == "P":
         image = image.convert("RGB")
@@ -994,7 +1038,8 @@ def equalize(image: Image.Image, mask: Image.Image | None = None) -> Image.Image
 
 
 def expand(image: Image.Image, border: Border = 0, fill: str | float | tuple[float, ...] | None = 0) -> Image.Image:
-    """Add a border filled with a pixel value or CSS color.
+    """
+    Add a border filled with a pixel value or CSS color.
 
     High-depth numeric colors use native sample units.
 
@@ -1016,6 +1061,7 @@ def expand(image: Image.Image, border: Border = 0, fill: str | float | tuple[flo
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.expand(image, border=2, fill="white")
         ```
+
     """
     left, top, right, bottom = _border(border)
     size = (image.width + left + right, image.height + top + bottom)
@@ -1029,7 +1075,8 @@ def expand(image: Image.Image, border: Border = 0, fill: str | float | tuple[flo
 
 
 def fit(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC, bleed: float = 0.0, centering: tuple[float, float] = (0.5, 0.5)) -> Image.Image:
-    """Crop to the requested aspect ratio and resize, with optional edge bleed.
+    """
+    Crop to the requested aspect ratio and resize, with optional edge bleed.
 
     Args:
         image: Input image.
@@ -1051,6 +1098,7 @@ def fit(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.fit(image, (4, 6))
         ```
+
     """
     box = ops_fit_box(image.size, size, bleed, centering)
     if box is None:
@@ -1059,7 +1107,8 @@ def fit(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
 
 
 def smart_crop(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC) -> Image.Image:
-    """Crop around visual saliency and resize to exactly ``size``.
+    """
+    Crop around visual saliency and resize to exactly ``size``.
 
     Args:
         image: Nonempty input image; only the current frame is used.
@@ -1090,6 +1139,7 @@ def smart_crop(image: Image.Image, size: tuple[int, int], method: int = Image.Re
         image = Image.new("RGB", (600, 400), "navy")
         thumbnail = ImageOps.smart_crop(image, (128, 128))
         ```
+
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
@@ -1110,7 +1160,8 @@ def smart_crop(image: Image.Image, size: tuple[int, int], method: int = Image.Re
 
 
 def flip(image: Image.Image) -> Image.Image:
-    """Flip vertically.
+    """
+    Flip vertically.
 
     Args:
         image: Input image.
@@ -1125,12 +1176,14 @@ def flip(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.flip(image)
         ```
+
     """
     return image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
 
 def grayscale(image: Image.Image) -> Image.Image:
-    """Convert to luminance mode `L`, retaining the input sample depth.
+    """
+    Convert to luminance mode `L`, retaining the input sample depth.
 
     Args:
         image: Input image.
@@ -1145,12 +1198,14 @@ def grayscale(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.grayscale(image)
         ```
+
     """
     return image.convert("L")
 
 
 def invert(image: Image.Image) -> Image.Image:
-    """Subtract each channel value from the sample depth's maximum.
+    """
+    Subtract each channel value from the sample depth's maximum.
 
     Args:
         image: Input image.
@@ -1165,6 +1220,7 @@ def invert(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.invert(image)
         ```
+
     """
     if image.mode in ("1", "L", "RGB"):
         return ImageChops.invert(image)
@@ -1172,7 +1228,8 @@ def invert(image: Image.Image) -> Image.Image:
 
 
 def mirror(image: Image.Image) -> Image.Image:
-    """Flip horizontally.
+    """
+    Flip horizontally.
 
     Args:
         image: Input image.
@@ -1187,12 +1244,14 @@ def mirror(image: Image.Image) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.mirror(image)
         ```
+
     """
     return image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
 
 def posterize(image: Image.Image, bits: int) -> Image.Image:
-    """Keep the highest bits of each channel (1 through 8).
+    """
+    Keep the highest bits of each channel (1 through 8).
 
     Args:
         image: Input image.
@@ -1211,6 +1270,7 @@ def posterize(image: Image.Image, bits: int) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.posterize(image, bits=4)
         ```
+
     """
     if not 1 <= bits <= 8:
         raise ValueError("bits must be between or equal to 1 and 8")
@@ -1218,7 +1278,8 @@ def posterize(image: Image.Image, bits: int) -> Image.Image:
 
 
 def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
-    """Invert channel values greater than or equal to threshold.
+    """
+    Invert channel values greater than or equal to threshold.
 
     Args:
         image: Input image.
@@ -1234,13 +1295,15 @@ def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.solarize(image, threshold=128)
         ```
+
     """
     return _lut(image, ops_tone_lut("solarize", threshold), palette=True)
 
 
 @overload
 def exif_transpose(image: Image.Image, *, in_place: Literal[True]) -> None:
-    """Apply EXIF orientation in-place and return None.
+    """
+    Apply EXIF orientation in-place and return None.
 
     Args:
         image: Input image.
@@ -1253,12 +1316,14 @@ def exif_transpose(image: Image.Image, *, in_place: Literal[True]) -> None:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         ImageOps.exif_transpose(image, in_place=True)
         ```
+
     """
 
 
 @overload
 def exif_transpose(image: Image.Image, *, in_place: Literal[False] = False) -> Image.Image:
-    """Apply EXIF orientation and return a transformed copy.
+    """
+    Apply EXIF orientation and return a transformed copy.
 
     Args:
         image: Input image.
@@ -1274,11 +1339,13 @@ def exif_transpose(image: Image.Image, *, in_place: Literal[False] = False) -> I
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.exif_transpose(image)
         ```
+
     """
 
 
 def exif_transpose(image: Image.Image, *, in_place: bool = False) -> Image.Image | None:
-    """Apply EXIF orientation and remove it from EXIF and XMP metadata.
+    """
+    Apply EXIF orientation and remove it from EXIF and XMP metadata.
 
     Return a copy by default, or update the original and return None when
     ``in_place=True``. Other EXIF entries and their offsets are preserved.
@@ -1297,6 +1364,7 @@ def exif_transpose(image: Image.Image, *, in_place: bool = False) -> Image.Image
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         result = ImageOps.exif_transpose(image)
         ```
+
     """
     image.load()
     orientation, info = transpose_metadata(image._metadata_info())

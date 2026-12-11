@@ -1,4 +1,5 @@
-"""Provide the bitmap fallback and mask adapter used by ImageDraw.
+"""
+Provide the bitmap fallback and mask adapter used by ImageDraw.
 
 Glyphs use a 5 by 7 grid with one column of advance spacing. Rasterization
 runs in the native drawing crate. This fallback performs no font shaping;
@@ -90,19 +91,23 @@ _GLYPHS = {
 
 
 class BitmapMask:
-    """Byte-convertible coverage mask consumed by native text drawing.
+    """
+    Byte-convertible coverage mask consumed by native text drawing.
 
     Attributes:
         size: Mask dimensions as `(width, height)` in pixels.
         data: Row-major, one-byte-per-pixel coverage values.
+
     """
 
     def __init__(self, size: tuple[int, int], data: bytes) -> None:
-        """Store mask dimensions and coverage bytes without copying or validation.
+        """
+        Store mask dimensions and coverage bytes without copying or validation.
 
         Args:
             size: Mask width and height in pixels.
             data: Coverage bytes, with zero for background and 255 for ink.
+
         """
         self.size = size
         self.data = data
@@ -113,7 +118,8 @@ class BitmapMask:
 
 
 class BitmapFont:
-    """Fixed-width bitmap font with integer nearest-neighbor scaling.
+    """
+    Fixed-width bitmap font with integer nearest-neighbor scaling.
 
     Each character advances six scaled pixels, including a spacing column.
     Glyphs occupy five columns and seven rows. Lowercase letters use uppercase
@@ -121,6 +127,7 @@ class BitmapFont:
 
     Attributes:
         scale: Positive integer enlargement factor for the glyph grid.
+
     """
 
     height = 7
@@ -129,7 +136,8 @@ class BitmapFont:
     uppercase = True
 
     def __init__(self, size: float | None = None) -> None:
-        """Choose an integer scale for the requested glyph height.
+        """
+        Choose an integer scale for the requested glyph height.
 
         Args:
             size: Finite, positive glyph height in pixels, rounded up to
@@ -137,6 +145,7 @@ class BitmapFont:
 
         Raises:
             ValueError: If size is nonfinite or nonpositive.
+
         """
         size = self.height if size is None else size
         if not isfinite(size) or size <= 0:
@@ -144,7 +153,8 @@ class BitmapFont:
         self.scale = max(1, ceil(size / self.height))
 
     def getlength(self, text: str, **_kwargs: object) -> float:
-        """Return the fixed advance length of a string.
+        """
+        Return the fixed advance length of a string.
 
         Args:
             text: String to measure. Every character occupies one advance cell.
@@ -152,11 +162,13 @@ class BitmapFont:
 
         Returns:
             Character count multiplied by six scaled pixels, as a float.
+
         """
         return float(len(text) * self.advance * self.scale)
 
     def getbbox(self, text: str, *, anchor: str | None = None, stroke_width: float = 0, **_kwargs: object) -> tuple[float, float, float, float]:
-        """Return anchored bounds for a single line, including advance spacing.
+        """
+        Return anchored bounds for a single line, including advance spacing.
 
         Args:
             text: String to measure. An empty string has zero width and height
@@ -173,6 +185,7 @@ class BitmapFont:
 
         Raises:
             ValueError: If the anchor is invalid.
+
         """
         width = self.getlength(text)
         height = self.height * self.scale if text else 0
@@ -184,7 +197,8 @@ class BitmapFont:
         return x - stroke_width, y - stroke_width, x + width + stroke_width, y + height + stroke_width
 
     def getmask2(self, text: str, _mode: str = "L", *, anchor: str | None = None, **_kwargs: object) -> tuple[BitmapMask, tuple[float, float]]:
-        """Rasterize a single line and return its mask and anchored offset.
+        """
+        Rasterize a single line and return its mask and anchored offset.
 
         Args:
             text: String to render. Unsupported characters use the `?` glyph.
@@ -200,6 +214,7 @@ class BitmapFont:
         Raises:
             ValueError: If the anchor is invalid or the native mask exceeds
                 its allocation limit.
+
         """
         left, top = self.getbbox(text, anchor=anchor)[:2]
         glyphs = [self.glyphs.get(char.upper() if self.uppercase else char, self.glyphs["?"]) for char in text]

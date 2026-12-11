@@ -9,7 +9,8 @@ __all__ = ["tone_map"]
 
 
 def tone_map(image: Image.Image, operator: str = "reinhard", *, transfer: str | None = None, primaries: str | None = None, exposure: float = 0.0, reference_white: float = 203.0, peak_luminance: float = 1000.0, bit_depth: int = 8) -> Image.Image:
-    """Render the current frame to SDR using Reinhard, ACES, or filmic curves.
+    """
+    Render the current frame to SDR using Reinhard, ACES, or filmic curves.
 
     Args:
         image: L, LA, RGB, RGBA, F, or I;16 image. Integer samples are
@@ -46,6 +47,7 @@ def tone_map(image: Image.Image, operator: str = "reinhard", *, transfer: str | 
         linear_hdr = Image.new("F", (32, 32), 4.0)
         sdr = ImageHdr.tone_map(linear_hdr, operator="aces", transfer="linear")
         ```
+
     """
     if image.mode not in ("L", "LA", "RGB", "RGBA", "F", "I;16", "I;16L", "I;16B", "I;16N"):
         raise ValueError("tone mapping requires L, LA, RGB, RGBA, F, or I;16 pixels")

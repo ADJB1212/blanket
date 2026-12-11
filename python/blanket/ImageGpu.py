@@ -1,4 +1,5 @@
-"""Explicit resident GPU images; CPU transfers occur only at import/export.
+"""
+Explicit resident GPU images; CPU transfers occur only at import/export.
 
 GPU operations do not guarantee byte-exact results with Pillow or CPU Blanket.
 Floating-point arithmetic, interpolation, and quantization can change samples.
@@ -90,7 +91,8 @@ def _scalar(value: float) -> float:
 
 
 def capabilities(backend: str = "metal", *, device: int = 0) -> dict[str, object]:
-    """Describe compiled features and availability for a GPU backend.
+    """
+    Describe compiled features and availability for a GPU backend.
 
     Args:
         backend: "metal" or "cuda"; defaults to Metal.
@@ -112,6 +114,7 @@ def capabilities(backend: str = "metal", *, device: int = 0) -> dict[str, object
 
         print(ImageGpu.capabilities("metal"))
         ```
+
     """
     if backend not in ("metal", "cuda"):
         raise ValueError(f"unsupported GPU backend: {backend!r}")
@@ -235,7 +238,8 @@ def _dispatch_threads(parameters: list[int], channels: int, floating: bool) -> i
 
 
 def from_image(image: Image.Image, *, backend: str = "metal", runtime: str = "native", device: int = 0, unified_memory: bool = False, dtype: str | None = None) -> GpuImage | GpuUnsignedImage:
-    """Upload the current CPU frame and copy its metadata.
+    """
+    Upload the current CPU frame and copy its metadata.
 
     Args:
         image: An open Image in L, LA, RGB, RGBA, F, RGB;F, or RGBA;F mode.
@@ -265,6 +269,7 @@ def from_image(image: Image.Image, *, backend: str = "metal", runtime: str = "na
         image = Image.new("RGB", (64, 64), "navy")
         gpu = ImageGpu.from_image(image)
         ```
+
     """
     if backend not in ("metal", "cuda") or runtime not in ("native", "torch"):
         raise ValueError(f"unsupported GPU backend or runtime: backend={backend!r}, runtime={runtime!r}")
@@ -309,7 +314,8 @@ def from_image(image: Image.Image, *, backend: str = "metal", runtime: str = "na
 
 
 def from_image_async(image: Image.Image, *, backend: str = "metal", runtime: str = "native", device: int = 0, unified_memory: bool = False, dtype: str | None = None) -> TransferFuture[GpuImage | GpuUnsignedImage]:
-    """Snapshot the current frame and upload it on a transfer worker.
+    """
+    Snapshot the current frame and upload it on a transfer worker.
 
     Args:
         image: CPU image to copy immediately; subsequent edits do not affect
@@ -336,6 +342,7 @@ def from_image_async(image: Image.Image, *, backend: str = "metal", runtime: str
         async def upload(image):
             return await ImageGpu.from_image_async(image, backend="metal")
         ```
+
     """
     if runtime != "native":
         raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -360,7 +367,8 @@ def from_image_async(image: Image.Image, *, backend: str = "metal", runtime: str
 
 
 def from_torch(tensor: Tensor, *, layout: str, mode: str | None = None, copy: bool = False, bit_depth: int | None = None, runtime: str = "torch") -> GpuImage | GpuUnsignedImage:
-    """Import a GPU tensor without staging pixels through CPU memory.
+    """
+    Import a GPU tensor without staging pixels through CPU memory.
 
     Args:
         tensor: MPS or CUDA tensor with uint8, float16, or float32 samples and no gradients.
@@ -393,6 +401,7 @@ def from_torch(tensor: Tensor, *, layout: str, mode: str | None = None, copy: bo
         tensor = torch.zeros((3, 64, 64), dtype=torch.uint8, device="cuda")
         gpu = ImageGpu.from_torch(tensor, layout="CHW")
         ```
+
     """
     if runtime not in ("torch", "native"):
         raise ValueError(f"unsupported GPU runtime: {runtime!r}")
@@ -439,7 +448,8 @@ def from_torch(tensor: Tensor, *, layout: str, mode: str | None = None, copy: bo
 
 
 def merge(mode: str, bands: Sequence[GpuImage]) -> GpuImage:
-    """Combine resident single-channel bands into a new GPU image.
+    """
+    Combine resident single-channel bands into a new GPU image.
 
     Args:
         mode: Supported output mode determining the number and kind of bands.
@@ -462,6 +472,7 @@ def merge(mode: str, bands: Sequence[GpuImage]) -> GpuImage:
         red, green, blue = gpu.split()
         bgr = ImageGpu.merge("RGB", [blue, green, red])
         ```
+
     """
     if mode not in _MODES or len(bands) != _MODES[mode][0]:
         raise ValueError("mode and number of bands do not match")
@@ -479,7 +490,8 @@ def merge(mode: str, bands: Sequence[GpuImage]) -> GpuImage:
 
 
 class GpuImage:
-    """An explicitly resident byte or floating-point image.
+    """
+    An explicitly resident byte or floating-point image.
 
     Create images with from_image or from_torch. Operations return independent
     GPU results and preserve source pixels and metadata unless stated otherwise.
@@ -502,10 +514,12 @@ class GpuImage:
         result = gpu.resize((320, 240)).brightness(1.2)
         cpu_image = result.to_image()
         ```
+
     """
 
     def __init__(self, resource: MetalImage | Tensor | CudaImage, size: tuple[int, int], mode: str, runtime: str, info: dict[object, object], *, unified_memory: bool = False, half: bool = False) -> None:
-        """Wrap an existing backend resource with image metadata.
+        """
+        Wrap an existing backend resource with image metadata.
 
         Args:
             resource: Native Metal, MPS tensor, or CUDA image resource.
@@ -520,6 +534,7 @@ class GpuImage:
 
         Raises:
             ValueError: The resource's storage options are incompatible.
+
         """
         if half and not _MODES[mode][1]:
             raise ValueError("float16 storage requires a float image")
@@ -536,12 +551,14 @@ class GpuImage:
 
     @property
     def dtype(self) -> str:
-        """Sample dtype of the resident storage.
+        """
+        Sample dtype of the resident storage.
 
         Examples:
             ```python
             print(gpu.dtype)
             ```
+
         """
         return self._dtype
 
@@ -551,7 +568,8 @@ class GpuImage:
             raise ValueError("GPU image is closed")
 
     def astype(self, dtype: str) -> GpuImage:
-        """Convert sample storage on the GPU, preserving mode and metadata.
+        """
+        Convert sample storage on the GPU, preserving mode and metadata.
 
         Float images support float16 and float32. Narrowing rounds to float16
         precision, may overflow to infinity, and releases the shared CPU
@@ -562,6 +580,7 @@ class GpuImage:
             ```python
             half = gpu.convert("RGB;F").astype("float16")
             ```
+
         """
         self._check()
         if dtype == self.dtype:
@@ -623,7 +642,8 @@ class GpuImage:
         return GpuImage(resource, size, mode, self.runtime, self.info.copy(), unified_memory=self.unified_memory)
 
     def convert(self, mode: str) -> GpuImage:
-        """Convert mode or copy resident samples without downloading them.
+        """
+        Convert mode or copy resident samples without downloading them.
 
         Args:
             mode: L, LA, RGB, RGBA, F, RGB;F, or RGBA;F.
@@ -637,13 +657,15 @@ class GpuImage:
             ```python
             floating = gpu.convert("RGB;F")
             ```
+
         """
         self._check()
         _validate(self.size, mode)
         return self._run(6) if mode == self.mode else self._run(14, mode=mode, k=_FORMATS.index(mode))
 
     def statistics(self) -> GpuReduction:
-        """Compute resident per-channel extrema and raw moments of orders 1..4.
+        """
+        Compute resident per-channel extrema and raw moments of orders 1..4.
 
         Returns:
             A GpuReduction. Its to_cpu() returns one dictionary per band with
@@ -659,11 +681,13 @@ class GpuImage:
             finally:
                 stats.close()
             ```
+
         """
         return GpuReduction(self._run(29, size=(7, _MODES[self.mode][0]), mode="F"), "statistics")
 
     def histogram(self) -> GpuReduction:
-        """Compute exact 256-bin histograms for byte channels, including alpha.
+        """
+        Compute exact 256-bin histograms for byte channels, including alpha.
 
         Returns:
             A resident GpuReduction; to_cpu() returns one list of 256 integer
@@ -680,13 +704,15 @@ class GpuImage:
             finally:
                 histogram.close()
             ```
+
         """
         if _MODES[self.mode][1]:
             raise ValueError("GPU histograms currently require uint8 samples")
         return GpuReduction(self._run(29, size=(256, _MODES[self.mode][0]), mode="F", k=1), "histogram")
 
     def transform(self, size: tuple[int, int], method: int, data: Sequence[float], resample: int = Image.Resampling.NEAREST, *, fillcolor: float | Sequence[float] = 0) -> GpuImage:
-        """Apply an inverse affine or perspective map to a new resident image.
+        """
+        Apply an inverse affine or perspective map to a new resident image.
 
         Args:
             size: Positive output (width, height).
@@ -711,6 +737,7 @@ class GpuImage:
 
             shifted = gpu.transform(gpu.size, Image.Transform.AFFINE, (1, 0, -4, 0, 1, 0))
             ```
+
         """
         self._check()
         if method not in (Image.Transform.AFFINE, Image.Transform.PERSPECTIVE):
@@ -732,7 +759,8 @@ class GpuImage:
         return self._run(26, size=size, k=sampling[resample], values=controls)
 
     def rotate(self, angle: float, resample: int = Image.Resampling.NEAREST, *, expand: bool = False, fillcolor: float | Sequence[float] = 0) -> GpuImage:
-        """Rotate around the image center and return a resident result.
+        """
+        Rotate around the image center and return a resident result.
 
         Args:
             angle: Finite angle in degrees; positive angles are counterclockwise.
@@ -748,6 +776,7 @@ class GpuImage:
             ```python
             rotated = gpu.rotate(30, expand=True)
             ```
+
         """
         angle = _scalar(angle) % 360
         width, height = self.size
@@ -767,7 +796,8 @@ class GpuImage:
         return self.transform(size, Image.Transform.AFFINE, (a, b, c, d, e, f), resample, fillcolor=fillcolor)
 
     def remap(self, coordinates: GpuImage, resample: int = Image.Resampling.NEAREST, *, fillcolor: float | Sequence[float] = 0) -> GpuImage:
-        """Sample through a reusable resident coordinate map.
+        """
+        Sample through a reusable resident coordinate map.
 
         Args:
             coordinates: RGB;F image on the same runtime/device. Red stores source
@@ -789,6 +819,7 @@ class GpuImage:
 
             warped = gpu.remap(coordinates, resample=Image.Resampling.BILINEAR)
             ```
+
         """
         coordinates._check()
         if coordinates.mode != "RGB;F":
@@ -803,7 +834,8 @@ class GpuImage:
         return self._run(27, size=coordinates.size, other=coordinates, k=sampling[resample], values=[0.0] * 8 + [_scalar(v) for v in fill])
 
     def paste(self, source: GpuImage, box: tuple[int, int] = (0, 0), mask: GpuImage | None = None) -> GpuImage:
-        """Paste a resident source through an optional mask into a new image.
+        """
+        Paste a resident source through an optional mask into a new image.
 
         Args:
             source: Image with the same mode, runtime, and device; sizes may differ.
@@ -825,6 +857,7 @@ class GpuImage:
             ```python
             composited = gpu.paste(tile, box=(8, 12))
             ```
+
         """
         self._check()
         source._check()
@@ -863,7 +896,8 @@ class GpuImage:
         return background.add(foreground).convert(self.mode)
 
     def grayscale(self) -> GpuImage:
-        """Return resident luminance, discarding any alpha channel.
+        """
+        Return resident luminance, discarding any alpha channel.
 
         Returns:
             An independent L image for byte input, or F image for float input.
@@ -873,11 +907,13 @@ class GpuImage:
             ```python
             gray = gpu.grayscale()
             ```
+
         """
         return self.convert("F" if _MODES[self.mode][1] else "L")
 
     def getchannel(self, channel: int | str) -> GpuImage:
-        """Extract one channel without rescaling its samples.
+        """
+        Extract one channel without rescaling its samples.
 
         Args:
             channel: Zero-based band index or band name such as "R" or "A".
@@ -893,6 +929,7 @@ class GpuImage:
             ```python
             red = gpu.getchannel("R")
             ```
+
         """
         self._check()
         if isinstance(channel, str):
@@ -906,7 +943,8 @@ class GpuImage:
         return self._run(15, mode="F" if _MODES[self.mode][1] else "L", k=channel)
 
     def split(self) -> tuple[GpuImage, ...]:
-        """Copy all image bands into independent resident single-channel images.
+        """
+        Copy all image bands into independent resident single-channel images.
 
         Returns:
             A tuple in image band order. Byte bands use L; float bands use F.
@@ -916,12 +954,14 @@ class GpuImage:
             ```python
             red, green, blue = gpu.split()
             ```
+
         """
         self._check()
         return tuple(self.getchannel(channel) for channel in range(_MODES[self.mode][0]))
 
     def putalpha(self, alpha: GpuImage | float) -> GpuImage:
-        """Return a resident copy with a replaced or newly added alpha band.
+        """
+        Return a resident copy with a replaced or newly added alpha band.
 
         Args:
             alpha: Integer coverage clamped to 0..255 for byte images, or finite
@@ -936,6 +976,7 @@ class GpuImage:
             ```python
             rgba = gpu.putalpha(128)
             ```
+
         """
         self._check()
         if _MODES[self.mode][1]:
@@ -969,7 +1010,8 @@ class GpuImage:
         return self._run(6) if result is self else result
 
     def box_blur(self, radius: float | tuple[float, float] = 2.0) -> GpuImage:
-        """Blur every channel, including alpha, using a fractional box kernel.
+        """
+        Blur every channel, including alpha, using a fractional box kernel.
 
         Args:
             radius: Finite nonnegative radius, or (horizontal, vertical) radii.
@@ -983,11 +1025,13 @@ class GpuImage:
             ```python
             blurred = gpu.box_blur((2, 1))
             ```
+
         """
         return self._blur(radius, False)
 
     def gaussian_blur(self, radius: float | tuple[float, float] = 2.0) -> GpuImage:
-        """Approximate a Gaussian blur with three box passes per axis.
+        """
+        Approximate a Gaussian blur with three box passes per axis.
 
         Args:
             radius: Finite nonnegative Gaussian radius, or separate horizontal
@@ -1001,11 +1045,13 @@ class GpuImage:
             ```python
             blurred = gpu.gaussian_blur(radius=2)
             ```
+
         """
         return self._blur(radius, True)
 
     def unsharp_mask(self, radius: float = 2.0, percent: int = 150, threshold: float = 3.0) -> GpuImage:
-        """Sharpen differences between the image and its Gaussian blur.
+        """
+        Sharpen differences between the image and its Gaussian blur.
 
         Args:
             radius: Finite nonnegative Gaussian blur radius.
@@ -1024,6 +1070,7 @@ class GpuImage:
             ```python
             sharpened = gpu.unsharp_mask(radius=2, percent=125, threshold=3)
             ```
+
         """
         self._check()
         percent = index(percent)
@@ -1036,7 +1083,8 @@ class GpuImage:
         return self._run(20, other=self.gaussian_blur(radius), k=percent & 0xFFFFFFFF, values=[threshold])
 
     def rank_filter(self, size: int, rank: int) -> GpuImage:
-        """Select a sorted neighborhood sample independently in every channel.
+        """
+        Select a sorted neighborhood sample independently in every channel.
 
         Args:
             size: Square window width: 1, 3, 5, or 7.
@@ -1053,6 +1101,7 @@ class GpuImage:
             ```python
             filtered = gpu.rank_filter(size=3, rank=4)
             ```
+
         """
         size, rank = index(size), index(rank)
         if size not in (1, 3, 5, 7) or not 0 <= rank < size * size:
@@ -1060,7 +1109,8 @@ class GpuImage:
         return self._run(19, k=size, axis=rank)
 
     def min_filter(self, size: int = 3) -> GpuImage:
-        """Return the minimum sample in each channel's square neighborhood.
+        """
+        Return the minimum sample in each channel's square neighborhood.
 
         Args:
             size: Odd window width from 1 through 7.
@@ -1073,11 +1123,13 @@ class GpuImage:
             ```python
             filtered = gpu.min_filter(size=3)
             ```
+
         """
         return self.rank_filter(size, 0)
 
     def max_filter(self, size: int = 3) -> GpuImage:
-        """Return the maximum sample in each channel's square neighborhood.
+        """
+        Return the maximum sample in each channel's square neighborhood.
 
         Args:
             size: Odd window width from 1 through 7.
@@ -1090,12 +1142,14 @@ class GpuImage:
             ```python
             filtered = gpu.max_filter(size=3)
             ```
+
         """
         size = index(size)
         return self.rank_filter(size, size * size - 1)
 
     def median_filter(self, size: int = 3) -> GpuImage:
-        """Return the median sample in each channel's square neighborhood.
+        """
+        Return the median sample in each channel's square neighborhood.
 
         Args:
             size: Odd window width from 1 through 7.
@@ -1108,6 +1162,7 @@ class GpuImage:
             ```python
             denoised = gpu.median_filter(size=3)
             ```
+
         """
         size = index(size)
         return self.rank_filter(size, size * size // 2)
@@ -1119,7 +1174,8 @@ class GpuImage:
         return self.convert("RGBA;F" if _MODES[self.mode][0] == 4 else "RGB;F")
 
     def resize(self, size: tuple[int, int], resample: int = Image.Resampling.BICUBIC, *, linear_light: bool = False, transfer: str = "srgb", premultiply_alpha: bool = True) -> GpuImage:
-        """Resize resident pixels using a separable resampling filter.
+        """
+        Resize resident pixels using a separable resampling filter.
 
         Args:
             size: Positive output (width, height).
@@ -1144,6 +1200,7 @@ class GpuImage:
             ```python
             thumbnail = gpu.resize((32, 32))
             ```
+
         """
         self._check()
         _validate(size, self.mode)
@@ -1184,7 +1241,8 @@ class GpuImage:
         return result._run(5) if alpha else (result._run(24) if clamp_alpha else result)
 
     def convolve(self, kernel: Sequence[float], *, size: int = 3, scale: float | None = None, offset: float = 0.0) -> GpuImage:
-        """Apply a square convolution kernel while copying border samples.
+        """
+        Apply a square convolution kernel while copying border samples.
 
         Args:
             kernel: Row-major list of finite coefficients, with size*size entries.
@@ -1207,6 +1265,7 @@ class GpuImage:
             kernel = [0, -1, 0, -1, 5, -1, 0, -1, 0]
             sharpened = gpu.convolve(kernel, scale=1)
             ```
+
         """
         if size not in (3, 5) or len(kernel) != size * size:
             raise ValueError("kernel must be 3x3 or 5x5")
@@ -1216,7 +1275,8 @@ class GpuImage:
         return self._run(1, k=size, values=[0.0, _scalar(offset), *[_scalar(v / scale) for v in kernel]])
 
     def crop(self, box: tuple[int, int, int, int]) -> GpuImage:
-        """Copy an integer rectangle, filling outside-source samples with zero.
+        """
+        Copy an integer rectangle, filling outside-source samples with zero.
 
         Args:
             box: (left, top, right, bottom), with right/bottom exclusive. Bounds
@@ -1233,6 +1293,7 @@ class GpuImage:
             ```python
             tile = gpu.crop((8, 8, 40, 40))
             ```
+
         """
         self._check()
         if len(box) != 4:
@@ -1243,7 +1304,8 @@ class GpuImage:
         return self._run(7, size=(right - left, bottom - top), k=left & 0xFFFFFFFF, axis=top & 0xFFFFFFFF)
 
     def transpose(self, method: int) -> GpuImage:
-        """Flip or rotate resident samples without interpolation.
+        """
+        Flip or rotate resident samples without interpolation.
 
         Args:
             method: An Image.Transpose constant for a flip, right-angle rotation,
@@ -1262,6 +1324,7 @@ class GpuImage:
 
             flipped = gpu.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             ```
+
         """
         self._check()
         method = index(method)
@@ -1271,7 +1334,8 @@ class GpuImage:
         return self._run(8, size=size, k=method)
 
     def offset(self, xoffset: int, yoffset: int | None = None) -> GpuImage:
-        """Translate resident pixels with wraparound.
+        """
+        Translate resident pixels with wraparound.
 
         Args:
             xoffset: Integer horizontal offset; positive values move right.
@@ -1286,6 +1350,7 @@ class GpuImage:
             ```python
             shifted = gpu.offset(8, -4)
             ```
+
         """
         self._check()
         xoffset = index(xoffset)
@@ -1293,7 +1358,8 @@ class GpuImage:
         return self._run(9, k=xoffset % self.size[0], axis=yoffset % self.size[1])
 
     def brightness(self, factor: float) -> GpuImage:
-        """Scale brightness without downloading pixels.
+        """
+        Scale brightness without downloading pixels.
 
         Args:
             factor: Finite multiplier; 0 gives black color samples and 1 copies
@@ -1307,11 +1373,13 @@ class GpuImage:
             ```python
             brighter = gpu.brightness(1.2)
             ```
+
         """
         return self._run(10, values=[_scalar(factor)])
 
     def color(self, factor: float) -> GpuImage:
-        """Adjust color saturation around per-pixel luminance.
+        """
+        Adjust color saturation around per-pixel luminance.
 
         Args:
             factor: Finite blend factor; 0 produces grayscale color, 1 preserves
@@ -1325,6 +1393,7 @@ class GpuImage:
             ```python
             desaturated = gpu.color(0.5)
             ```
+
         """
         self._check()
         factor = _scalar(factor)
@@ -1333,7 +1402,8 @@ class GpuImage:
         return self._run(22, k=0, values=[factor])
 
     def contrast(self, factor: float) -> GpuImage:
-        """Adjust contrast around mean luminance computed on the GPU.
+        """
+        Adjust contrast around mean luminance computed on the GPU.
 
         Args:
             factor: Finite blend factor; 0 fills color bands with mean luminance,
@@ -1347,6 +1417,7 @@ class GpuImage:
             ```python
             higher_contrast = gpu.contrast(1.3)
             ```
+
         """
         self._check()
         factor = _scalar(factor)
@@ -1360,7 +1431,8 @@ class GpuImage:
         return self._run(22, other=partials, k=1, axis=count, values=[factor])
 
     def sharpness(self, factor: float) -> GpuImage:
-        """Blend with the 3x3 smooth kernel to adjust sharpness.
+        """
+        Blend with the 3x3 smooth kernel to adjust sharpness.
 
         Args:
             factor: Finite blend factor; 0 smooths, 1 preserves the original,
@@ -1374,6 +1446,7 @@ class GpuImage:
             ```python
             sharper = gpu.sharpness(1.5)
             ```
+
         """
         self._check()
         factor = _scalar(factor)
@@ -1382,7 +1455,8 @@ class GpuImage:
         return self._run(22, k=2, values=[factor])
 
     def color_lut(self, lut: Color3DLUT) -> GpuImage:
-        """Apply a three-dimensional color lookup table on the GPU.
+        """
+        Apply a three-dimensional color lookup table on the GPU.
 
         Args:
             lut: ImageFilter.Color3DLUT with three or four output channels.
@@ -1404,6 +1478,7 @@ class GpuImage:
             lut = ImageFilter.Color3DLUT.generate(8, lambda r, g, b: (r, g * 0.9, b))
             graded = gpu.color_lut(lut)
             ```
+
         """
         from .ImageFilter import Color3DLUT
 
@@ -1425,7 +1500,8 @@ class GpuImage:
         return self._run(25, mode=mode, k=table_channels, axis=_FORMATS.index(mode), values=controls)
 
     def invert(self) -> GpuImage:
-        """Invert every sample, including alpha, into a new resident image.
+        """
+        Invert every sample, including alpha, into a new resident image.
 
         Returns:
             255 minus each byte sample, or 1 minus each float sample. Float
@@ -1435,11 +1511,13 @@ class GpuImage:
             ```python
             negative = gpu.invert()
             ```
+
         """
         return self._run(11)
 
     def point(self, lut: list[float]) -> GpuImage:
-        """Map byte samples through shared or per-channel lookup tables.
+        """
+        Map byte samples through shared or per-channel lookup tables.
 
         Args:
             lut: 256 entries shared by every channel, or 256*bands entries
@@ -1456,6 +1534,7 @@ class GpuImage:
             ```python
             negative = gpu.point([255 - value for value in range(256)])
             ```
+
         """
         self._check()
         channels, floating = _MODES[self.mode]
@@ -1469,7 +1548,8 @@ class GpuImage:
         return self._run(12, values=values)
 
     def solarize(self, threshold: int = 128) -> GpuImage:
-        """Invert byte samples at or above a threshold, including alpha.
+        """
+        Invert byte samples at or above a threshold, including alpha.
 
         Args:
             threshold: Integer cutoff in byte sample units; values outside
@@ -1483,12 +1563,14 @@ class GpuImage:
             ```python
             solarized = gpu.solarize(threshold=192)
             ```
+
         """
         threshold = index(threshold)
         return self.point([v if v < threshold else 255 - v for v in range(256)])
 
     def posterize(self, bits: int) -> GpuImage:
-        """Keep only the requested high bits of each byte sample.
+        """
+        Keep only the requested high bits of each byte sample.
 
         Args:
             bits: Integer from 0 through 8; 0 clears every band and 8 copies it.
@@ -1504,6 +1586,7 @@ class GpuImage:
             ```python
             posterized = gpu.posterize(bits=4)
             ```
+
         """
         bits = index(bits)
         if bits not in range(9):
@@ -1519,7 +1602,8 @@ class GpuImage:
         return self._run(13, other=other, k=operation, values=[scale, _scalar(offset)])
 
     def difference(self, other: GpuImage) -> GpuImage:
-        """Return absolute channel differences, including alpha.
+        """
+        Return absolute channel differences, including alpha.
 
         Args:
             other: GPU image matching this image's size, mode, runtime, and device.
@@ -1531,11 +1615,13 @@ class GpuImage:
             ```python
             delta = gpu.difference(other)
             ```
+
         """
         return self._binary(other, 0)
 
     def multiply(self, other: GpuImage) -> GpuImage:
-        """Multiply corresponding samples, including alpha.
+        """
+        Multiply corresponding samples, including alpha.
 
         Args:
             other: GPU image matching this image's size, mode, runtime, and device.
@@ -1548,11 +1634,13 @@ class GpuImage:
             ```python
             multiplied = gpu.multiply(other)
             ```
+
         """
         return self._binary(other, 1)
 
     def screen(self, other: GpuImage) -> GpuImage:
-        """Screen corresponding samples, including alpha.
+        """
+        Screen corresponding samples, including alpha.
 
         Args:
             other: GPU image matching this image's size, mode, runtime, and device.
@@ -1565,11 +1653,13 @@ class GpuImage:
             ```python
             screened = gpu.screen(other)
             ```
+
         """
         return self._binary(other, 2)
 
     def lighter(self, other: GpuImage) -> GpuImage:
-        """Select the larger corresponding sample in every channel.
+        """
+        Select the larger corresponding sample in every channel.
 
         Args:
             other: GPU image matching this image's size, mode, runtime, and device.
@@ -1582,11 +1672,13 @@ class GpuImage:
             ```python
             maximum = gpu.lighter(other)
             ```
+
         """
         return self._binary(other, 3)
 
     def darker(self, other: GpuImage) -> GpuImage:
-        """Select the smaller corresponding sample in every channel.
+        """
+        Select the smaller corresponding sample in every channel.
 
         Args:
             other: GPU image matching this image's size, mode, runtime, and device.
@@ -1599,11 +1691,13 @@ class GpuImage:
             ```python
             minimum = gpu.darker(other)
             ```
+
         """
         return self._binary(other, 4)
 
     def add(self, other: GpuImage, scale: float = 1.0, offset: float = 0.0) -> GpuImage:
-        """Add corresponding samples, including alpha, with scale and offset.
+        """
+        Add corresponding samples, including alpha, with scale and offset.
 
         Args:
             other: GPU image matching size, mode, runtime, and device.
@@ -1618,11 +1712,13 @@ class GpuImage:
             ```python
             averaged = gpu.add(other, scale=2)
             ```
+
         """
         return self._binary(other, 5, scale, offset)
 
     def subtract(self, other: GpuImage, scale: float = 1.0, offset: float = 0.0) -> GpuImage:
-        """Subtract corresponding samples, including alpha, with scale and offset.
+        """
+        Subtract corresponding samples, including alpha, with scale and offset.
 
         Args:
             other: GPU image matching size, mode, runtime, and device.
@@ -1637,11 +1733,13 @@ class GpuImage:
             ```python
             delta = gpu.subtract(other, offset=128)
             ```
+
         """
         return self._binary(other, 6, scale, offset)
 
     def blend(self, other: GpuImage, alpha: float) -> GpuImage:
-        """Interpolate matching images using a constant weight.
+        """
+        Interpolate matching images using a constant weight.
 
         Args:
             other: GPU image matching size, mode, runtime, and device.
@@ -1656,11 +1754,13 @@ class GpuImage:
             ```python
             crossfade = gpu.blend(other, alpha=0.25)
             ```
+
         """
         return self._run(2, other=other, values=[_scalar(alpha)])
 
     def alpha_composite(self, source: GpuImage, *, linear_light: bool = False, transfer: str = "srgb") -> GpuImage:
-        """Composite a source image over this background using straight alpha.
+        """
+        Composite a source image over this background using straight alpha.
 
         Args:
             source: Image matching size, mode, runtime, and device. Mode must
@@ -1680,6 +1780,7 @@ class GpuImage:
             ```python
             composited = gpu.alpha_composite(overlay, linear_light=True)
             ```
+
         """
         self._check()
         source._check()
@@ -1700,7 +1801,8 @@ class GpuImage:
         return self._run(3, other=source)
 
     def synchronize(self) -> None:
-        """Wait for this image's pending GPU work and report execution errors.
+        """
+        Wait for this image's pending GPU work and report execution errors.
 
         Returns:
             None. Pixels stay resident. PyTorch MPS waits for the device queue;
@@ -1710,6 +1812,7 @@ class GpuImage:
             ```python
             gpu.synchronize()
             ```
+
         """
         self._check()
         if self.runtime == "native":
@@ -1720,7 +1823,8 @@ class GpuImage:
             _torch().mps.synchronize()
 
     def to_image(self) -> Image.Image:
-        """Wait for GPU completion and export a CPU image with copied metadata.
+        """
+        Wait for GPU completion and export a CPU image with copied metadata.
 
         Returns:
             An Image with the same size, mode, and samples. Normally pixels are
@@ -1736,6 +1840,7 @@ class GpuImage:
             ```python
             cpu_image = gpu.to_image()
             ```
+
         """
         self._check()
         if self.dtype == "float16":
@@ -1762,7 +1867,8 @@ class GpuImage:
         return result
 
     def share(self) -> GpuImage:
-        """Create another independently closable handle without copying pixels.
+        """
+        Create another independently closable handle without copying pixels.
 
         Returns:
             A GpuImage sharing the backend resource and pending work, with an
@@ -1774,12 +1880,14 @@ class GpuImage:
             gpu.close()
             image = shared.to_image()
             ```
+
         """
         self._check()
         return GpuImage(self._resource, self.size, self.mode, self.runtime, self.info.copy(), unified_memory=self.unified_memory, half=self.dtype == "float16")
 
     def record_event(self) -> Event:
-        """Record a completion point without waiting on the CPU.
+        """
+        Record a completion point without waiting on the CPU.
 
         Returns:
             An Event retaining the image resource even if this handle closes.
@@ -1791,12 +1899,14 @@ class GpuImage:
             event = gpu.record_event()
             event.wait()
             ```
+
         """
         self._check()
         return Event(self._resource, self.runtime, self.device)
 
     def to_image_async(self) -> TransferFuture[Image.Image]:
-        """Export pixels and metadata on a transfer worker.
+        """
+        Export pixels and metadata on a transfer worker.
 
         Returns:
             An awaitable Future resolving to a CPU Image after completion.
@@ -1812,6 +1922,7 @@ class GpuImage:
             async def download(gpu):
                 return await gpu.to_image_async()
             ```
+
         """
         if self.runtime == "torch":
             raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -1819,7 +1930,8 @@ class GpuImage:
         return submit(retained.to_image, device=self.device)
 
     def to_memoryview(self) -> memoryview:
-        """Wait for completion and borrow native Metal sample bytes.
+        """
+        Wait for completion and borrow native Metal sample bytes.
 
         Returns:
             A read-only contiguous memoryview retaining the pixel resource after
@@ -1835,6 +1947,7 @@ class GpuImage:
             shared = ImageGpu.from_image(image, backend="metal", unified_memory=True)
             pixels = shared.to_memoryview()
             ```
+
         """
         self._check()
         if self.runtime != "native":
@@ -1842,7 +1955,8 @@ class GpuImage:
         return memoryview(cast("MetalImage", self._resource))
 
     def to_torch(self, *, layout: str = "HWC") -> Tensor:
-        """Export GPU pixels to PyTorch without downloading them.
+        """
+        Export GPU pixels to PyTorch without downloading them.
 
         Args:
             layout: "HWC", "CHW", or "HW"; HW requires one channel.
@@ -1861,6 +1975,7 @@ class GpuImage:
             ```python
             tensor = gpu.to_torch(layout="CHW")
             ```
+
         """
         self._check()
         if layout not in ("HWC", "CHW", "HW") or (layout == "HW" and _MODES[self.mode][0] != 1):
@@ -1880,7 +1995,8 @@ class GpuImage:
         return resource.squeeze(-1)
 
     def close(self) -> None:
-        """Release this GPU handle without invalidating shared handles.
+        """
+        Release this GPU handle without invalidating shared handles.
 
         Queued work, exported views, and shared CPU images retain their resources.
         Repeated calls are allowed; subsequent operations on this handle raise
@@ -1890,40 +2006,47 @@ class GpuImage:
             ```python
             gpu.close()
             ```
+
         """
         self._resource = None
 
 
 class GpuReduction:
-    """Resident histograms or per-band statistics with explicit CPU export.
+    """
+    Resident histograms or per-band statistics with explicit CPU export.
 
     Use GpuImage.histogram or GpuImage.statistics to create a reduction.
     The result retains its storage independently of the source image.
     """
 
     def __init__(self, image: GpuImage, kind: str) -> None:
-        """Wrap a resident result image with kind 'histogram' or 'statistics'.
+        """
+        Wrap a resident result image with kind 'histogram' or 'statistics'.
 
         Args:
             image: Resident image holding histogram or statistics samples.
             kind: ``"histogram"`` or ``"statistics"``.
+
         """
         self._image = image
         self.kind = kind
 
     def synchronize(self) -> None:
-        """Wait for reduction completion without downloading its values.
+        """
+        Wait for reduction completion without downloading its values.
 
         Examples:
             ```python
             stats = gpu.statistics()
             stats.synchronize()
             ```
+
         """
         self._image.synchronize()
 
     def record_event(self) -> Event:
-        """Retain a nonblocking completion point for this reduction.
+        """
+        Retain a nonblocking completion point for this reduction.
 
         Returns:
             An Event that remains valid after the reduction handle closes.
@@ -1934,11 +2057,13 @@ class GpuReduction:
             event = stats.record_event()
             event.wait()
             ```
+
         """
         return self._image.record_event()
 
     def to_cpu_async(self) -> TransferFuture[list[list[int]] | list[dict[str, object]]]:
-        """Download and decode the reduction on a transfer worker.
+        """
+        Download and decode the reduction on a transfer worker.
 
         Returns:
             An awaitable Future resolving to the same band-ordered lists as
@@ -1957,6 +2082,7 @@ class GpuReduction:
                 finally:
                     histogram.close()
             ```
+
         """
         if self._image.runtime == "torch":
             raise ValueError("asynchronous transfers require native Metal or CUDA")
@@ -1964,7 +2090,8 @@ class GpuReduction:
         return submit(retained.to_cpu, device=self._image.device)
 
     def close(self) -> None:
-        """Release this reduction handle; retained events and transfers stay valid.
+        """
+        Release this reduction handle; retained events and transfers stay valid.
 
         Examples:
             ```python
@@ -1974,11 +2101,13 @@ class GpuReduction:
             finally:
                 histogram.close()
             ```
+
         """
         self._image.close()
 
     def to_cpu(self) -> list[list[int]] | list[dict[str, object]]:
-        """Wait for completion, download, and decode band-ordered results.
+        """
+        Wait for completion, download, and decode band-ordered results.
 
         Returns:
             For histograms, one 256-element list of exact integer counts per band.
@@ -1996,6 +2125,7 @@ class GpuReduction:
             finally:
                 stats.close()
             ```
+
         """
         data = self._image.to_image().tobytes()
         if self.kind == "histogram":

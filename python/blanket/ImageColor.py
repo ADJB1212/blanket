@@ -13,7 +13,8 @@ colormap = CSS_COLORS
 
 @lru_cache(maxsize=512)
 def getrgb(color: str) -> tuple[int, ...]:
-    """Convert an absolute CSS color literal to an 8-bit sRGB or RGBA tuple.
+    """
+    Convert an absolute CSS color literal to an 8-bit sRGB or RGBA tuple.
 
     Supports CSS4 functions and predefined spaces, plus Pillow's HSV and
     integer-alpha RGBA extensions. Contextual CSS values require resolution
@@ -35,13 +36,15 @@ def getrgb(color: str) -> tuple[int, ...]:
 
         rgb = ImageColor.getrgb("#336699")
         ```
+
     """
     return _rgb(color)
 
 
 @lru_cache(maxsize=512)
 def getcolor(color: str, mode: str) -> int | tuple[int, ...]:
-    """Return Pillow-compatible color samples for *mode*.
+    """
+    Return Pillow-compatible color samples for *mode*.
 
     Mode 1 returns luminance rather than thresholding it. Color modes other
     than HSV return RGB samples, with alpha for PA and RGBA; use image
@@ -64,6 +67,7 @@ def getcolor(color: str, mode: str) -> int | tuple[int, ...]:
 
         gray = ImageColor.getcolor("steelblue", "L")
         ```
+
     """
     return color_getcolor(_rgb(color), mode)
 

@@ -68,7 +68,8 @@ class _Cache:
                 self.scratch_bytes += array.nbytes
 
     def control(self, values: list[int] | list[float], dtype: str) -> _gpu_cuda.CudaImage:
-        """Reuse or upload an immutable CUDA control array.
+        """
+        Reuse or upload an immutable CUDA control array.
 
         Args:
             values: Packed numeric control values used to construct the cache key.
@@ -77,6 +78,7 @@ class _Cache:
         Returns:
             A CudaImage holding the uploaded controls. Cache hits order the
             current stream after the control resource's upload event.
+
         """
         import numpy as np
 
@@ -130,7 +132,8 @@ class CudaPlan:
     """Execute a prepared tiled unary pipeline using cached CUDA controls and scratch."""
 
     def __init__(self, width: int, height: int, channels: int, floating: bool, steps: list[tuple[int, int, int, list[float]]], memory_limit: int, device: int) -> None:
-        """Prepare a same-size tiled CUDA execution schedule.
+        """
+        Prepare a same-size tiled CUDA execution schedule.
 
         Args:
             width: Input/output width in pixels.
@@ -144,6 +147,7 @@ class CudaPlan:
         Raises:
             ValueError: Plan validation fails or its schedule exceeds 65536
                 dispatches; a larger tile memory budget can reduce dispatch count.
+
         """
         steps, self._info = _blanket._gpu_prepare_plan(width, height, channels, floating, steps, memory_limit)
         self.device = device
@@ -192,7 +196,8 @@ class CudaPlan:
         return steps, tile, halo, scratch_bytes // 2 * self.scratch_count
 
     def run_batch(self, images: list[_gpu_cuda.CudaImage]) -> list[_gpu_cuda.CudaImage]:
-        """Submit resident CUDA inputs through the prepared tile schedule.
+        """
+        Submit resident CUDA inputs through the prepared tile schedule.
 
         Args:
             images: Up to 1024 CUDA resources matching the plan's device, shape,
@@ -206,6 +211,7 @@ class CudaPlan:
             ValueError: A batch is too large or resources differ in device/shape.
             RuntimeError: Execution preparation or dispatch fails; the stream
                 is synchronized before temporary resources are released.
+
         """
         if not images:
             return []

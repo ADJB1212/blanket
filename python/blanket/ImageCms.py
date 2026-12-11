@@ -1,4 +1,5 @@
-"""ICC profile conversion and soft proofing through LittleCMS.
+"""
+ICC profile conversion and soft proofing through LittleCMS.
 
 Transforms accept 8-bit L, RGB, RGBA, CMYK, and LAB; 16-bit L, RGB, RGBA,
 and I;16 variants; and float F, RGB;F, and RGBA;F with compatible profiles.
@@ -25,7 +26,8 @@ class PyCMSError(Exception):
 
 
 class Intent(IntEnum):
-    """Rendering intents for colors outside the destination profile's gamut.
+    """
+    Rendering intents for colors outside the destination profile's gamut.
 
     PERCEPTUAL preserves visual relationships; RELATIVE_COLORIMETRIC maps
     white points and clips out-of-gamut colors; SATURATION favors vividness;
@@ -39,7 +41,8 @@ class Intent(IntEnum):
 
 
 class Flags(IntFlag):
-    """LittleCMS transform options that can be combined with bitwise OR.
+    """
+    LittleCMS transform options that can be combined with bitwise OR.
 
     NONE uses engine defaults. NOCACHE disables the one-pixel cache and
     NOOPTIMIZE disables optimization. NULLTRANSFORM requests an identity
@@ -73,7 +76,8 @@ class _Readable(Protocol):
 
 
 class ImageCmsProfile:
-    """A validated ICC profile with its original serialized data.
+    """
+    A validated ICC profile with its original serialized data.
 
     Attributes:
         filename: Source path, or None for streams and copied profiles.
@@ -88,10 +92,12 @@ class ImageCmsProfile:
         reopened = ImageCms.ImageCmsProfile(BytesIO(profile.tobytes()))
         print(ImageCms.getProfileDescription(reopened))
         ```
+
     """
 
     def __init__(self, profile: str | bytes | os.PathLike[str] | _Readable | ImageCmsProfile) -> None:
-        """Load and validate a profile through LittleCMS.
+        """
+        Load and validate a profile through LittleCMS.
 
         Args:
             profile: A filesystem path, binary stream at the profile's start,
@@ -101,6 +107,7 @@ class ImageCmsProfile:
 
         Raises:
             PyCMSError: The source cannot be read or its ICC data is invalid.
+
         """
         try:
             self.filename: str | bytes | None = None
@@ -117,7 +124,8 @@ class ImageCmsProfile:
         self.profile = self
 
     def tobytes(self) -> bytes:
-        """Return the original ICC bytes for embedding or saving.
+        """
+        Return the original ICC bytes for embedding or saving.
 
         Returns:
             Serialized ICC data suitable for an image's info["icc_profile"]
@@ -130,12 +138,14 @@ class ImageCmsProfile:
             profile = ImageCms.createProfile("sRGB")
             icc_bytes = profile.tobytes()
             ```
+
         """
         return self._data
 
     @property
     def profile_description(self) -> str:
-        """The profile's English description, or an empty string if absent.
+        """
+        The profile's English description, or an empty string if absent.
 
         Returns:
             The description text without a trailing newline.
@@ -147,6 +157,7 @@ class ImageCmsProfile:
             profile = ImageCms.createProfile("sRGB")
             print(profile.profile_description)
             ```
+
         """
         return self._description
 
@@ -155,7 +166,8 @@ type _Profile = str | bytes | os.PathLike[str] | _Readable | ImageCmsProfile
 
 
 def getOpenProfile(profileFilename: _Profile) -> ImageCmsProfile:
-    """Load an ICC profile from a path, binary stream, or existing profile.
+    """
+    Load an ICC profile from a path, binary stream, or existing profile.
 
     Args:
         profileFilename: A source accepted by ImageCmsProfile.
@@ -172,6 +184,7 @@ def getOpenProfile(profileFilename: _Profile) -> ImageCmsProfile:
 
         profile = ImageCms.getOpenProfile("display.icc")
         ```
+
     """
     return ImageCmsProfile(profileFilename)
 
@@ -182,7 +195,8 @@ def _profile(profile: _Profile) -> ImageCmsProfile:
 
 
 def createProfile(colorSpace: str, colorTemp: float = 0) -> ImageCmsProfile:
-    """Create a built-in color-space profile without an external ICC file.
+    """
+    Create a built-in color-space profile without an external ICC file.
 
     Adobe RGB uses D65 and gamma 563/256. Display P3 uses D65 and the sRGB curve.
 
@@ -208,6 +222,7 @@ def createProfile(colorSpace: str, colorTemp: float = 0) -> ImageCmsProfile:
 
         profile = ImageCms.createProfile("LAB")
         ```
+
     """
     from io import BytesIO
 
@@ -222,7 +237,8 @@ def createProfile(colorSpace: str, colorTemp: float = 0) -> ImageCmsProfile:
 
 
 def gamut_mask(image: Image.Image, target: _Profile = "sRGB", *, source: _Profile | None = None) -> Image.Image:
-    """Mark out-of-gamut pixels in the current frame with a binary L mask.
+    """
+    Mark out-of-gamut pixels in the current frame with a binary L mask.
 
     Accept RGB and RGBA at 8, 10, 12, or 16 bits and RGB;F and RGBA;F.
     With a named target, test unclipped relative-colorimetric linear RGB
@@ -250,12 +266,14 @@ def gamut_mask(image: Image.Image, target: _Profile = "sRGB", *, source: _Profil
         image = Image.new("RGB", (8, 8), (255, 0, 0))
         mask = ImageCms.gamut_mask(image, "sRGB", source="Display P3")
         ```
+
     """
     return _gamut(image, target, source, None)
 
 
 def gamut_warning(image: Image.Image, target: _Profile = "sRGB", *, source: _Profile | None = None, color: str = "magenta") -> Image.Image:
-    """Highlight the pixels selected by gamut_mask in a copy of the current frame.
+    """
+    Highlight the pixels selected by gamut_mask in a copy of the current frame.
 
     Retain the source sample depth, alpha, and metadata. Expand an RGB color
     key to explicit alpha. An explicit source profile is embedded in the
@@ -282,6 +300,7 @@ def gamut_warning(image: Image.Image, target: _Profile = "sRGB", *, source: _Pro
         image = Image.new("RGB", (8, 8), (255, 0, 0))
         preview = ImageCms.gamut_warning(image, "sRGB", source="Display P3", color="cyan")
         ```
+
     """
     try:
         rgb = _rgb(color)
@@ -324,7 +343,8 @@ def _gamut(image: Image.Image, target: _Profile, source: _Profile | None, warnin
 
 
 def getProfileName(profile: _Profile) -> str:
-    """Return a human-readable profile name with a trailing newline.
+    """
+    Return a human-readable profile name with a trailing newline.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -343,6 +363,7 @@ def getProfileName(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         name = ImageCms.getProfileName(profile).strip()
         ```
+
     """
     value = _profile(profile)
     if not (value._model or value._manufacturer):
@@ -353,7 +374,8 @@ def getProfileName(profile: _Profile) -> str:
 
 
 def getProfileDescription(profile: _Profile) -> str:
-    """Return the profile description with a trailing newline.
+    """
+    Return the profile description with a trailing newline.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -371,12 +393,14 @@ def getProfileDescription(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         description = ImageCms.getProfileDescription(profile).strip()
         ```
+
     """
     return f"{_profile(profile)._description}\n"
 
 
 def getProfileInfo(profile: _Profile) -> str:
-    """Return the profile description and copyright in pyCMS text format.
+    """
+    Return the profile description and copyright in pyCMS text format.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -395,6 +419,7 @@ def getProfileInfo(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         info = ImageCms.getProfileInfo(profile).strip()
         ```
+
     """
     value = _profile(profile)
     text = "\r\n\r\n".join(element for element in (value._description, value._copyright) if element)
@@ -402,7 +427,8 @@ def getProfileInfo(profile: _Profile) -> str:
 
 
 def getProfileCopyright(profile: _Profile) -> str:
-    """Return the profile copyright with a trailing newline.
+    """
+    Return the profile copyright with a trailing newline.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -420,12 +446,14 @@ def getProfileCopyright(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         copyright = ImageCms.getProfileCopyright(profile).strip()
         ```
+
     """
     return f"{_profile(profile)._copyright}\n"
 
 
 def getProfileManufacturer(profile: _Profile) -> str:
-    """Return the profile manufacturer with a trailing newline.
+    """
+    Return the profile manufacturer with a trailing newline.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -443,12 +471,14 @@ def getProfileManufacturer(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         manufacturer = ImageCms.getProfileManufacturer(profile).strip()
         ```
+
     """
     return f"{_profile(profile)._manufacturer}\n"
 
 
 def getProfileModel(profile: _Profile) -> str:
-    """Return the profile device model with a trailing newline.
+    """
+    Return the profile device model with a trailing newline.
 
     Args:
         profile: A profile object, filesystem path, or binary stream.
@@ -466,6 +496,7 @@ def getProfileModel(profile: _Profile) -> str:
         profile = ImageCms.getOpenProfile("display.icc")
         model = ImageCms.getProfileModel(profile).strip()
         ```
+
     """
     return f"{_profile(profile)._model}\n"
 
@@ -478,7 +509,8 @@ def _intent(value: int) -> int:
 
 
 class ImageCmsTransform:
-    """A reusable ICC conversion between fixed profile and pixel mode pairs.
+    """
+    A reusable ICC conversion between fixed profile and pixel mode pairs.
 
     Transforms operate on 8-bit L, RGB, RGBA, CMYK, and LAB; 16-bit L, RGB,
     RGBA, and I;16 variants; and float F, RGB;F, and RGBA;F images. Integer
@@ -494,10 +526,12 @@ class ImageCmsTransform:
         output_profile: Validated destination ICC profile.
         input_mode: Required source pixel mode; also exposed as inputMode.
         output_mode: Destination pixel mode; also exposed as outputMode.
+
     """
 
     def __init__(self, input: _Profile, output: _Profile, input_mode: str, output_mode: str, intent: int = Intent.PERCEPTUAL, proof: _Profile | None = None, proof_intent: int = Intent.ABSOLUTE_COLORIMETRIC, flags: int = Flags.NONE) -> None:
-        """Build a conversion, optionally simulating a proofing device.
+        """
+        Build a conversion, optionally simulating a proofing device.
 
         Args:
             input: Source profile object, filesystem path, or binary stream.
@@ -513,6 +547,7 @@ class ImageCmsTransform:
         Raises:
             PyCMSError: Profiles, modes, intents, or flags are invalid, or
                 LittleCMS cannot build the requested transform.
+
         """
         self.input_profile = _profile(input)
         self.output_profile = _profile(output)
@@ -526,7 +561,8 @@ class ImageCmsTransform:
             raise PyCMSError(str(error)) from error
 
     def apply(self, image: Image.Image, imOut: Image.Image | None = None) -> Image.Image:
-        """Transform the current frame into a new or supplied output image.
+        """
+        Transform the current frame into a new or supplied output image.
 
         Args:
             image: Open image whose mode matches input_mode.
@@ -553,6 +589,7 @@ class ImageCmsTransform:
             transform = ImageCms.buildTransform(srgb, lab, "RGB", "LAB")
             converted = transform.apply(image)
             ```
+
         """
         if imOut is image:
             return self.apply_in_place(image)
@@ -575,7 +612,8 @@ class ImageCmsTransform:
         return result
 
     def apply_in_place(self, image: Image.Image) -> Image.Image:
-        """Replace the current frame's pixels and ICC profile in place.
+        """
+        Replace the current frame's pixels and ICC profile in place.
 
         Args:
             image: Open image matching both transform modes. Other
@@ -597,6 +635,7 @@ class ImageCmsTransform:
             transform = ImageCms.buildTransform(srgb, srgb, "RGB", "RGB")
             transform.apply_in_place(image)
             ```
+
         """
         if self.input_mode != self.output_mode:
             raise PyCMSError("in-place transforms require identical input and output modes")
@@ -610,7 +649,8 @@ class ImageCmsTransform:
 
 
 def buildTransform(inputProfile: _Profile, outputProfile: _Profile, inMode: str, outMode: str, renderingIntent: int = Intent.PERCEPTUAL, flags: int = Flags.NONE) -> ImageCmsTransform:
-    """Build a reusable ICC conversion between two profiles.
+    """
+    Build a reusable ICC conversion between two profiles.
 
     Args:
         inputProfile: Source profile object, filesystem path, or binary stream.
@@ -637,6 +677,7 @@ def buildTransform(inputProfile: _Profile, outputProfile: _Profile, inMode: str,
         image = Image.new("RGB", (8, 8), (80, 140, 220))
         converted = ImageCms.applyTransform(image, transform)
         ```
+
     """
     return ImageCmsTransform(inputProfile, outputProfile, inMode, outMode, renderingIntent, flags=flags)
 
@@ -644,7 +685,8 @@ def buildTransform(inputProfile: _Profile, outputProfile: _Profile, inMode: str,
 def buildProofTransform(
     inputProfile: _Profile, outputProfile: _Profile, proofProfile: _Profile, inMode: str, outMode: str, renderingIntent: int = Intent.PERCEPTUAL, proofRenderingIntent: int = Intent.ABSOLUTE_COLORIMETRIC, flags: int = Flags.SOFTPROOFING
 ) -> ImageCmsTransform:
-    """Build a conversion that simulates a proofing device's color response.
+    """
+    Build a conversion that simulates a proofing device's color response.
 
     Args:
         inputProfile: Source profile object, filesystem path, or binary stream.
@@ -674,12 +716,14 @@ def buildProofTransform(
         printer = ImageCms.getOpenProfile("printer.icc")
         proof = ImageCms.buildProofTransform(srgb, srgb, printer, "RGB", "RGB")
         ```
+
     """
     return ImageCmsTransform(inputProfile, outputProfile, inMode, outMode, renderingIntent, proofProfile, proofRenderingIntent, flags)
 
 
 def applyTransform(im: Image.Image, transform: ImageCmsTransform, inPlace: bool = False) -> Image.Image | None:
-    """Apply a previously built transform to the current image frame.
+    """
+    Apply a previously built transform to the current image frame.
 
     Args:
         im: Open image matching the transform's input mode.
@@ -707,13 +751,15 @@ def applyTransform(im: Image.Image, transform: ImageCmsTransform, inPlace: bool 
         transform = ImageCms.buildTransform(srgb, lab, "RGB", "LAB")
         converted = ImageCms.applyTransform(image, transform)
         ```
+
     """
     result = transform.apply_in_place(im) if inPlace else transform.apply(im)
     return None if inPlace else result
 
 
 def profileToProfile(im: Image.Image, inputProfile: _Profile, outputProfile: _Profile, renderingIntent: int = Intent.PERCEPTUAL, outputMode: str | None = None, inPlace: bool = False, flags: int = Flags.NONE) -> Image.Image | None:
-    """Convert the current frame between ICC profiles in a single call.
+    """
+    Convert the current frame between ICC profiles in a single call.
 
     Args:
         im: Open image in a mode and depth supported by buildTransform().
@@ -742,6 +788,7 @@ def profileToProfile(im: Image.Image, inputProfile: _Profile, outputProfile: _Pr
         image = Image.new("RGB", (8, 8), (80, 140, 220))
         ImageCms.profileToProfile(image, ImageCms.createProfile("Display P3"), ImageCms.createProfile("sRGB"), inPlace=True)
         ```
+
     """
     transform = buildTransform(inputProfile, outputProfile, im.mode, outputMode or im.mode, renderingIntent, flags)
     return applyTransform(im, transform, inPlace)

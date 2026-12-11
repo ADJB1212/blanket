@@ -20,7 +20,8 @@ __all__ = ["EncodingCapabilities", "blanketinfo", "check", "check_codec", "check
 
 @dataclass(frozen=True)
 class EncodingCapabilities:
-    """Encoding support for one format in the installed build.
+    """
+    Encoding support for one format in the installed build.
 
     ``mode_depths`` pairs input modes with accepted significant sample depths.
     These describe direct raster encoding, excluding automatic integer-mode
@@ -44,7 +45,8 @@ class EncodingCapabilities:
 
 
 def encoding_capabilities(format: str) -> EncodingCapabilities | None:
-    """Return encoding capabilities, or None for a known unavailable encoder.
+    """
+    Return encoding capabilities, or None for a known unavailable encoder.
 
     Names are case insensitive and accept feature aliases and format aliases.
     Unknown names raise ValueError. No images are allocated or encoded.
@@ -67,6 +69,7 @@ def encoding_capabilities(format: str) -> EncodingCapabilities | None:
         assert capabilities is not None
         print(capabilities.mode_depths)
         ```
+
     """
     if not isinstance(format, str):
         raise TypeError("format must be a string")
@@ -234,7 +237,8 @@ def _info(feature: str) -> tuple[bool, str | None] | None:
 
 
 def check(feature: str) -> bool:
-    """Check whether the installed build supports a feature.
+    """
+    Check whether the installed build supports a feature.
 
     Args:
         feature: A feature name, such as ``jpg``, ``jxl``, or ``heif``.
@@ -249,6 +253,7 @@ def check(feature: str) -> bool:
         >>> from blanket import features
         >>> features.check("png")
         True
+
     """
     info = _info(feature)
     if info is None:
@@ -258,7 +263,8 @@ def check(feature: str) -> bool:
 
 
 def version(feature: str) -> str | None:
-    """Return the installed backend's version, if available.
+    """
+    Return the installed backend's version, if available.
 
     Args:
         feature: A name accepted by :func:`check`.
@@ -273,13 +279,15 @@ def version(feature: str) -> str | None:
         >>> from blanket import features
         >>> features.version("blanket") is not None
         True
+
     """
     info = _info(feature)
     return info[1] if info is not None and info[0] else None
 
 
 def check_codec(codec: str) -> bool:
-    """Return availability for a Pillow codec identifier.
+    """
+    Return availability for a Pillow codec identifier.
 
     Args:
         codec: One of ``jpg``, ``jpg_2000``, ``zip``, or ``libtiff``.
@@ -296,6 +304,7 @@ def check_codec(codec: str) -> bool:
 
         print(features.check_codec("jpg"))
         ```
+
     """
     if codec not in ("jpg", "jpg_2000", "zip", "libtiff"):
         raise ValueError(f"Unknown codec {codec}")
@@ -303,7 +312,8 @@ def check_codec(codec: str) -> bool:
 
 
 def version_codec(codec: str) -> str | None:
-    """Return the native backend version for a Pillow codec identifier.
+    """
+    Return the native backend version for a Pillow codec identifier.
 
     Args:
         codec: One of ``jpg``, ``jpg_2000``, ``zip``, or ``libtiff``.
@@ -320,6 +330,7 @@ def version_codec(codec: str) -> str | None:
 
         print(features.version_codec("jpg"))
         ```
+
     """
     if not check_codec(codec):
         return None
@@ -327,7 +338,8 @@ def version_codec(codec: str) -> str | None:
 
 
 def get_supported() -> list[str]:
-    """List the available canonical feature names.
+    """
+    List the available canonical feature names.
 
     Returns:
         Available feature names, without aliases.
@@ -336,12 +348,14 @@ def get_supported() -> list[str]:
         >>> from blanket import features
         >>> "png" in features.get_supported()
         True
+
     """
     return [feature for feature in _FEATURES if check(feature)]
 
 
 def blanketinfo(out: TextIO | None = None, supported_formats: bool = True) -> None:
-    """Print build, backend, and format diagnostics.
+    """
+    Print build, backend, and format diagnostics.
 
     Args:
         out: Text stream to receive the report. Defaults to current stdout.
@@ -354,6 +368,7 @@ def blanketinfo(out: TextIO | None = None, supported_formats: bool = True) -> No
         >>> features.blanketinfo(report, supported_formats=False)
         >>> "Blanket" in report.getvalue()
         True
+
     """
     if out is None:
         out = sys.stdout
@@ -385,7 +400,8 @@ pilinfo = blanketinfo
 
 
 def check_feature(feature: str) -> bool | None:
-    """Check whether an optional Pillow feature flag is enabled.
+    """
+    Check whether an optional Pillow feature flag is enabled.
 
     Args:
         feature: A Pillow feature name such as ``libjpeg_turbo`` or ``raqm``.
@@ -402,6 +418,7 @@ def check_feature(feature: str) -> bool | None:
 
         print(features.check_feature("libjpeg_turbo"))
         ```
+
     """
     if feature not in ("raqm", "fribidi", "harfbuzz", "libjpeg_turbo", "mozjpeg", "zlib_ng", "libimagequant", "xcb"):
         raise ValueError(f"Unknown feature {feature}")
@@ -409,7 +426,8 @@ def check_feature(feature: str) -> bool | None:
 
 
 def check_module(feature: str) -> bool:
-    """Check if an optional module backend is available.
+    """
+    Check if an optional module backend is available.
 
     Args:
         feature: A Pillow module name such as ``webp``, ``littlecms2``, or ``pil``.
@@ -426,6 +444,7 @@ def check_module(feature: str) -> bool:
 
         print(features.check_module("webp"))
         ```
+
     """
     canonical = feature.lower().replace("-", "_")
     if canonical in ("pil", "tkinter", "tk", "freetype2", "freetype", "raqm", "fribidi"):

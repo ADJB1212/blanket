@@ -22,7 +22,8 @@ class JpegImageFile(PluginImage):
 
 
 def get_sampling(image: Image.Image) -> int:
-    """Return the JPEG chroma subsampling identifier, or -1 when unknown.
+    """
+    Return the JPEG chroma subsampling identifier, or -1 when unknown.
 
     Args:
         image: Opened image whose JPEG layer metadata supplies sampling factors.
@@ -37,6 +38,7 @@ def get_sampling(image: Image.Image) -> int:
         with Image.open("photo.jpg") as image:
             sampling = JpegImagePlugin.get_sampling(image)
         ```
+
     """
     layer = getattr(image, "layer", ())
     if len(layer) != 3:
@@ -46,7 +48,8 @@ def get_sampling(image: Image.Image) -> int:
 
 
 def transform(data: bytes | bytearray | memoryview, method: Image.Transpose | int | None = None, *, crop: tuple[int, int, int, int] | None = None, trim: bool = False, metadata: Literal["strip", "preserve"] = "strip") -> bytes:
-    """Return transformed JPEG bytes, preserving quantized DCT coefficients.
+    """
+    Return transformed JPEG bytes, preserving quantized DCT coefficients.
 
     ``method`` uses Image.Transpose values (ROTATE_90 is counterclockwise).
     ``crop`` is a (left, top, right, bottom) box in source coordinates, applied
@@ -93,6 +96,7 @@ def transform(data: bytes | bytearray | memoryview, method: Image.Transpose | in
         rotated = JpegImagePlugin.transform(data, Image.Transpose.ROTATE_90, trim=True)
         Path("rotated.jpg").write_bytes(rotated)
         ```
+
     """
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("data must be JPEG bytes")

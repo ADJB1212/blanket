@@ -1,4 +1,5 @@
-"""Draw geometry, text, and connected fills directly on Blanket images.
+"""
+Draw geometry, text, and connected fills directly on Blanket images.
 
 Use :func:`Draw` to create a context. Geometric operations support clipping,
 mode-specific inks, and optional supersampled coverage. Text uses a small
@@ -104,7 +105,8 @@ _BINARY_TABLE = bytes([0] + [255] * 255)
 
 @dataclass(frozen=True)
 class LinearGradient:
-    """Paint along the axis from start to end, in image coordinates.
+    """
+    Paint along the axis from start to end, in image coordinates.
 
     Stops are (position, color) pairs with strictly increasing positions in
     [0, 1]. Colors interpolate channel by channel at pixel centers and extend
@@ -118,7 +120,8 @@ class LinearGradient:
 
 @dataclass(frozen=True)
 class RadialGradient:
-    """Paint by distance from center, with position 1 at the given radius.
+    """
+    Paint by distance from center, with position 1 at the given radius.
 
     Center and radius use image coordinates. Stops follow LinearGradient's rules.
     """
@@ -130,7 +133,8 @@ class RadialGradient:
 
 @dataclass(frozen=True)
 class ImagePattern:
-    """Tile an image in both directions from an integer image-space origin.
+    """
+    Tile an image in both directions from an integer image-space origin.
 
     The tile is converted to the drawing mode when used as a shape fill.
     """
@@ -182,7 +186,8 @@ def _compute_regular_polygon_vertices(bounding_circle: Sequence[Sequence[float] 
 
 
 class ImageDraw:
-    """In-place drawing context for a Blanket image.
+    """
+    In-place drawing context for a Blanket image.
 
     Drawing changes the supplied image directly. Coordinates use an origin
     at the top-left corner; fractional values are truncated toward zero.
@@ -207,12 +212,14 @@ class ImageDraw:
         font: Default font object for text, or `None` for the bitmap fallback.
         fontmode: Font mask mode, initially `1` for bilevel and indexed images
             and `L` otherwise. Set to `1` to request binary font masks.
+
     """
 
     font: _Font | None = None
 
     def __init__(self, im: Image.Image, mode: str | None = None, *, antialias: bool = False) -> None:
-        """Configure a drawing context for `im`.
+        """
+        Configure a drawing context for `im`.
 
         Args:
             im: Image to draw on. Pixels are modified in place.
@@ -232,6 +239,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             print(draw.mode)
             ```
+
         """
         if not isinstance(im, Image.Image):
             raise TypeError("image must be a Blanket Image")
@@ -251,7 +259,8 @@ class ImageDraw:
         self.antialias = antialias
 
     def getfont(self) -> _Font:
-        """Return the active default font, initializing it on first access.
+        """
+        Return the active default font, initializing it on first access.
 
         Returns:
             The font set on this context, or the built-in bitmap font.
@@ -264,6 +273,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             font = draw.getfont()
             ```
+
         """
         if self.font is None:
             self.font = load_default()
@@ -271,7 +281,8 @@ class ImageDraw:
 
     @contextmanager
     def clip(self, mask: Image.Image) -> Generator[ImageDraw]:
-        """Apply a full-image clipping mask to a group of drawing operations.
+        """
+        Apply a full-image clipping mask to a group of drawing operations.
 
         Draw through the yielded context. On successful exit, the mask's
         bilevel values, L coverage, or LA/RGBA alpha interpolate the group's
@@ -289,6 +300,7 @@ class ImageDraw:
             with draw.clip(mask) as clipped:
                 clipped.rectangle((0, 0, 63, 63), fill="navy")
             ```
+
         """
         if not isinstance(mask, Image.Image):
             raise TypeError("clip mask must be a Blanket Image")
@@ -321,7 +333,8 @@ class ImageDraw:
         return None
 
     def shape(self, shape: Outline, fill: Fill = None, outline: Color = None) -> None:
-        """Close and rasterize an Outline using the scanline polygon filler.
+        """
+        Close and rasterize an Outline using the scanline polygon filler.
 
         Args:
             shape: Closed outline to fill and stroke.
@@ -340,6 +353,7 @@ class ImageDraw:
             outline.line(56, 48)
             draw.shape(outline, fill="navy")
             ```
+
         """
         shape.close()
         if fill is None and outline is None:
@@ -391,7 +405,8 @@ class ImageDraw:
         return [(int(flat[i]), int(flat[i + 1])) for i in range(0, len(flat), 2)]
 
     def arc(self, xy: Coords, start: float, end: float, fill: Color = None, width: int = 1) -> None:
-        """Draw the curved edge of an ellipse between two angles.
+        """
+        Draw the curved edge of an ellipse between two angles.
 
         Angles run clockwise from the positive x-axis. A sweep of at least
         360 degrees draws a full arc; equal angles draw nothing. Negative
@@ -418,6 +433,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.arc((8, 8, 55, 55), start=0, end=180, fill="navy", width=3)
             ```
+
         """
         if not self.antialias:
             draw_curve(self.im._native, self._bounds(xy), start, end, index(width), "arc", False, self._ink(fill), bool(self.blend))
@@ -425,7 +441,8 @@ class ImageDraw:
         self._path(self._curve(xy, start, end), fill, width=index(width))
 
     def chord(self, xy: Coords, start: float, end: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw an elliptical segment closed by a straight chord.
+        """
+        Draw an elliptical segment closed by a straight chord.
 
         The fill is drawn before the outline. The outline includes both the
         curved edge and the straight line joining its endpoints.
@@ -454,6 +471,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.chord((8, 8, 55, 55), start=0, end=120, fill="navy")
             ```
+
         """
         if not self.antialias:
             self._native_curve(xy, start, end, "chord", fill, outline, width)
@@ -461,7 +479,8 @@ class ImageDraw:
         self._shape(self._curve(xy, start, end), fill, outline, width)
 
     def bitmap(self, xy: Sequence[float], bitmap: Image.Image, fill: Color = None) -> None:
-        """Draw ink through a bilevel, grayscale, or RGBA alpha mask.
+        """
+        Draw ink through a bilevel, grayscale, or RGBA alpha mask.
 
         In an RGBA context on an RGB image, mask coverage scales the ink alpha.
 
@@ -482,6 +501,7 @@ class ImageDraw:
             mask = Image.new("1", (12, 12), 1)
             draw.bitmap((8, 8), mask, fill="navy")
             ```
+
         """
         x, y = xy
         mask = bitmap.getchannel("A") if bitmap.mode == "RGBA" else bitmap
@@ -498,7 +518,8 @@ class ImageDraw:
         self.im.paste(ink, position, mask)
 
     def circle(self, xy: Sequence[float], radius: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw a circle centered at xy using the ellipse rasterizer.
+        """
+        Draw a circle centered at xy using the ellipse rasterizer.
 
         Args:
             xy: Center point.
@@ -515,12 +536,14 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.circle((32, 32), radius=20, outline="navy", width=2)
             ```
+
         """
         x, y = xy
         self.ellipse((x - radius, y - radius, x + radius, y + radius), fill, outline, width)
 
     def ellipse(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw an ellipse inside an inclusive bounding box.
+        """
+        Draw an ellipse inside an inclusive bounding box.
 
         The fill is drawn first. The outline extends inward and is skipped
         when it equals the fill. If both inks are `None`, nothing is drawn.
@@ -545,6 +568,7 @@ class ImageDraw:
             image = Image.new("RGB", (32, 24), "white")
             ImageDraw.Draw(image).ellipse((2, 2, 29, 21), fill="blue", outline="black", width=2)
             ```
+
         """
         bounds = self._bounds(xy)
         width = index(width)
@@ -557,7 +581,8 @@ class ImageDraw:
             draw_ellipse(self.im._native, bounds, outline_ink, width, bool(self.blend), truth(self.antialias))
 
     def line(self, xy: Coords, fill: Color = None, width: int = 0, joint: str | None = None) -> None:
-        """Draw connected line segments through a sequence of coordinates.
+        """
+        Draw connected line segments through a sequence of coordinates.
 
         Pixels outside the image are ignored. Fewer than two coordinates draw
         nothing. Wide strokes use rounded
@@ -585,6 +610,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.line([(8, 48), (32, 8), (56, 48)], fill="navy", width=4, joint="curve")
             ```
+
         """
         if joint not in (None, "curve"):
             raise ValueError(f"joint must be None or 'curve', got {joint!r}")
@@ -612,7 +638,8 @@ class ImageDraw:
         self._path(points, fill, width=max(1, width))
 
     def bezier(self, xy: Coords, fill: Color = None, width: int = 1) -> None:
-        """Stroke a quadratic or cubic Bézier curve with round caps.
+        """
+        Stroke a quadratic or cubic Bézier curve with round caps.
 
         Args:
             xy: Start point, one or two control points, and end point.
@@ -629,13 +656,15 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.bezier([(8, 48), (32, 4), (56, 48)], fill="navy", width=3)
             ```
+
         """
         draw_bezier(self.im._native, xy, self._ink(fill), max(1, index(width)), bool(self.blend), truth(self.antialias))
 
     def path(
         self, path: BezierPath, fill: Fill = None, outline: Color = None, width: float = 1, *, join: str = "round", cap: str = "round", dash: Sequence[float] | None = None, dash_offset: float = 0, miter_limit: float = 4, fill_rule: str = "nonzero"
     ) -> None:
-        """Fill or stroke a reusable path of lines and Bézier curves.
+        """
+        Fill or stroke a reusable path of lines and Bézier curves.
 
         Args:
             path: Geometry built with :class:`BezierPath`. Open contours
@@ -664,6 +693,7 @@ class ImageDraw:
             path.cubic_to(40, 28, 48, 4, 60, 20)
             ImageDraw.Draw(image, antialias=True).path(path, outline="blue", width=3, dash=(6, 3))
             ```
+
         """
         fill = self._solid_fill(fill, lambda draw: draw.path(path, fill=255, width=width, join=join, cap=cap, dash=dash, dash_offset=dash_offset, miter_limit=miter_limit, fill_rule=fill_rule))
         fill_ink = None if fill is None else self._ink(fill)
@@ -671,7 +701,8 @@ class ImageDraw:
         draw_bezier_path(self.im._native, path, (fill_ink, outline_ink), (width, join, cap, miter_limit), (() if dash is None else dash, dash_offset), fill_rule, (bool(self.blend), truth(self.antialias)))
 
     def pieslice(self, xy: Coords, start: float, end: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw an elliptical sector bounded by an arc and two radii.
+        """
+        Draw an elliptical sector bounded by an arc and two radii.
 
         The fill is drawn before the outline, which includes the radial
         edges. Equal angles draw nothing.
@@ -700,6 +731,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.pieslice((8, 8, 55, 55), start=0, end=90, fill="navy")
             ```
+
         """
         if not self.antialias:
             self._native_curve(xy, start, end, "pie", fill, outline, width)
@@ -751,7 +783,8 @@ class ImageDraw:
             self._path(points, outline_ink, width=width, closed=True)
 
     def point(self, xy: Coords, fill: Color = None) -> None:
-        """Draw one or more points in place.
+        """
+        Draw one or more points in place.
 
         Coordinates outside the image are ignored. Repeated coordinates draw
         repeatedly, including repeated alpha blending in an RGBA context on
@@ -783,11 +816,13 @@ class ImageDraw:
         Notes:
             For Pillow compatibility, points on 16-bit integer images write
             samples in native byte order, even in explicit-endian modes.
+
         """
         draw_points(self.im._native, xy, self._ink(fill), bool(self.blend))
 
     def polygon(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw a closed polygon using the even-odd fill rule.
+        """
+        Draw a closed polygon using the even-odd fill rule.
 
         The last vertex connects to the first automatically. The fill is
         drawn before the outline; path outlines are centered on the edges.
@@ -814,6 +849,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.polygon([(8, 48), (32, 8), (56, 48)], fill="navy")
             ```
+
         """
         points = self._coords(xy)
         if len(points) < 2:
@@ -830,7 +866,8 @@ class ImageDraw:
         self._shape(points, fill, outline, width)
 
     def regular_polygon(self, bounding_circle: tuple[float, float, float] | tuple[tuple[float, float], float], n_sides: int, rotation: float = 0, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw a regular polygon inscribed in a bounding circle.
+        """
+        Draw a regular polygon inscribed in a bounding circle.
 
         Vertices are rounded to two decimal places before their coordinates
         are truncated for polygon drawing. Rotation increases counterclockwise.
@@ -860,12 +897,14 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.regular_polygon(((32, 32), 24), n_sides=6, fill="navy")
             ```
+
         """
         points = _compute_regular_polygon_vertices(bounding_circle, n_sides, rotation)
         self.polygon(points, fill, outline, width)
 
     def rectangle(self, xy: Coords, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
-        """Draw a rectangle with optional fill and outline in place.
+        """
+        Draw a rectangle with optional fill and outline in place.
 
         Both bounding endpoints are included. The fill is drawn first and
         the outline afterward. Pixels outside the image are ignored. If both
@@ -902,6 +941,7 @@ class ImageDraw:
             bounds follow Pillow's overlapping edge behavior and may extend
             beyond the bounds. Rectangles on 16-bit integer images respect
             the mode's byte order.
+
         """
         points = self._coords(xy)
         if len(points) != 2:
@@ -923,7 +963,8 @@ class ImageDraw:
             draw_rectangle(self.im._native, bounds, outline_ink, width, bool(self.blend))
 
     def rounded_rectangle(self, xy: Coords, radius: float = 0, fill: Fill = None, outline: Color = None, width: int = 1, corners: tuple[bool, bool, bool, bool] | None = None) -> None:
-        """Draw a rectangle with individually selectable rounded corners.
+        """
+        Draw a rectangle with individually selectable rounded corners.
 
         The radius is clamped to half the smaller bounding dimension. The
         fill is drawn before the centered path outline.
@@ -953,6 +994,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.rounded_rectangle((8, 8, 55, 55), radius=8, fill="navy")
             ```
+
         """
         x0, y0, x1, y1 = self._bounds(xy)
         if not isfinite(radius) or radius < 0:
@@ -998,7 +1040,8 @@ class ImageDraw:
         embedded_color: bool = False,
         font_size: float | None = None,
     ) -> None:
-        """Draw text using the bitmap fallback or a supplied font object.
+        """
+        Draw text using the bitmap fallback or a supplied font object.
 
         Strings containing newlines are passed to :meth:`multiline_text`.
         Use `ImageFont.truetype` to load TrueType and OpenType fonts.
@@ -1050,6 +1093,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.text((8, 8), "Blanket", fill="blue", font_size=14)
             ```
+
         """
         if isinstance(text, Text):
             color = text.embedded_color or embedded_color
@@ -1074,7 +1118,8 @@ class ImageDraw:
     def text_on_path(
         self, path: BezierPath, text: str | bytes, fill: Color = None, font: TrueTypeFont | None = None, *, start_offset: float = 0, side: str = "left", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
     ) -> None:
-        """Draw a single shaped line with its baseline along a Bézier path.
+        """
+        Draw a single shaped line with its baseline along a Bézier path.
 
         Each glyph cluster rotates to the path tangent at the midpoint of its
         advance. Clusters whose midpoints fall outside the path are skipped.
@@ -1110,6 +1155,7 @@ class ImageDraw:
             path.quadratic_to(120, 10, 220, 90)
             ImageDraw.Draw(image).text_on_path(path, "Blanket", fill="navy", font=font, start_offset=30)
             ```
+
         """
         selected_font = self.font if font is None else font
         if not isinstance(selected_font, TrueTypeFont):
@@ -1176,7 +1222,8 @@ class ImageDraw:
         embedded_color: bool = False,
         font_size: float | None = None,
     ) -> None:
-        """Draw newline-separated text with spacing and alignment.
+        r"""
+        Draw newline-separated text with spacing and alignment.
 
         Each line uses the selected font's advance length for alignment.
         Line spacing includes the font's `A` bounding height and stroke width.
@@ -1218,6 +1265,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             draw.multiline_text((4, 4), "North\\nSouth", fill="navy", spacing=6)
             ```
+
         """
         if isinstance(text, Text):
             self.text(xy, text, fill, anchor=anchor, align=align, embedded_color=embedded_color)
@@ -1279,7 +1327,8 @@ class ImageDraw:
         return list(zip(positions, lines, strict=True))
 
     def textlength(self, text: _Text, font: _Font | None = None, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None, embedded_color: bool = False, font_size: float | None = None) -> float:
-        """Return the single-line advance length in pixels.
+        """
+        Return the single-line advance length in pixels.
 
         Font kerning is included when provided by the font. The advance
         describes the next text position; glyph bounds may extend beyond it.
@@ -1311,6 +1360,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             advance = draw.textlength("Label")
             ```
+
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)
@@ -1337,7 +1387,8 @@ class ImageDraw:
         embedded_color: bool = False,
         font_size: float | None = None,
     ) -> tuple[float, float, float, float]:
-        """Return text bounds at `xy`, including the anchor and stroke.
+        """
+        Return text bounds at `xy`, including the anchor and stroke.
 
         Strings containing newlines are measured with
         :meth:`multiline_textbbox`. Measurement does not modify the image.
@@ -1379,6 +1430,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             bounds = draw.textbbox((8, 8), "Label", anchor="lt")
             ```
+
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)
@@ -1413,7 +1465,8 @@ class ImageDraw:
         embedded_color: bool = False,
         font_size: float | None = None,
     ) -> tuple[float, float, float, float]:
-        """Return the union of the bounds of newline-separated text.
+        r"""
+        Return the union of the bounds of newline-separated text.
 
         Uses the same line positions as :meth:`multiline_text` and does not
         modify the image. Font margins and stroke expansion are included.
@@ -1457,6 +1510,7 @@ class ImageDraw:
             draw = ImageDraw.Draw(image)
             bounds = draw.multiline_textbbox((4, 4), "North\\nSouth", spacing=6)
             ```
+
         """
         if isinstance(text, Text):
             self._check_embedded_color(text.embedded_color or embedded_color)
@@ -1473,7 +1527,8 @@ class ImageDraw:
 
 
 def Draw(im: Image.Image, mode: str | None = None, *, antialias: bool = False) -> ImageDraw:
-    """Create a drawing context for `im`.
+    """
+    Create a drawing context for `im`.
 
     Args:
         im: Image to draw on.
@@ -1494,12 +1549,14 @@ def Draw(im: Image.Image, mode: str | None = None, *, antialias: bool = False) -
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         draw = ImageDraw.Draw(image)
         ```
+
     """
     return ImageDraw(im, mode, antialias=antialias)
 
 
 def floodfill(image: Image.Image, xy: tuple[float, float], value: Color, border: Color = None, thresh: float = 0) -> None:
-    """Fill four-connected pixels starting at `xy`.
+    """
+    Fill four-connected pixels starting at `xy`.
 
     The fill is applied in place. Seeds outside the image are ignored.
     Without a border, pixels are compared to the seed using the sum of
@@ -1527,6 +1584,7 @@ def floodfill(image: Image.Image, xy: tuple[float, float], value: Color, border:
         image = Image.new("RGB", (8, 8), (40, 100, 180))
         ImageDraw.floodfill(image, (0, 0), (255, 0, 0))
         ```
+
     """
     if not isfinite(thresh) or thresh < 0:
         raise ValueError("thresh must be finite and nonnegative")

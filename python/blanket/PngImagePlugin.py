@@ -25,7 +25,8 @@ _SYNTAX_ERROR = SyntaxError
 
 
 def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]:
-    """Strip invalid APNG control chunks and classify deferred frame errors.
+    """
+    Strip invalid APNG control chunks and classify deferred frame errors.
 
     Args:
         data: PNG or APNG file bytes.
@@ -40,6 +41,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
 
         result = sanitize_apng(Path("animation.png").read_bytes())
         ```
+
     """
     if not data.startswith(_MAGIC):
         return data, None, None
@@ -199,7 +201,8 @@ class Blend(IntEnum):
 
 
 def o16(value: int) -> bytes:
-    """Pack an integer as a 16-bit unsigned big-endian bytes object.
+    """
+    Pack an integer as a 16-bit unsigned big-endian bytes object.
 
     Args:
         value: Integer value in range 0 to 65535.
@@ -216,12 +219,14 @@ def o16(value: int) -> bytes:
 
         packed = o16(42)
         ```
+
     """
     return struct.pack(">H", value)
 
 
 def o32(value: int) -> bytes:
-    """Pack an integer as a 32-bit unsigned big-endian bytes object.
+    """
+    Pack an integer as a 32-bit unsigned big-endian bytes object.
 
     Args:
         value: Integer value in range 0 to 4294967295.
@@ -238,12 +243,14 @@ def o32(value: int) -> bytes:
 
         packed = o32(1000)
         ```
+
     """
     return struct.pack(">I", value)
 
 
 def putchunk(fp: Writable, cid: bytes, *data: bytes) -> None:
-    """Write a PNG chunk with its length and checksum.
+    r"""
+    Write a PNG chunk with its length and checksum.
 
     Args:
         fp: Binary stream that accepts ``write``.
@@ -258,6 +265,7 @@ def putchunk(fp: Writable, cid: bytes, *data: bytes) -> None:
         buffer = BytesIO()
         putchunk(buffer, b"tEXt", b"Title\\x00Example")
         ```
+
     """
     payload = b"".join(data)
     checksum = zlib.crc32(payload, zlib.crc32(cid))
@@ -265,7 +273,8 @@ def putchunk(fp: Writable, cid: bytes, *data: bytes) -> None:
 
 
 def verify_png(data: bytes) -> None:
-    """Validate PNG chunk boundaries and checksums without inflating pixels.
+    """
+    Validate PNG chunk boundaries and checksums without inflating pixels.
 
     Args:
         data: PNG file bytes, including the signature.
@@ -281,6 +290,7 @@ def verify_png(data: bytes) -> None:
         data = Image.new("L", (4, 4)).encode("PNG")
         verify_png(data)
         ```
+
     """
     view = memoryview(data)
     position = 8
@@ -321,7 +331,8 @@ class PngInfo:
         self.chunks: list[tuple[bytes, bytes, bool]] = []
 
     def add(self, cid: bytes, data: Buffer, after_idat: bool = False) -> None:
-        """Append an ancillary chunk, optionally after the pixel data.
+        """
+        Append an ancillary chunk, optionally after the pixel data.
 
         Args:
             cid: Four-byte chunk type. Text chunks and ancillary types are accepted.
@@ -340,13 +351,15 @@ class PngInfo:
             metadata.add(b"vpAg", b"private data")
             Image.new("RGB", (32, 32)).save("tagged.png", pnginfo=metadata)
             ```
+
         """
         if cid not in (b"tEXt", b"zTXt", b"iTXt") and (len(cid) != 4 or not cid.isalpha() or not cid[:1].islower() or not cid[2:3].isupper()):
             raise ValueError("PNG chunk must have a valid ancillary identifier")
         self.chunks.append((cid, bytes(data), truth(after_idat)))
 
     def add_text(self, key: str | Buffer, value: str | Buffer, zip: bool = False) -> None:
-        """Add Latin-1 text, using international text for Unicode values.
+        """
+        Add Latin-1 text, using international text for Unicode values.
 
         Args:
             key: Keyword of 1 to 79 non-null Latin-1 bytes.
@@ -365,6 +378,7 @@ class PngInfo:
             metadata.add_text("Title", "Sunset")
             Image.new("RGB", (32, 32)).save("titled.png", pnginfo=metadata)
             ```
+
         """
         if isinstance(value, iTXt):
             self.add_itxt(key, value, value.lang, value.tkey, zip)
@@ -378,7 +392,8 @@ class PngInfo:
         self.add(b"zTXt" if zip else b"tEXt", keyword + b"\0" + (b"\0" + zlib.compress(raw) if zip else raw))
 
     def add_itxt(self, key: str | Buffer, value: str | Buffer, lang: str = "", tkey: str = "", zip: bool = False) -> None:
-        """Add UTF-8 text with optional language and translated keyword.
+        r"""
+        Add UTF-8 text with optional language and translated keyword.
 
         Args:
             key: Keyword of 1 to 79 non-null Latin-1 bytes.
@@ -399,6 +414,7 @@ class PngInfo:
             metadata.add_itxt("Description", "Crep\\u00fasculo", lang="es")
             Image.new("RGB", (32, 32)).save("captioned.png", pnginfo=metadata)
             ```
+
         """
         raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
         fields = self._keyword(key) + b"\0" + bytes((int(zip), 0)) + lang.encode("ascii") + b"\0" + tkey.encode("utf-8") + b"\0"

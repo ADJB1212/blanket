@@ -1,4 +1,5 @@
-"""Load bitmap and TrueType/OpenType fonts without FreeType or Pillow.
+"""
+Load bitmap and TrueType/OpenType fonts without FreeType or Pillow.
 
 Outline fonts use ab_glyph coverage masks and rustybuzz OpenType shaping.
 Glyph availability depends on the selected font; system fallback is not used.
@@ -65,7 +66,8 @@ def _stroke_width(value: float) -> int:
 
 
 class ImageFont:
-    """Bitmap font returned by :func:`load` and :func:`load_default`.
+    """
+    Bitmap font returned by :func:`load` and :func:`load_default`.
 
     The built-in public-domain fallback uses fixed-width 8 by 8 glyphs for
     ImageDraw. Loaded PIL fonts contain up to 256 Latin-1 glyphs.
@@ -74,10 +76,12 @@ class ImageFont:
     size: float
 
     def __init__(self, size: float | None = None) -> None:
-        """Create the public-domain bitmap font, optionally scaled to a pixel size.
+        """
+        Create the public-domain bitmap font, optionally scaled to a pixel size.
 
         Args:
             size: Pixel height, rounded to a whole multiple of eight. None uses the native 8-pixel height.
+
         """
         self._fallback = PublicDomainFont(size)
         self._atlas: Image.Image | None = None
@@ -87,7 +91,8 @@ class ImageFont:
         self.size = self._ascent
 
     def getmetrics(self) -> tuple[int, int]:
-        """Return the ascent and positive descent in pixels.
+        """
+        Return the ascent and positive descent in pixels.
 
         Returns:
             ``(ascent, descent)`` in pixels.
@@ -99,6 +104,7 @@ class ImageFont:
             font = ImageFont.load_default()
             ascent, descent = font.getmetrics()
             ```
+
         """
         return self._ascent, self._descent
 
@@ -158,7 +164,8 @@ class ImageFont:
         return floor(x + 0.5), floor(y + 0.5)
 
     def getlength(self, text: str | bytes, mode: str = "", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None) -> float:
-        """Return the shaped advance in pixels, including kerning.
+        """
+        Return the shaped advance in pixels, including kerning.
 
         `direction` accepts `ltr`, `rtl`, or `ttb` for outline fonts. OpenType
         feature strings include `kern`, `-kern`, and `liga=0`. `language` is a
@@ -186,12 +193,14 @@ class ImageFont:
             font = ImageFont.load_default()
             advance = font.getlength("Label")
             ```
+
         """
         del mode
         return self._layout(_text(text), direction, features, language, False)[0]
 
     def getbbox(self, text: str | bytes, mode: str = "", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None, stroke_width: float = 0, anchor: str | None = None) -> tuple[int, int, int, int]:
-        """Return anchored bounds, expanded by the rounded-up stroke width.
+        """
+        Return anchored bounds, expanded by the rounded-up stroke width.
 
         Horizontal anchors combine `l`, `m`, or `r` with `a` (ascender), `t`
         (ink top), `m` (metrics middle), `s` (baseline), `b` (ink bottom), or
@@ -220,6 +229,7 @@ class ImageFont:
             font = ImageFont.load_default()
             bounds = font.getbbox("Label", anchor="lt")
             ```
+
         """
         stroke = _stroke_width(stroke_width)
         advance, bounds, _ = self._layout(_text(text), direction, features, language, False, foreground=(0, 0, 0, 255) if mode == "RGBA" else None)
@@ -240,7 +250,8 @@ class ImageFont:
         *,
         stroke_filled: bool = True,
     ) -> tuple[BitmapMask, tuple[int, int]]:
-        """Return a coverage mask and its offset relative to the text anchor.
+        """
+        Return a coverage mask and its offset relative to the text anchor.
 
         `mode="1"` thresholds coverage; `L` preserves antialiasing. Strokes
         expand the filled mask. `start` supplies fractional pixel offsets for
@@ -272,6 +283,7 @@ class ImageFont:
             font = ImageFont.load_default()
             mask, offset = font.getmask2("Label")
             ```
+
         """
         del ink, stroke_filled
         if mode not in ("", "1", "L"):
@@ -289,7 +301,8 @@ class ImageFont:
         return BitmapMask((width, height), data), (bounds[0] + x - stroke, bounds[1] + y - stroke)
 
     def getmask(self, text: str | bytes, mode: str = "L", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None, stroke_width: float = 0, anchor: str | None = None) -> BitmapMask:
-        """Return the font coverage mask; see :meth:`getmask2` for options.
+        """
+        Return the font coverage mask; see :meth:`getmask2` for options.
 
         Args:
             text: One line of text, or UTF-8 bytes.
@@ -314,12 +327,14 @@ class ImageFont:
             font = ImageFont.load_default()
             mask = font.getmask("Label")
             ```
+
         """
         return self.getmask2(text, mode, direction, features, language, stroke_width, anchor)[0]
 
 
 class TrueTypeFont(ImageFont):
-    """A TrueType/OpenType face rasterized and shaped in Rust.
+    """
+    A TrueType/OpenType face rasterized and shaped in Rust.
 
     Fonts can be filesystem paths or binary file objects. Font collections
     select a face with `index`. Sizes use pixels per em; rasterization and
@@ -327,7 +342,8 @@ class TrueTypeFont(ImageFont):
     """
 
     def __init__(self, font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None) -> None:
-        """Load a font face from a path or binary stream at the given pixels per em.
+        """
+        Load a font face from a path or binary stream at the given pixels per em.
 
         ``index`` selects a collection face. Only Unicode encoding is supported;
         both layout engines use the native OpenType shaper.
@@ -342,6 +358,7 @@ class TrueTypeFont(ImageFont):
         Raises:
             ValueError: The size, index, or encoding is unsupported.
             OSError: A path cannot be read, or the font bytes are invalid.
+
         """
         if not isfinite(size) or size <= 0 or size > _MAX_FONT_SIZE:
             raise ValueError("font size must be finite, positive, and at most 1000000")
@@ -381,7 +398,8 @@ class TrueTypeFont(ImageFont):
         return Image.frombytes("RGBA", size, data), (bounds[0] + x, bounds[1] + y)
 
     def getname(self) -> tuple[str, str]:
-        """Return the font family and style names when present.
+        """
+        Return the font family and style names when present.
 
         Returns:
             ``(family, style)``.
@@ -393,6 +411,7 @@ class TrueTypeFont(ImageFont):
             font = ImageFont.truetype("DejaVuSans.ttf", size=16)
             family, style = font.getname()
             ```
+
         """
         if self._name is None:
             self._name = self._native.name()
@@ -400,7 +419,8 @@ class TrueTypeFont(ImageFont):
 
     @override
     def getlength(self, text: str | bytes, mode: str = "", direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None) -> float:
-        """Return the shaped advance without constructing glyph outlines.
+        """
+        Return the shaped advance without constructing glyph outlines.
 
         Args:
             text: One line of text, or UTF-8 bytes.
@@ -423,12 +443,14 @@ class TrueTypeFont(ImageFont):
             font = ImageFont.truetype("DejaVuSans.ttf", size=16)
             advance = font.getlength("AV", features=["-kern"])
             ```
+
         """
         del mode
         return self._native.layout(_text(text), self.size, direction, [] if features is None else list(features), language, False, (0, 0), True)[0]
 
     def font_variant(self, font: str | bytes | os.PathLike[str] | BinaryIO | None = None, size: float | None = None, index: int | None = None, encoding: str | None = None, layout_engine: Layout | int | None = None) -> TrueTypeFont:
-        """Create another face, reusing the loaded bytes unless `font` is set.
+        """
+        Create another face, reusing the loaded bytes unless `font` is set.
 
         Args:
             font: Replacement path or stream. None reuses the loaded bytes.
@@ -451,6 +473,7 @@ class TrueTypeFont(ImageFont):
             font = ImageFont.truetype("DejaVuSans.ttf", size=16)
             heading_font = font.font_variant(size=24)
             ```
+
         """
         from io import BytesIO
 
@@ -464,7 +487,8 @@ class TrueTypeFont(ImageFont):
 
 
 def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None) -> TrueTypeFont:
-    """Load a .ttf/.otf file or a collection face from a path or binary stream.
+    """
+    Load a .ttf/.otf file or a collection face from a path or binary stream.
 
     The path is used directly; system font discovery is not performed. Both
     `Layout` values select the native shaper and require no system RAQM library.
@@ -489,12 +513,14 @@ def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, 
 
         font = ImageFont.truetype("DejaVuSans.ttf", size=16)
         ```
+
     """
     return TrueTypeFont(font, size, index, encoding, layout_engine)
 
 
 def load_default(size: float | None = None) -> ImageFont:
-    """Return the public-domain 8x8 font, scaled in whole multiples of eight.
+    """
+    Return the public-domain 8x8 font, scaled in whole multiples of eight.
 
     Args:
         size: Pixel height, rounded to a whole multiple of eight. None uses 8 pixels.
@@ -508,12 +534,14 @@ def load_default(size: float | None = None) -> ImageFont:
 
         font = ImageFont.load_default(size=16)
         ```
+
     """
     return ImageFont(size)
 
 
 def load(filename: str | bytes | os.PathLike[str]) -> ImageFont:
-    """Load a legacy PIL bitmap font and its PNG, GIF, or binary PBM atlas.
+    """
+    Load a legacy PIL bitmap font and its PNG, GIF, or binary PBM atlas.
 
     The atlas shares the font's basename. Glyphs use Latin-1 encoding. Invalid
     or truncated files raise `OSError`; the font requires no Pillow installation.
@@ -533,6 +561,7 @@ def load(filename: str | bytes | os.PathLike[str]) -> ImageFont:
 
         font = ImageFont.load("legacy.pil")
         ```
+
     """
     path = Path(os.fsdecode(filename))
     with path.open("rb") as stream:

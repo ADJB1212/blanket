@@ -22,7 +22,8 @@ class GPS:
 
 
 def get_gps(exif: Exif) -> GPS | None:
-    """Read native EXIF GPS fields; return None when coordinates are absent.
+    """
+    Read native EXIF GPS fields; return None when coordinates are absent.
 
     Incomplete or invalid coordinates raise ValueError. Altitude is optional
     and positive above sea level. No image pixels are decoded.
@@ -34,13 +35,15 @@ def get_gps(exif: Exif) -> GPS | None:
         with Image.open("photo.jpg") as image:
             location = ImageMetadata.get_gps(image.getexif())
         ```
+
     """
     value = _get_gps(exif.tobytes())
     return GPS(*value) if value is not None else None
 
 
 def set_gps(exif: Exif, value: GPS | None) -> None:
-    """Set validated GPS coordinates natively; None removes the GPS IFD.
+    """
+    Set validated GPS coordinates natively; None removes the GPS IFD.
 
     Unrelated GPS fields are retained. Coordinates must be finite and in range.
     EXIF rationals round coordinates to microseconds of arc.
@@ -52,6 +55,7 @@ def set_gps(exif: Exif, value: GPS | None) -> None:
         exif = Image.Exif()
         ImageMetadata.set_gps(exif, ImageMetadata.GPS(latitude=37.77, longitude=-122.42))
         ```
+
     """
     if value is not None and not isinstance(value, GPS):
         raise TypeError("value must be GPS or None")
@@ -60,7 +64,8 @@ def set_gps(exif: Exif, value: GPS | None) -> None:
 
 
 def get_capture_time(exif: Exif, *, default_timezone: tzinfo | None = None) -> datetime | None:
-    """Read native DateTimeOriginal, subseconds, and OffsetTimeOriginal.
+    """
+    Read native DateTimeOriginal, subseconds, and OffsetTimeOriginal.
 
     Missing DateTimeOriginal returns None. A missing offset requires an explicit
     default_timezone. Subseconds truncate to microseconds. Invalid fields raise
@@ -73,6 +78,7 @@ def get_capture_time(exif: Exif, *, default_timezone: tzinfo | None = None) -> d
         with Image.open("photo.jpg") as image:
             captured_at = ImageMetadata.get_capture_time(image.getexif())
         ```
+
     """
     value = _get_capture_time(exif.tobytes())
     if value is None:
@@ -88,7 +94,8 @@ def get_capture_time(exif: Exif, *, default_timezone: tzinfo | None = None) -> d
 
 
 def set_capture_time(exif: Exif, value: datetime | None) -> None:
-    """Write an aware capture timestamp natively, retaining unrelated EXIF tags.
+    """
+    Write an aware capture timestamp natively, retaining unrelated EXIF tags.
 
     None removes DateTimeOriginal, SubSecTimeOriginal, and OffsetTimeOriginal.
     Naive datetimes and offsets containing seconds are rejected before mutation.
@@ -101,6 +108,7 @@ def set_capture_time(exif: Exif, value: datetime | None) -> None:
         exif = Image.Exif()
         ImageMetadata.set_capture_time(exif, datetime(2025, 6, 1, 18, 30, tzinfo=UTC))
         ```
+
     """
     fields = None
     if value is not None:

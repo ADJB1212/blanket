@@ -1,4 +1,5 @@
-"""Encode and decode HEVC, AV1, and VVC video in MP4 containers.
+"""
+Encode and decode HEVC, AV1, and VVC video in MP4 containers.
 
 Load a video with ``decode()`` to access its frames by index, or use
 ``iter_frames()`` to read frames one at a time. Decoding works without NumPy
@@ -38,12 +39,14 @@ __all__ = ["Codec", "Video", "decode", "encode", "iter_frames", "write"]
 
 
 class Codec(StrEnum):
-    """The codecs available for encoding video.
+    """
+    The codecs available for encoding video.
 
     Attributes:
         HEVC: H.265 (``"hevc"``).
         AV1: AOMedia Video 1 (``"av1"``).
         VVC: H.266 (``"vvc"``).
+
     """
 
     HEVC = "hevc"
@@ -52,7 +55,8 @@ class Codec(StrEnum):
 
 
 def iter_frames(path: FilePath) -> Generator[Image]:
-    """Yield RGB images from the first visual track of an MP4 in display order.
+    """
+    Yield RGB images from the first visual track of an MP4 in display order.
 
     The file opens on first iteration and closes when the generator is
     exhausted or closed. Close the generator when stopping early. Previously
@@ -81,6 +85,7 @@ def iter_frames(path: FilePath) -> Generator[Image]:
         with closing(Video.iter_frames("clip.mp4")) as frames:
             first_frame = next(frames)
         ```
+
     """
     from .Image import Image
 
@@ -90,7 +95,8 @@ def iter_frames(path: FilePath) -> Generator[Image]:
 
 
 def decode(path: FilePath) -> Video:
-    """Decode the first visual track of an MP4 into a ``Video``.
+    """
+    Decode the first visual track of an MP4 into a ``Video``.
 
     This loads all frames into memory. Use ``iter_frames()`` to stream them
     one at a time. The returned video keeps the MP4 file open for ``tobytes()``
@@ -121,12 +127,14 @@ def decode(path: FilePath) -> Video:
         video = Video.decode("clip.mp4")
         video.frames[0].save("first-frame.png")
         ```
+
     """
     return Video.decode(fspath(path))
 
 
 def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
-    """Encode images as an MP4 video.
+    """
+    Encode images as an MP4 video.
 
     All frames must have the same positive even dimensions. HEVC requires at
     least 64 pixels per side. Frames are consumed in order and converted to
@@ -171,6 +179,7 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
         video = Video.encode(frames, codec=Video.Codec.AV1)
         data = video.tobytes()
         ```
+
     """
     return _encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=progress, show_progress=show_progress, path=None)
 
@@ -207,7 +216,8 @@ def _encode(frames: _Frames, *, fps: SupportsIndex | Fraction, crf: int, codec: 
 
 
 def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
-    """Encode frames, write their MP4, and return the encoded video.
+    """
+    Encode frames, write their MP4, and return the encoded video.
 
     For a filesystem path, encoded packets are written to a temporary file
     alongside the destination. The finished MP4 replaces the destination
@@ -245,6 +255,7 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
         frames = (Image.new("RGB", (64, 64), color) for color in ("red", "blue"))
         video = Video.write(frames, "clip.mp4", fps=24)
         ```
+
     """
     validate_progress(progress, show_progress=show_progress)
     total = _frame_total(frames, show_progress=show_progress)

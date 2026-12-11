@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class BandStatistics:
-    """Statistics over the finite, selected samples of one band.
+    """
+    Statistics over the finite, selected samples of one band.
 
     Attributes:
         count: Number of samples included in the calculation.
@@ -25,6 +26,7 @@ class BandStatistics:
         mean: Arithmetic mean of the samples, or None when count is zero.
         variance: Population variance, calculated by dividing the sum of squared
             deviations from the mean by count. None when count is zero.
+
     """
 
     count: int
@@ -34,7 +36,8 @@ class BandStatistics:
 
 
 class NBandImage:
-    """An ordered raster of one or more equal-sized, single-band images.
+    """
+    An ordered raster of one or more equal-sized, single-band images.
 
     Each band retains its sample mode and bit depth. The raster owns snapshots
     of its input planes, and extracted planes can be edited independently.
@@ -48,12 +51,14 @@ class NBandImage:
         assert len(raster) == 6
         assert raster.size == (8, 8)
         ```
+
     """
 
     __slots__ = ("_planes",)
 
     def __init__(self, bands: Iterable[Image]) -> None:
-        """Snapshot bands in input order, requiring a common size.
+        """
+        Snapshot bands in input order, requiring a common size.
 
         Args:
             bands: Iterable of single-band images in mode `1`, `L`, `I`,
@@ -62,6 +67,7 @@ class NBandImage:
         Raises:
             ValueError: The iterable is empty, a band is closed or has an
                 unsupported mode, or the bands have different sizes.
+
         """
         planes = tuple(plane.copy() for plane in bands)
         if not planes:
@@ -76,10 +82,12 @@ class NBandImage:
 
     @property
     def size(self) -> tuple[int, int]:
-        """Return the common dimensions of the bands.
+        """
+        Return the common dimensions of the bands.
 
         Returns:
             The ``(width, height)`` of each band in pixels.
+
         """
         return self._planes[0].size
 
@@ -88,7 +96,8 @@ class NBandImage:
         return len(self._planes)
 
     def getchannel(self, channel: SupportsIndex) -> Image:
-        """Extract an independent image at a zero-based band index.
+        """
+        Extract an independent image at a zero-based band index.
 
         Args:
             channel: Index of the band to extract.
@@ -108,11 +117,13 @@ class NBandImage:
             sixth = raster.getchannel(5)
             assert sixth.getpixel((0, 0)) == 5
             ```
+
         """
         return self._planes[self._band_index(channel)].copy()
 
     def split(self) -> tuple[Image, ...]:
-        """Extract independent single-band images in raster order.
+        """
+        Extract independent single-band images in raster order.
 
         Returns:
             One editable image per band, with each band's original mode and bit depth.
@@ -125,11 +136,13 @@ class NBandImage:
             grayscale, floats = raster.split()
             assert (grayscale.mode, floats.mode) == ("L", "F")
             ```
+
         """
         return tuple(plane.copy() for plane in self._planes)
 
     def select(self, channels: Iterable[SupportsIndex]) -> NBandImage:
-        """Select bands in the requested order, allowing repeats.
+        """
+        Select bands in the requested order, allowing repeats.
 
         Args:
             channels: Zero-based band indices in output order.
@@ -149,6 +162,7 @@ class NBandImage:
             selection = raster.select([5, 0, 5])
             assert [band.mean for band in selection.statistics()] == [5.0, 0.0, 5.0]
             ```
+
         """
         planes = tuple(self._planes[self._band_index(channel)] for channel in channels)
         if not planes:
@@ -158,7 +172,8 @@ class NBandImage:
         return selected
 
     def reorder(self, channels: Iterable[SupportsIndex]) -> NBandImage:
-        """Reorder every band in the raster.
+        """
+        Reorder every band in the raster.
 
         Args:
             channels: A permutation of the zero-based band indices.
@@ -178,6 +193,7 @@ class NBandImage:
             reversed_bands = raster.reorder(reversed(range(len(raster))))
             assert reversed_bands.getchannel(0).getpixel((0, 0)) == 5
             ```
+
         """
         order = tuple(self._band_index(channel) for channel in channels)
         if len(order) != len(self) or len(set(order)) != len(self):
@@ -185,7 +201,8 @@ class NBandImage:
         return self.select(order)
 
     def statistics(self, mask: Image | None = None) -> tuple[BandStatistics, ...]:
-        """Compute sample statistics for each band in raster order.
+        """
+        Compute sample statistics for each band in raster order.
 
         Floating-point bands exclude NaNs and positive and negative infinity.
         Other samples are measured at their original depth.
@@ -210,6 +227,7 @@ class NBandImage:
             last = raster.statistics(mask)[-1]
             assert (last.count, last.extrema, last.mean, last.variance) == (1, (5.0, 5.0), 5.0, 0.0)
             ```
+
         """
         native_mask = None
         if mask is not None:

@@ -83,7 +83,8 @@ class IFDRational(float):
 
 
 class Exif(MutableMapping[int, object]):
-    """Editable EXIF tags with lazy access to EXIF, GPS, and interoperability IFDs.
+    """
+    Editable EXIF tags with lazy access to EXIF, GPS, and interoperability IFDs.
 
     JPEG thumbnails are available as ``thumbnail`` bytes and through
     ``get_ifd(1)``. Assign JPEG bytes to embed a thumbnail on serialization.
@@ -142,7 +143,8 @@ class Exif(MutableMapping[int, object]):
             self._raw = memoryview(self._source)[6:] if self._source.startswith(b"Exif\0\0") else memoryview(self._source)
 
     def load(self, data: Buffer) -> None:
-        """Load an EXIF APP1 payload or a classic TIFF byte stream.
+        """
+        Load an EXIF APP1 payload or a classic TIFF byte stream.
 
         Examples:
             ```python
@@ -152,6 +154,7 @@ class Exif(MutableMapping[int, object]):
                 exif = Image.Exif()
                 exif.load(image.getexif().tobytes())
             ```
+
         """
         self.__init__()
         self._source = bytes(data)
@@ -178,7 +181,8 @@ class Exif(MutableMapping[int, object]):
             self.thumbnail = bytes(self._raw[start : start + length])
 
     def load_from_fp(self, fp: BinaryIO, offset: int | None = None) -> None:
-        """Read EXIF from a seekable TIFF stream.
+        """
+        Read EXIF from a seekable TIFF stream.
 
         Examples:
             ```python
@@ -188,6 +192,7 @@ class Exif(MutableMapping[int, object]):
             with open("scan.tiff", "rb") as stream:
                 exif.load_from_fp(stream)
             ```
+
         """
         fp.seek(0)
         self.load(fp.read())
@@ -256,7 +261,8 @@ class Exif(MutableMapping[int, object]):
         return result, struct.unpack_from(endian + ("Q" if self.bigtiff else "I"), data, end)[0]
 
     def get_ifd(self, tag: int) -> dict[int, object]:
-        """Return the mutable IFD selected by its pointer tag, or IFD1 (1).
+        """
+        Return the mutable IFD selected by its pointer tag, or IFD1 (1).
 
         Examples:
             ```python
@@ -265,6 +271,7 @@ class Exif(MutableMapping[int, object]):
             with Image.open("photo.jpg") as image:
                 gps = image.getexif().get_ifd(ExifTags.IFD.GPSInfo)
             ```
+
         """
         if tag == IFD.IFD1:
             tag = 1
@@ -283,7 +290,8 @@ class Exif(MutableMapping[int, object]):
         return result
 
     def hide_offsets(self) -> None:
-        """Hide EXIF and GPS pointers while retaining their editable IFDs.
+        """
+        Hide EXIF and GPS pointers while retaining their editable IFDs.
 
         Examples:
             ```python
@@ -293,6 +301,7 @@ class Exif(MutableMapping[int, object]):
                 exif = image.getexif()
                 exif.hide_offsets()
             ```
+
         """
         for tag in (34665, 34853):
             if tag in self:
@@ -300,7 +309,8 @@ class Exif(MutableMapping[int, object]):
                 self._hidden[tag] = self._data.pop(tag)
 
     def tobytes(self, offset: int = 8) -> bytes:
-        """Serialize tags, nested IFDs, and an optional JPEG thumbnail.
+        """
+        Serialize tags, nested IFDs, and an optional JPEG thumbnail.
 
         Examples:
             ```python
@@ -310,6 +320,7 @@ class Exif(MutableMapping[int, object]):
             exif[274] = 1
             payload = exif.tobytes()
             ```
+
         """
         endian = self.endian or ">"
         output: bytearray | None = None

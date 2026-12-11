@@ -16,7 +16,8 @@ __all__ = ["Path"]
 
 
 class Path:
-    """Store coordinate pairs, flat coordinates, native float buffers, or a copy of a path.
+    """
+    Store coordinate pairs, flat coordinates, native float buffers, or a copy of a path.
 
     An integer creates that many zero-valued vertices. Item assignment is
     supported; slices produce independent paths. Slice assignment and deletion
@@ -24,7 +25,8 @@ class Path:
     """
 
     def __init__(self, xy: int | Sequence[float] | Sequence[tuple[float, float]] | Buffer | Path) -> None:
-        """Copy coordinates or native float pairs, or allocate an integer count of zero vertices.
+        """
+        Copy coordinates or native float pairs, or allocate an integer count of zero vertices.
 
         Args:
             xy: Vertex count, coordinate sequence, flat buffer, or another path.
@@ -32,6 +34,7 @@ class Path:
         Raises:
             MemoryError: ``xy`` is a negative vertex count.
             TypeError: ``xy`` is not a coordinate sequence or buffer.
+
         """
         self._mapping = False
         if isinstance(xy, int):
@@ -80,7 +83,8 @@ class Path:
 
     @overload
     def __getitem__(self, key: int) -> tuple[float, float]:
-        """Return the coordinate pair at the specified index.
+        """
+        Return the coordinate pair at the specified index.
 
         Examples:
             ```python
@@ -89,11 +93,13 @@ class Path:
             path = Path([(0, 0), (10, 20)])
             point = path[1]
             ```
+
         """
 
     @overload
     def __getitem__(self, key: slice) -> Path:
-        """Return a new Path containing a slice of vertices.
+        """
+        Return a new Path containing a slice of vertices.
 
         Examples:
             ```python
@@ -102,6 +108,7 @@ class Path:
             path = Path([(0, 0), (10, 20), (30, 40)])
             subpath = path[1:]
             ```
+
         """
 
     def __getitem__(self, key: int | slice) -> tuple[float, float] | Path:
@@ -132,7 +139,8 @@ class Path:
         raise TypeError("cannot delete from path")
 
     def compact(self, distance: float = 2) -> int:
-        """Remove vertices closer than the Manhattan distance.
+        """
+        Remove vertices closer than the Manhattan distance.
 
         Args:
             distance: Minimum Manhattan separation to retain. Closer vertices are removed.
@@ -150,13 +158,15 @@ class Path:
             path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
             removed = path.compact(distance=2)
             ```
+
         """
         if self._mapping:
             raise ValueError("Path compacted during mapping")
         return self._points.compact(float(distance))
 
     def getbbox(self) -> tuple[float, float, float, float]:
-        """Return (left, top, right, bottom), or four zeros for an empty path.
+        """
+        Return (left, top, right, bottom), or four zeros for an empty path.
 
         Returns:
             The axis-aligned bounds of the vertices.
@@ -168,11 +178,13 @@ class Path:
             path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
             bounds = path.getbbox()
             ```
+
         """
         return self._points.getbbox()
 
     def map(self, function: Callable[[float, float], tuple[float, float]]) -> None:
-        """Replace each vertex with function(x, y), updating the path in place.
+        """
+        Replace each vertex with function(x, y), updating the path in place.
 
         Args:
             function: Callable receiving ``x`` and ``y`` and returning a new pair.
@@ -184,6 +196,7 @@ class Path:
             path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
             path.map(lambda x, y: (x * 2, y * 2))
             ```
+
         """
         previous = self._mapping
         self._mapping = True
@@ -193,7 +206,8 @@ class Path:
             self._mapping = previous
 
     def tolist(self, flat: bool = False) -> list[tuple[float, float]] | list[float]:
-        """Return copied coordinate pairs, or a flat list when flat is true.
+        """
+        Return copied coordinate pairs, or a flat list when flat is true.
 
         Args:
             flat: Return ``[x, y, ...]`` when true, otherwise ``[(x, y), ...]``.
@@ -208,11 +222,13 @@ class Path:
             path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
             coordinates = path.tolist(flat=True)
             ```
+
         """
         return self._points.tolist(truth(flat))
 
     def transform(self, matrix: Sequence[float], wrap: float = 0) -> None:
-        """Apply (a*x + b*y + c, d*x + e*y + f), optionally wrapping x with fmod.
+        """
+        Apply (a*x + b*y + c, d*x + e*y + f), optionally wrapping x with fmod.
 
         Args:
             matrix: Six coefficients ``(a, b, c, d, e, f)``.
@@ -225,6 +241,7 @@ class Path:
             path = ImagePath.Path([(0, 0), (1, 0), (8, 12)])
             path.transform((1, 0, 8, 0, 1, 4))
             ```
+
         """
         a, b, c, d, e, f = (self._number(value) for value in matrix)
         self._points.transform((a, b, c, d, e, f), float(wrap))

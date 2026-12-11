@@ -1,4 +1,5 @@
-"""Named EXIF tags used by Blanket's metadata adapters.
+"""
+Named EXIF tags used by Blanket's metadata adapters.
 
 Base and TAGS cover common image and capture metadata rather than the entire
 EXIF tag registry. Integer tag identifiers remain accepted by Image.Exif.

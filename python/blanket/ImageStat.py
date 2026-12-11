@@ -15,7 +15,8 @@ __all__ = ["Global", "Stat", "histogram2d", "rgb_parade", "vectorscope"]
 
 
 def histogram2d(x: Image.Image, y: Image.Image, *, bins: tuple[int, int] = (256, 256), ranges: tuple[tuple[float, float], tuple[float, float]] | None = None) -> list[list[int]]:
-    """Count the joint distribution of samples from two aligned bands.
+    """
+    Count the joint distribution of samples from two aligned bands.
 
     Pair samples at the same pixel coordinates. Skip a pair if either
     sample is nonfinite or outside its range. Include the upper endpoint
@@ -48,12 +49,14 @@ def histogram2d(x: Image.Image, y: Image.Image, *, bins: tuple[int, int] = (256,
         y = Image.frombytes("L", (2, 1), bytes([255, 0]))
         assert ImageStat.histogram2d(x, y, bins=(2, 2)) == [[0, 1], [1, 0]]
         ```
+
     """
     return stat_histogram2d(x._native, y._native, bins, ranges)
 
 
 def rgb_parade(image: Image.Image, *, columns: int = 256, bins: int = 256) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
-    """Count RGB channel intensities across the image width.
+    """
+    Count RGB channel intensities across the image width.
 
     Use encoded sample values at the image's stored depth. Ignore alpha
     and combine all source rows.
@@ -81,13 +84,15 @@ def rgb_parade(image: Image.Image, *, columns: int = 256, bins: int = 256) -> tu
         red, green, blue = ImageStat.rgb_parade(image, columns=2, bins=2)
         assert red == [[0, 0], [1, 1]]
         ```
+
     """
     red, green, blue = stat_rgb_parade(image._native, columns, bins)
     return red, green, blue
 
 
 def vectorscope(image: Image.Image, *, bins: int = 256) -> list[list[int]]:
-    """Count the joint distribution of Cb and Cr chroma.
+    """
+    Count the joint distribution of Cb and Cr chroma.
 
     Convert encoded RGB values to full-range BT.601 chroma and ignore alpha.
 
@@ -110,12 +115,14 @@ def vectorscope(image: Image.Image, *, bins: int = 256) -> list[list[int]]:
         image = Image.new("RGB", (2, 1), (255, 0, 0))
         assert ImageStat.vectorscope(image, bins=2) == [[0, 0], [2, 0]]
         ```
+
     """
     return stat_vectorscope(image._native, bins)
 
 
 class Stat:
-    """Calculate statistics from an image or a list of histogram counts.
+    """
+    Calculate statistics from an image or a list of histogram counts.
 
     Supported image modes include `1`, `L`, `LA`, `P`, `PA`, `RGB`, `RGBA`,
     `HSV`, `CMYK`, `YCbCr`, and `LAB`. A mask selects pixels with any nonzero
@@ -130,7 +137,8 @@ class Stat:
     """
 
     def __init__(self, image_or_list: Image.Image | list[int], mask: Image.Image | None = None) -> None:
-        """Configure Stat.
+        """
+        Configure Stat.
 
         Args:
             image_or_list: An image or a histogram with 256 nonnegative integer counts per band.
@@ -148,6 +156,7 @@ class Stat:
             statistics = ImageStat.Stat(image)
             print(statistics.mean)
             ```
+
         """
         self._bins = 256
         self._histogram: list[int] | _StatHistogram
@@ -175,7 +184,8 @@ class Stat:
 
     @property
     def h(self) -> list[int]:
-        """Materialize the mutable histogram only when it is requested.
+        """
+        Materialize the mutable histogram only when it is requested.
 
         Returns:
             Bin counts for every band.
@@ -188,6 +198,7 @@ class Stat:
             histogram = ImageStat.Stat(image).h
             count = histogram[128]
             ```
+
         """
         histogram = self._histogram
         if not isinstance(histogram, list):
@@ -197,10 +208,12 @@ class Stat:
 
     @h.setter
     def h(self, histogram: list[int]) -> None:
-        """Retain a mutable histogram for subsequent uncached calculations.
+        """
+        Retain a mutable histogram for subsequent uncached calculations.
 
         Args:
             histogram: Replacement bin counts.
+
         """
         self._histogram = histogram
 
@@ -213,7 +226,8 @@ class Stat:
 
     @cached_property
     def bands(self) -> list[int]:
-        """Band indices, materialized only when requested.
+        """
+        Band indices, materialized only when requested.
 
         Examples:
             ```python
@@ -226,12 +240,14 @@ class Stat:
 
         Returns:
             Band indexes from zero through the last band.
+
         """
         return list(range(self._band_count))
 
     @cached_property
     def extrema(self) -> list[tuple[int, int]]:
-        """Lowest and highest occupied bin per band; (maximum, 0) if empty.
+        """
+        Lowest and highest occupied bin per band; (maximum, 0) if empty.
 
         Examples:
             ```python
@@ -244,12 +260,14 @@ class Stat:
 
         Returns:
             ``(minimum, maximum)`` occupied bins for each band.
+
         """
         return stat_extrema(self._histogram, self._bins)
 
     @cached_property
     def count(self) -> list[int]:
-        """Number of selected pixels in each band.
+        """
+        Number of selected pixels in each band.
 
         Examples:
             ```python
@@ -262,12 +280,14 @@ class Stat:
 
         Returns:
             Selected pixel counts, one per band.
+
         """
         return stat_count(self._histogram, self._bins)
 
     @cached_property
     def sum(self) -> list[int | float]:
-        """Sum of pixel values in each band.
+        """
+        Sum of pixel values in each band.
 
         Examples:
             ```python
@@ -280,12 +300,14 @@ class Stat:
 
         Returns:
             Sums of selected samples, one per band.
+
         """
         return stat_sum(self._histogram, False, self._bins)
 
     @cached_property
     def sum2(self) -> list[int | float]:
-        """Sum of squared pixel values in each band.
+        """
+        Sum of squared pixel values in each band.
 
         Examples:
             ```python
@@ -298,12 +320,14 @@ class Stat:
 
         Returns:
             Sums of squared selected samples, one per band.
+
         """
         return stat_sum(self._histogram, True, self._bins)
 
     @cached_property
     def mean(self) -> list[float]:
-        """Arithmetic mean in each band, or zero for empty bands.
+        """
+        Arithmetic mean in each band, or zero for empty bands.
 
         Examples:
             ```python
@@ -316,12 +340,14 @@ class Stat:
 
         Returns:
             Arithmetic means, or zero for an empty band.
+
         """
         return stat_normalize(self.sum, self.count)
 
     @cached_property
     def median(self) -> list[int]:
-        """Upper median in each band, or the maximum sample value if empty.
+        """
+        Upper median in each band, or the maximum sample value if empty.
 
         Examples:
             ```python
@@ -334,12 +360,14 @@ class Stat:
 
         Returns:
             Upper medians, or the maximum sample value for an empty band.
+
         """
         return stat_median(self._histogram, self.count, self._bins)
 
     @cached_property
     def rms(self) -> list[float]:
-        """Root mean square in each band, or zero for empty bands.
+        """
+        Root mean square in each band, or zero for empty bands.
 
         Examples:
             ```python
@@ -352,12 +380,14 @@ class Stat:
 
         Returns:
             Root-mean-square values, or zero for an empty band.
+
         """
         return stat_sqrt(stat_normalize(self.sum2, self.count))
 
     @cached_property
     def var(self) -> list[float]:
-        """Population variance in each band, or zero for empty bands.
+        """
+        Population variance in each band, or zero for empty bands.
 
         Examples:
             ```python
@@ -370,6 +400,7 @@ class Stat:
 
         Returns:
             Population variances, or zero for an empty band.
+
         """
         if self._bins > 256:
             return stat_variance(self._histogram, self.count, self.sum, self._bins)
@@ -377,7 +408,8 @@ class Stat:
 
     @cached_property
     def stddev(self) -> list[float]:
-        """Population standard deviation in each band.
+        """
+        Population standard deviation in each band.
 
         Examples:
             ```python
@@ -390,6 +422,7 @@ class Stat:
 
         Returns:
             Population standard deviations, one per band.
+
         """
         return stat_sqrt(self.var)
 

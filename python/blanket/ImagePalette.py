@@ -37,7 +37,8 @@ class ImagePalette:
     """An interleaved color palette, with RGB entries by default."""
 
     def __init__(self, mode: str = "RGB", palette: Sequence[int] | bytes | bytearray | None = None) -> None:
-        """Configure ImagePalette.
+        """
+        Configure ImagePalette.
 
         Args:
             mode: Palette channel layout, normally `RGB` or `RGBA`.
@@ -52,6 +53,7 @@ class ImagePalette:
 
             palette = ImagePalette.ImagePalette("RGB", [0, 0, 0, 255, 0, 0])
             ```
+
         """
         if mode not in ("RGB", "RGBA", "CMYK"):
             raise ValueError("unsupported palette mode")
@@ -62,7 +64,8 @@ class ImagePalette:
 
     @property
     def palette(self) -> Sequence[int] | bytes | bytearray:
-        """Mutable interleaved palette entries.
+        """
+        Mutable interleaved palette entries.
 
         Examples:
             ```python
@@ -74,22 +77,26 @@ class ImagePalette:
 
         Returns:
             The interleaved channel values.
+
         """
         return self._palette
 
     @palette.setter
     def palette(self, palette: Sequence[int] | bytes | bytearray) -> None:
-        """Replace palette entries and invalidate the cached color lookup.
+        """
+        Replace palette entries and invalidate the cached color lookup.
 
         Args:
             palette: Replacement interleaved channel values.
+
         """
         self._palette = palette
         self._colors: dict[tuple[int, ...], int] | None = None
 
     @property
     def colors(self) -> dict[tuple[int, ...], int]:
-        """Map channel tuples to their first palette index.
+        """
+        Map channel tuples to their first palette index.
 
         Examples:
             ```python
@@ -101,6 +108,7 @@ class ImagePalette:
 
         Returns:
             A mapping from channel tuples to their first palette index.
+
         """
         if self._colors is None:
             palette = self.palette
@@ -111,15 +119,18 @@ class ImagePalette:
 
     @colors.setter
     def colors(self, colors: dict[tuple[int, ...], int]) -> None:
-        """Replace the cached mapping from colors to palette indices.
+        """
+        Replace the cached mapping from colors to palette indices.
 
         Args:
             colors: Replacement index lookup.
+
         """
         self._colors = colors
 
     def copy(self) -> ImagePalette:
-        """Copy the palette data and flags, rebuilding color lookup on demand.
+        """
+        Copy the palette data and flags, rebuilding color lookup on demand.
 
         Examples:
             ```python
@@ -131,6 +142,7 @@ class ImagePalette:
 
         Returns:
             An independent palette with the same entries and flags.
+
         """
         result = ImagePalette(self.mode)
         result.rawmode = self.rawmode
@@ -139,7 +151,8 @@ class ImagePalette:
         return result
 
     def getdata(self) -> tuple[str, Sequence[int] | bytes | bytearray]:
-        """Return the raw mode and data, or the mode and serialized entries.
+        """
+        Return the raw mode and data, or the mode and serialized entries.
 
         Examples:
             ```python
@@ -151,11 +164,13 @@ class ImagePalette:
 
         Returns:
             The raw mode and raw bytes, or the palette mode and serialized entries.
+
         """
         return (self.rawmode, bytes(self.palette)) if self.rawmode else (self.mode, self.tobytes())
 
     def tobytes(self) -> bytes:
-        """Serialize a non-raw palette to bytes.
+        """
+        Serialize a non-raw palette to bytes.
 
         Examples:
             ```python
@@ -170,6 +185,7 @@ class ImagePalette:
 
         Raises:
             ValueError: The palette still holds raw encoded data.
+
         """
         self._check_raw()
         if isinstance(self.palette, bytes):
@@ -211,7 +227,8 @@ class ImagePalette:
         return slot
 
     def getcolor(self, color: tuple[int, ...], image: Image | _PaletteImage | None = None) -> int:
-        """Find or allocate a color, optionally reusing an unused image index.
+        """
+        Find or allocate a color, optionally reusing an unused image index.
 
         Args:
             color: RGB or RGBA tuple matching the palette mode.
@@ -232,6 +249,7 @@ class ImagePalette:
         Raises:
             TypeError: Color allocation requires a bytearray palette.
             ValueError: The palette is raw, the color does not match the mode, or all 256 slots are in use.
+
         """
         if self.rawmode:
             raise ValueError("palette contains raw palette data")
@@ -265,7 +283,8 @@ class ImagePalette:
         return slot
 
     def save(self, fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | IO[str]) -> None:
-        """Write a 256-entry text palette to a filename or text stream.
+        """
+        Write a 256-entry text palette to a filename or text stream.
 
         Args:
             fp: Filename or writable text stream.
@@ -280,6 +299,7 @@ class ImagePalette:
             output = StringIO()
             palette.save(output)
             ```
+
         """
         self._check_raw()
         data = bytes(self.palette)
@@ -290,7 +310,8 @@ class ImagePalette:
 
 
 def raw(rawmode: str, data: Sequence[int] | bytes | bytearray) -> ImagePalette:
-    """Wrap encoded palette data without interpreting its layout.
+    """
+    Wrap encoded palette data without interpreting its layout.
 
     Args:
         rawmode: Channel layout of the palette data, normally `RGB` or `RGBA`.
@@ -305,6 +326,7 @@ def raw(rawmode: str, data: Sequence[int] | bytes | bytearray) -> ImagePalette:
 
     Returns:
         A palette that preserves ``data`` without decoding it.
+
     """
     result = ImagePalette()
     if rawmode != "RGB":
@@ -315,7 +337,8 @@ def raw(rawmode: str, data: Sequence[int] | bytes | bytearray) -> ImagePalette:
 
 
 def make_linear_lut(black: int, white: float) -> list[int]:
-    """Return a 256-entry linear intensity lookup table.
+    """
+    Return a 256-entry linear intensity lookup table.
 
     Args:
         black: Black endpoint; only 0 is supported.
@@ -333,6 +356,7 @@ def make_linear_lut(black: int, white: float) -> list[int]:
 
     Raises:
         NotImplementedError: ``black`` is not zero.
+
     """
     if black != 0:
         raise NotImplementedError("unavailable when black is non-zero")
@@ -342,7 +366,8 @@ def make_linear_lut(black: int, white: float) -> list[int]:
 
 
 def make_gamma_lut(exp: float) -> list[int]:
-    """Return a 256-entry gamma correction lookup table.
+    """
+    Return a 256-entry gamma correction lookup table.
 
     Args:
         exp: Gamma exponent applied to normalized intensity values.
@@ -356,6 +381,7 @@ def make_gamma_lut(exp: float) -> list[int]:
 
     Returns:
         256 gamma-corrected integer samples.
+
     """
     if isinstance(exp, (int, float)) and 0 <= exp <= 1e300 and math.isfinite(exp):
         return palette_gamma(exp)
@@ -363,7 +389,8 @@ def make_gamma_lut(exp: float) -> list[int]:
 
 
 def negative(mode: str = "RGB") -> ImagePalette:
-    """Create a descending grayscale palette.
+    """
+    Create a descending grayscale palette.
 
     Args:
         mode: Palette channel layout, normally `RGB` or `RGBA`.
@@ -377,12 +404,14 @@ def negative(mode: str = "RGB") -> ImagePalette:
 
     Returns:
         A palette running from white to black.
+
     """
     return ImagePalette(mode, palette_ramp(len(mode), True))
 
 
 def random(mode: str = "RGB") -> ImagePalette:
-    """Create a palette with 256 random colors.
+    """
+    Create a palette with 256 random colors.
 
     With `BLANKET_DETERMINISTIC=1`, each call uses the same seed.
 
@@ -398,6 +427,7 @@ def random(mode: str = "RGB") -> ImagePalette:
 
     Returns:
         A palette of 256 random colors.
+
     """
     from random import Random, randint
 
@@ -407,7 +437,8 @@ def random(mode: str = "RGB") -> ImagePalette:
 
 
 def sepia(white: str = "#fff0c0") -> ImagePalette:
-    """Create a black-to-sepia RGB palette.
+    """
+    Create a black-to-sepia RGB palette.
 
     Args:
         white: CSS color for the lightest palette entry.
@@ -424,13 +455,15 @@ def sepia(white: str = "#fff0c0") -> ImagePalette:
 
     Raises:
         ValueError: ``white`` is not a supported color.
+
     """
     channels = _rgb(white)
     return ImagePalette("RGB", palette_sepia(channels[:3]))
 
 
 def wedge(mode: str = "RGB") -> ImagePalette:
-    """Create an ascending grayscale palette.
+    """
+    Create an ascending grayscale palette.
 
     Args:
         mode: Palette channel layout, normally `RGB` or `RGBA`.
@@ -444,12 +477,14 @@ def wedge(mode: str = "RGB") -> ImagePalette:
 
     Returns:
         A palette running from black to white.
+
     """
     return ImagePalette(mode, palette_ramp(len(mode), False))
 
 
 def load(filename: str | bytes | os.PathLike[str] | os.PathLike[bytes]) -> tuple[bytes, str]:
-    """Load a text palette, GIMP palette, or GIMP RGB gradient.
+    """
+    Load a text palette, GIMP palette, or GIMP RGB gradient.
 
     Args:
         filename: Path to a text palette, GIMP palette, or GIMP gradient.
@@ -472,6 +507,7 @@ def load(filename: str | bytes | os.PathLike[str] | os.PathLike[bytes]) -> tuple
     Raises:
         OSError: The file cannot be read.
         SyntaxError: The file is not a supported palette or gradient.
+
     """
     with Path(os.fsdecode(filename)).open("rb") as stream:
         return load_palette(stream)

@@ -36,7 +36,8 @@ class _Recorder:
 
 
 class ProcessingPlan:
-    """A reusable sequence of same-size unary operations for native Metal or CUDA.
+    """
+    A reusable sequence of same-size unary operations for native Metal or CUDA.
 
     Plans validate operations up front, fuse compatible byte lookup tables, and
     tile execution to bound scratch storage. Inputs and results remain resident;
@@ -51,10 +52,12 @@ class ProcessingPlan:
         >>> from blanket import ImageGpu
         >>> plan = ImageGpu.ProcessingPlan((640, 480), "RGB", [("gaussian_blur", {"radius": 2}), ("brightness", {"factor": 1.2})])
         >>> result = plan.run(resident_image)
+
     """
 
     def __init__(self, size: tuple[int, int], mode: str, operations: Sequence[tuple[str, dict[str, object]]], *, memory_limit: int = 64 * 1024 * 1024, bit_depth: int | None = None, backend: str = "metal", device: int = 0) -> None:
-        """Validate and prepare a resident processing plan.
+        """
+        Validate and prepare a resident processing plan.
 
         Args:
             size: Positive input/output (width, height), shared by all operations.
@@ -72,6 +75,7 @@ class ProcessingPlan:
             ValueError: An operation, descriptor, or memory budget is unsupported,
                 or the budget cannot hold one tile with its required filter halo.
             RuntimeError: The requested backend is unavailable.
+
         """
         from ._gpu_unsigned import GpuUnsignedImage
         from .ImageGpu import _MODES, GpuImage, _require, _validate
@@ -125,7 +129,8 @@ class ProcessingPlan:
         return self._resource
 
     def info(self) -> dict[str, object]:
-        """Describe the prepared operations and bounded working geometry.
+        """
+        Describe the prepared operations and bounded working geometry.
 
         Returns:
             A dictionary with steps (fused dispatch count), tile_size (width,
@@ -142,13 +147,15 @@ class ProcessingPlan:
             finally:
                 plan.close()
             ```
+
         """
         resource = self._check()
         steps, tile, halo, scratch_bytes = resource.info()
         return {"steps": steps, "tile_size": tuple(tile), "halo": tuple(halo), "scratch_bytes": scratch_bytes}
 
     def run(self, image: GpuImage | GpuUnsignedImage) -> GpuImage | GpuUnsignedImage:
-        """Submit one resident image without waiting for GPU completion.
+        """
+        Submit one resident image without waiting for GPU completion.
 
         Args:
             image: Open GpuImage or GpuUnsignedImage matching this plan's size,
@@ -168,11 +175,13 @@ class ProcessingPlan:
             finally:
                 plan.close()
             ```
+
         """
         return self.run_batch([image])[0]
 
     def run_batch(self, images: Sequence[GpuImage | GpuUnsignedImage]) -> list[GpuImage | GpuUnsignedImage]:
-        """Submit a batch sharing the plan's scratch storage and completion point.
+        """
+        Submit a batch sharing the plan's scratch storage and completion point.
 
         Args:
             images: Up to 1024 open GPU images, each matching the prepared size,
@@ -198,6 +207,7 @@ class ProcessingPlan:
             finally:
                 plan.close()
             ```
+
         """
         from ._gpu_unsigned import GpuUnsignedImage
         from .ImageGpu import GpuImage
@@ -226,7 +236,8 @@ class ProcessingPlan:
         return results
 
     def close(self) -> None:
-        """Release this plan's prepared resources.
+        """
+        Release this plan's prepared resources.
 
         Queued commands retain their controls and scratch storage. Repeated calls
         are allowed; further execution or info queries raise ValueError.
@@ -241,6 +252,7 @@ class ProcessingPlan:
             finally:
                 plan.close()
             ```
+
         """
         self._resource = None
 
@@ -252,7 +264,8 @@ def _validate_backend(backend: str, device: int) -> None:
 
 
 def configure_cache(*, image_bytes: int = 128 * 1024 * 1024, control_bytes: int = 16 * 1024 * 1024, backend: str = "metal", device: int = 0) -> None:
-    """Set retained-resource cache budgets and discard cached entries.
+    """
+    Set retained-resource cache budgets and discard cached entries.
 
     Args:
         image_bytes: Nonnegative byte budget for reusable image/scratch buffers.
@@ -275,6 +288,7 @@ def configure_cache(*, image_bytes: int = 128 * 1024 * 1024, control_bytes: int 
 
         ImageGpu.configure_cache(backend="metal", image_bytes=64 * 1024 * 1024)
         ```
+
     """
     from .ImageGpu import _require
 
@@ -294,7 +308,8 @@ def configure_cache(*, image_bytes: int = 128 * 1024 * 1024, control_bytes: int 
 
 
 def cache_info(*, backend: str = "metal", device: int = 0) -> dict[str, int]:
-    """Report current retained-resource cache usage for a GPU device.
+    """
+    Report current retained-resource cache usage for a GPU device.
 
     Args:
         backend: "metal" or "cuda".
@@ -311,6 +326,7 @@ def cache_info(*, backend: str = "metal", device: int = 0) -> dict[str, int]:
 
         print(ImageGpu.cache_info(backend="metal"))
         ```
+
     """
     from .ImageGpu import _require
 

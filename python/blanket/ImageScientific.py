@@ -20,7 +20,8 @@ __all__ = ["FitsImageHDU", "fits_hdus", "open_dicom", "open_fits"]
 
 @dataclass(frozen=True, slots=True)
 class FitsImageHDU:
-    """Describe an uncompressed FITS HDU that contains image samples.
+    """
+    Describe an uncompressed FITS HDU that contains image samples.
 
     Attributes:
         index: Absolute zero-based HDU index, including earlier tables
@@ -31,6 +32,7 @@ class FitsImageHDU:
             floating-point samples.
         extname: Extension name from `EXTNAME`, or None if absent.
         extver: Extension version from `EXTVER`, or None if absent.
+
     """
 
     index: int
@@ -41,7 +43,8 @@ class FitsImageHDU:
 
 
 def fits_hdus(fp: FilePath | BinaryIO) -> list[FitsImageHDU]:
-    """List nonempty uncompressed image HDUs in file order.
+    """
+    List nonempty uncompressed image HDUs in file order.
 
     Args:
         fp: FITS filename, path-like object, or binary stream. Seekable
@@ -62,6 +65,7 @@ def fits_hdus(fp: FilePath | BinaryIO) -> list[FitsImageHDU]:
         for hdu in ImageScientific.fits_hdus("observation.fits"):
             print(hdu.index, hdu.extname, hdu.axes)
         ```
+
     """
     return [FitsImageHDU(hdu, tuple(axes), bitpix, name, version) for hdu, axes, bitpix, name, version in _fits_hdus(read_bytes(fp, restore_position=True))]
 
@@ -71,7 +75,8 @@ def _check_fits_size(size: tuple[int, int]) -> None:
 
 
 def open_fits(fp: FilePath | BinaryIO, *, hdu: int = 0, plane: int = 0) -> Image.Image:
-    """Decode one FITS image plane into physical sample values.
+    """
+    Decode one FITS image plane into physical sample values.
 
     Apply `BSCALE` and `BZERO` to stored values and map integer `BLANK`
     samples to NaN. Reverse FITS row order to match the orientation of
@@ -106,6 +111,7 @@ def open_fits(fp: FilePath | BinaryIO, *, hdu: int = 0, plane: int = 0) -> Image
         with ImageScientific.open_fits("observation.fits", hdu=science.index) as image:
             print(image.size, image.mode)
         ```
+
     """
     hdu, plane = index(hdu), index(plane)
     if hdu < 0 or plane < 0:
@@ -118,7 +124,8 @@ def _check_dicom_size(size: tuple[int, int]) -> None:
 
 
 def open_dicom(fp: FilePath | BinaryIO, *, center: float | None = None, width: float | None = None, bit_depth: int = 8) -> Image.Image:
-    """Render a single monochrome DICOM Part 10 frame.
+    """
+    Render a single monochrome DICOM Part 10 frame.
 
     Accept native 8- or 16-bit pixels in Implicit VR Little Endian,
     Explicit VR Little Endian, or Explicit VR Big Endian, and 8-bit
@@ -157,6 +164,7 @@ def open_dicom(fp: FilePath | BinaryIO, *, center: float | None = None, width: f
         with ImageScientific.open_dicom("scan.dcm", center=40, width=400, bit_depth=16) as image:
             image.save("scan.png")
         ```
+
     """
     bit_depth = index(bit_depth)
     if bit_depth not in (8, 16):

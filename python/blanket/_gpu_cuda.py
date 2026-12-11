@@ -66,7 +66,8 @@ def cupy() -> ModuleType:
 
 
 def require(device: int) -> None:
-    """Require compiled CUDA kernels and a usable NVIDIA device.
+    """
+    Require compiled CUDA kernels and a usable NVIDIA device.
 
     Args:
         device: Nonnegative CUDA device index.
@@ -75,6 +76,7 @@ def require(device: int) -> None:
         ValueError: The index is invalid or outside the driver's device count.
         RuntimeError: CUDA support, dependencies, driver initialization, or
             kernel loading is unavailable.
+
     """
     if not hasattr(_blanket, "_gpu_cuda_fatbin"):
         raise RuntimeError("CUDA kernels unavailable; build Blanket with the gpu-cuda feature")
@@ -99,7 +101,8 @@ def require(device: int) -> None:
 
 @lru_cache(maxsize=8)
 def library(device: int) -> Callable[[str], Callable[..., None]]:
-    """Load and cache the extension's precompiled CUDA module on one device.
+    """
+    Load and cache the extension's precompiled CUDA module on one device.
 
     Args:
         device: CUDA device index used for module loading and entry resolution.
@@ -110,6 +113,7 @@ def library(device: int) -> Callable[[str], Callable[..., None]]:
 
     Raises:
         RuntimeError: Driver or GPU architecture compatibility prevents loading.
+
     """
     cp = cupy()
     with cp.cuda.Device(device):
@@ -127,20 +131,23 @@ def library(device: int) -> Callable[[str], Callable[..., None]]:
 
 
 class CudaImage:
-    """Own a CUDA array and retain asynchronous input owners until completion.
+    """
+    Own a CUDA array and retain asynchronous input owners until completion.
 
     The array's device, submission stream, and completion event travel with the
     resource. Consumers order streams through events before reading its pixels.
     """
 
     def __init__(self, array: ndarray, *, owners: tuple[object, ...] = (), completion: cuda.Event | None = None) -> None:
-        """Retain CUDA storage and its completion dependencies.
+        """
+        Retain CUDA storage and its completion dependencies.
 
         Args:
             array: CuPy-compatible GPU array exposing its device identifier.
             owners: Objects that must outlive this resource's pending work.
             completion: Existing CUDA completion event, or None to record one
                 on the current stream of the array's device.
+
         """
         global _PENDING_REGISTERED
         cp = cupy()
@@ -170,7 +177,8 @@ class CudaImage:
             raise RuntimeError(f"CUDA execution failed on device {self.device}: {error}") from error
 
     def download_buffer(self) -> memoryview:
-        """Copy CUDA pixels through pinned host storage and wait for completion.
+        """
+        Copy CUDA pixels through pinned host storage and wait for completion.
 
         Returns:
             A byte view keeping the pinned host storage alive. The current
@@ -178,6 +186,7 @@ class CudaImage:
 
         Raises:
             RuntimeError: Transfer or CUDA execution fails.
+
         """
         import numpy as np
 
@@ -215,11 +224,13 @@ class CudaImage:
                 raise RuntimeError(f"CUDA sample conversion failed on device {self.device}: {error}") from error
 
     def to_torch(self) -> Tensor:
-        """Export the CUDA array as a shared PyTorch tensor through DLPack.
+        """
+        Export the CUDA array as a shared PyTorch tensor through DLPack.
 
         Returns:
             A tensor on the same device, with DLPack-managed storage ownership
             and stream ordering. No CPU pixel transfer is performed.
+
         """
         import torch
         from torch.utils import dlpack
@@ -229,7 +240,8 @@ class CudaImage:
             return dlpack.from_dlpack(self.array)
 
     def run(self, other: CudaImage, parameters: list[int], values: list[float], channels: int, floating: bool, source_float: bool) -> CudaImage:
-        """Submit a validated image operation on the current CUDA stream.
+        """
+        Submit a validated image operation on the current CUDA stream.
 
         Args:
             other: Secondary resource on the same CUDA device.
@@ -247,6 +259,7 @@ class CudaImage:
         Raises:
             ValueError: Inputs use different CUDA devices.
             RuntimeError: Allocation, preparation, or dispatch fails.
+
         """
         from .ImageGpu import _dispatch_threads
 
@@ -300,7 +313,8 @@ class CudaImage:
 
 
 def upload(data: bytes, shape: tuple[int, int, int], floating: bool, device: int) -> CudaImage:
-    """Upload packed CPU samples through pinned memory on the current stream.
+    """
+    Upload packed CPU samples through pinned memory on the current stream.
 
     Args:
         data: Packed uint8 or float32 sample bytes matching shape.
@@ -313,6 +327,7 @@ def upload(data: bytes, shape: tuple[int, int, int], floating: bool, device: int
 
     Raises:
         RuntimeError: CUDA initialization, allocation, or upload fails.
+
     """
     import numpy as np
 
@@ -331,7 +346,8 @@ def upload(data: bytes, shape: tuple[int, int, int], floating: bool, device: int
 
 
 def from_torch(tensor: Tensor, *, copy: bool = False) -> CudaImage:
-    """Import CUDA tensor storage through DLPack without a CPU transfer.
+    """
+    Import CUDA tensor storage through DLPack without a CPU transfer.
 
     Args:
         tensor: Validated CUDA tensor whose storage and device are retained.
@@ -340,6 +356,7 @@ def from_torch(tensor: Tensor, *, copy: bool = False) -> CudaImage:
     Returns:
         A CudaImage recording completion on the current device stream.
         Layout, dtype, mode, and gradient checks belong to ImageGpu.from_torch.
+
     """
     device = tensor.device.index
     require(device)
