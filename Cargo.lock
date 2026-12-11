@@ -673,6 +673,7 @@ version = "0.8.0"
 dependencies = [
  "blanket-codec-common",
  "blanket-codec-heif",
+ "blanket-codec-jpeg",
  "blanket-codec-jxl",
  "blanket-codec-png",
  "blanket-codecs",
@@ -682,6 +683,7 @@ dependencies = [
  "memchr",
  "minicbor",
  "pyo3",
+ "roxmltree",
 ]
 
 [[package]]

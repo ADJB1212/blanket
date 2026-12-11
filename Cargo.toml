@@ -137,9 +137,10 @@ pyo3 = { version = "0.30", features = ["nightly"] }
 png = { version = "0.18", default-features = false, features = ["zlib-rs", "unstable"] }
 turbojpeg = { version = "1", default-features = false, features = ["cmake", "require-simd"] }
 rustc-hash = { version = "2", default-features = false, features = ["std", "nightly"] }
-zerocopy = { version = "0.8", default-features = false, features = ["std", "simd-nightly", "float-nightly"]}
+zerocopy = { version = "0.8", default-features = false, features = ["std", "simd-nightly", "float-nightly"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-memchr = {version = "2", default-features = false, features = ["std", "alloc"] }
+memchr = { version = "2", default-features = false, features = ["std", "alloc"] }
+roxmltree = { version = "0.21", default-features = false, features = ["std", "positions"] }
 
 [patch.crates-io]
 lcms2-sys = { path = "third-party/lcms2-sys" }

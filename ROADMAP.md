@@ -547,7 +547,7 @@ with new processing semantics exposed explicitly.
 - [ ] **Ultra HDR gain maps** — decode an ISO 21496-1 gain map plus its base
       JPEG or HEIF into float HDR, and write a gain-map JPEG from an HDR source
       using the existing tone-mapping operators as the SDR base
-- [ ] **Auxiliary image access** — open HEIF, AVIF, and JPEG MPF depth maps,
+- [x] **Auxiliary image access** — open HEIF, AVIF, and JPEG MPF depth maps,
       gain maps, alpha planes, and stereo pairs as their own images, distinct
       from embedded preview blobs
 - [ ] **Reversible JPEG XL recompression** — transcode a JPEG bitstream to

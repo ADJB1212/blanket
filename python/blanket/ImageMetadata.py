@@ -1,4 +1,4 @@
-"""Metadata editing, retention, physical units, and embedded previews."""
+"""Metadata editing, physical units, previews, and auxiliary images."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO, Literal
 
 from . import Image
-from ._blanket import _container_previews, _get_c2pa, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
+from ._blanket import _container_auxiliary, _container_previews, _get_c2pa, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
 from ._capture import GPS, get_capture_time, get_gps, set_capture_time, set_gps
 from ._exif import exif_source, read_metadata, tiff_header
 from ._ifd import Exif
@@ -31,6 +31,7 @@ from .PngImagePlugin import PngInfo
 
 __all__ = [
     "GPS",
+    "AuxiliaryImage",
     "C2PAAssertion",
     "C2PAManifest",
     "C2PASigner",
@@ -40,6 +41,7 @@ __all__ = [
     "ImageGeometry",
     "MetadataPolicy",
     "Resolution",
+    "get_auxiliary_images",
     "get_c2pa",
     "get_capture_time",
     "get_geometry",
@@ -704,6 +706,44 @@ class EmbeddedPreview:
 
         """
         return Image.open(BytesIO(self.data))
+
+
+@dataclass(frozen=True, slots=True)
+class AuxiliaryImage:
+    """An independently decoded image and its role in the source container.
+
+    `kind` is `alpha`, `depth`, `gain_map`, `stereo_left`, `stereo_right`,
+    `stereo` (JPEG MPF), or `other` for an auxiliary with an unspecified role.
+    `item_id` is the HEIF/AVIF item ID or the one-based JPEG MP entry number.
+    `group_id` associates the left and right members of a HEIF/AVIF stereo pair.
+    """
+
+    kind: str
+    image: Image.Image
+    item_id: int
+    group_id: int | None = None
+
+
+def get_auxiliary_images(fp: _File) -> tuple[AuxiliaryImage, ...]:
+    """Decode auxiliary images from a HEIF, AVIF, or JPEG MPF file.
+
+    Returns independent images at their decoded size and sample depth.
+    HEIF and AVIF return auxiliary items attached to the primary image,
+    its associated tone-map gain image, and explicitly grouped stereo views.
+    JPEG MPF returns secondary pictures and a first image explicitly tagged
+    as stereoscopic, in index order. MP thumbnails are excluded.
+    Other formats and files without auxiliaries return an empty tuple.
+
+    Args:
+        fp: Source path or binary stream. Seekable streams retain their position.
+
+    Raises:
+        OSError: An auxiliary image could not be decoded.
+        ValueError: Referenced container metadata is malformed.
+    """
+    data = read_bytes(fp, restore_position=True)
+    format, _, _, _ = _inspect(data, None)
+    return tuple(AuxiliaryImage(kind, Image.Image(image), item_id, group_id) for kind, item_id, group_id, image in _container_auxiliary(data, format))
 
 
 def get_previews(fp: _File) -> tuple[EmbeddedPreview, ...]:

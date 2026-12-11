@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use blanket_codec_common::{DecodeError, SaveOptions, codec_error, validate_dimensions};
+use blanket_codec_common::{DecodeError, SaveOptions, codec_error, validate_dimensions, validate_frame_budget};
 use blanket_core::parallel::deterministic;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::{PyOSError, PyValueError};
@@ -71,6 +72,56 @@ pub fn previews(data: &[u8]) -> Result<Vec<Image>, DecodeError> {
 }
 
 fn decode_handle(handle: &libheif_rs::ImageHandle) -> Result<Image, DecodeError> {
+    decode_item(handle, "HEIF", color_mode(handle))
+}
+
+fn color_mode(handle: &libheif_rs::ImageHandle) -> PixelMode {
+    if handle.has_alpha_channel() { PixelMode::Rgba } else { PixelMode::Rgb }
+}
+
+pub type AuxiliaryImage = (&'static str, u32, Option<u32>, Image);
+pub type LinkedImage = (&'static str, u32, Option<u32>);
+
+pub fn auxiliary_images(data: &[u8], format: &str, links: Vec<LinkedImage>) -> Result<Vec<AuxiliaryImage>, DecodeError> {
+    use libheif_rs::{AuxiliaryImagesFilter, ColorSpace, HeifContext};
+
+    let _library = &*HEIF_LIBRARY;
+    let mut context = HeifContext::read_from_bytes(data).map_err(DecodeError::with_source)?;
+    if deterministic() {
+        context.set_max_decoding_threads(0);
+    }
+    let primary = context.primary_image_handle().map_err(DecodeError::with_source)?;
+    let mut result = Vec::new();
+    let mut total = 0;
+    let mut seen = HashSet::new();
+    let mut add = |kind, handle: &libheif_rs::ImageHandle, group| -> Result<(), DecodeError> {
+        let id = handle.item_id();
+        if seen.insert((kind, id, group)) {
+            validate_frame_budget(&mut total, handle.width(), handle.height())?;
+            let monochrome = matches!(kind, "alpha" | "depth") || matches!(handle.preferred_decoding_colorspace(), Ok(ColorSpace::Monochrome));
+            let mode = if monochrome { PixelMode::L } else { color_mode(handle) };
+            let image = decode_item(handle, format, mode).map_err(|err| err.with_context(format!("auxiliary item {id}")))?;
+            result.push((kind, id, group, image));
+        }
+        Ok(())
+    };
+    for handle in primary.auxiliary_images(AuxiliaryImagesFilter::new()) {
+        let kind = match handle.auxiliary_type().map_err(DecodeError::with_source)?.as_str() {
+            "urn:mpeg:avc:2015:auxid:1" | "urn:mpeg:hevc:2015:auxid:1" | "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" => "alpha",
+            "urn:mpeg:hevc:2015:auxid:2" | "urn:mpeg:mpegB:cicp:systems:auxiliary:depth" => "depth",
+            "urn:com:apple:photo:2020:aux:hdrgainmap" | "urn:com:photo:aux:hdrgainmap" => "gain_map",
+            _ => "other",
+        };
+        add(kind, &handle, None)?;
+    }
+    for (kind, id, group) in links {
+        let handle = context.image_handle(id).map_err(DecodeError::with_source)?;
+        add(kind, &handle, group)?;
+    }
+    Ok(result)
+}
+
+fn decode_item(handle: &libheif_rs::ImageHandle, format: &str, mode: PixelMode) -> Result<Image, DecodeError> {
     use libheif_rs::{ColorSpace, DecodingOptions, RgbChroma};
     let lib = &*HEIF_LIBRARY;
     validate_dimensions(handle.width(), handle.height())?;
@@ -78,12 +129,13 @@ fn decode_handle(handle: &libheif_rs::ImageHandle) -> Result<Image, DecodeError>
     if !matches!(depth, 8 | 10 | 12 | 16) {
         return Err(format!("unsupported HEIF bit depth: {depth}").into());
     }
-    let alpha = handle.has_alpha_channel();
-    let chroma = match (depth > 8, alpha) {
-        (false, false) => RgbChroma::Rgb,
-        (false, true) => RgbChroma::Rgba,
-        (true, false) => RgbChroma::HdrRgbLe,
-        (true, true) => RgbChroma::HdrRgbaLe,
+    let color_space = match (depth > 8, mode) {
+        (_, PixelMode::L) => ColorSpace::Monochrome,
+        (false, PixelMode::Rgb) => ColorSpace::Rgb(RgbChroma::Rgb),
+        (false, PixelMode::Rgba) => ColorSpace::Rgb(RgbChroma::Rgba),
+        (true, PixelMode::Rgb) => ColorSpace::Rgb(RgbChroma::HdrRgbLe),
+        (true, PixelMode::Rgba) => ColorSpace::Rgb(RgbChroma::HdrRgbaLe),
+        _ => unreachable!("HEIF output mode"),
     };
     let mut options = DecodingOptions::new().ok_or("cannot allocate HEIF decoding options")?;
     // The context's tile-thread limit does not enable HEVC codec workers.
@@ -94,10 +146,10 @@ fn decode_handle(handle: &libheif_rs::ImageHandle) -> Result<Image, DecodeError>
         1
     };
     options.set_num_codec_threads(threads as u32);
-    let decoded = lib.decode(handle, ColorSpace::Rgb(chroma), Some(options)).map_err(DecodeError::with_source)?;
+    let decoded = lib.decode(handle, color_space, Some(options)).map_err(DecodeError::with_source)?;
     validate_dimensions(decoded.width(), decoded.height())?;
-    let mode = if alpha { PixelMode::Rgba } else { PixelMode::Rgb };
-    let plane = decoded.planes().interleaved.ok_or("missing HEIF pixel plane")?;
+    let planes = decoded.planes();
+    let plane = if mode == PixelMode::L { planes.y } else { planes.interleaved }.ok_or("missing HEIF pixel plane")?;
     let row = decoded.width() as usize * mode.channels() * if depth > 8 { 2 } else { 1 };
     if row > plane.stride || plane.stride == 0 {
         return Err("invalid HEIF row stride".into());
@@ -110,10 +162,15 @@ fn decode_handle(handle: &libheif_rs::ImageHandle) -> Result<Image, DecodeError>
             pixels.extend_from_slice(&source[..row]);
         }
     }
+    if mode == PixelMode::L && depth > 8 && cfg!(target_endian = "big") {
+        for sample in pixels.as_chunks_mut::<2>().0 {
+            sample.reverse();
+        }
+    }
     if depth == 8 {
-        Image::from_pixels(decoded.width(), decoded.height(), mode, pixels, Some("HEIF".into()))
+        Image::from_pixels(decoded.width(), decoded.height(), mode, pixels, Some(format.into()))
     } else {
-        Image::from_sample_bytes(decoded.width(), decoded.height(), mode, pixels, depth, Some("HEIF".into()))
+        Image::from_sample_bytes(decoded.width(), decoded.height(), mode, pixels, depth, Some(format.into()))
     }
     .map_err(DecodeError::with_source)
 }
