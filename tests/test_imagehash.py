@@ -152,6 +152,14 @@ def test_nearest_neighbors_are_ranked_stably_and_keep_duplicates(hash_size: int)
     assert ImageHash.nearest_neighbors(query, [], 1) == []
 
 
+@pytest.mark.parametrize("count", [255, 256, 257, 2048])
+@pytest.mark.parametrize("radius", [0, 17, 64])
+def test_word_search_orders_distances_and_ties(count, radius):
+    values = [(1 << (i * 19 % 65)) - 1 for i in range(count)]
+    expected = sorted(((i, value.bit_count()) for i, value in enumerate(values) if value.bit_count() <= radius), key=lambda item: item[1])
+    assert ImageHash.nearest_neighbors(ImageHash.ImageHash(0), map(ImageHash.ImageHash, values), radius) == expected
+
+
 def test_search_preserves_full_word_values_and_byte_order():
     values = [0, 1 << 63, 1, (1 << 64) - 1, 1 << 63]
     hashes = [ImageHash.ImageHash(value) for value in values]

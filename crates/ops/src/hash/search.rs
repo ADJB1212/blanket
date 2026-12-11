@@ -50,12 +50,33 @@ fn distance_within<const EARLY_EXIT: bool>(left: &[u8], right: &[u8], limit: usi
 pub(super) fn hash_nearest_neighbors(py: Python<'_>, query: &[u8], packed: &[u8], max_distance: usize) -> PyResult<Vec<(usize, usize)>> {
     let hashes = hash_chunks(packed, query.len())?;
     Ok(py.detach(|| {
-        if use_early_exit(query.len(), max_distance) {
+        if query.len() == 8 && hashes.len() >= 256 {
+            let word = u64::from_ne_bytes(query.try_into().unwrap());
+            nearest_words(word, packed.as_chunks::<8>().0, max_distance)
+        } else if use_early_exit(query.len(), max_distance) {
             nearest_neighbors::<true>(query, hashes, max_distance)
         } else {
             nearest_neighbors::<false>(query, hashes, max_distance)
         }
     }))
+}
+
+fn nearest_words(query: u64, hashes: &[[u8; 8]], max_distance: usize) -> Vec<(usize, usize)> {
+    // Appending positions in input order also resolves every distance tie.
+    let mut buckets: [Vec<usize>; 65] = std::array::from_fn(|_| Vec::new());
+    let mut count = 0;
+    for (position, &hash) in hashes.iter().enumerate() {
+        let distance = (query ^ u64::from_ne_bytes(hash)).count_ones() as usize;
+        if distance <= max_distance {
+            buckets[distance].push(position);
+            count += 1;
+        }
+    }
+    let mut matches = Vec::with_capacity(count);
+    for (distance, bucket) in buckets.into_iter().enumerate() {
+        matches.extend(bucket.into_iter().map(|position| (position, distance)));
+    }
+    matches
 }
 
 fn nearest_neighbors<const EARLY_EXIT: bool>(query: &[u8], hashes: ChunksExact<'_, u8>, max_distance: usize) -> Vec<(usize, usize)> {
