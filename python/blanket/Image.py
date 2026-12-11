@@ -77,6 +77,7 @@ from ._blanket import (
     image_putalpha_constant,
     image_tobytes,
     ops_affine,
+    ops_apply_tone_table,
     ops_canvas,
     ops_color_composite,
     ops_color_resize,
@@ -2811,11 +2812,12 @@ class Image:
             values = [lut(i) for i in range(256)]
             expected = 256
         else:
-            values = list(lut)
+            values = bytes(lut) if type(lut) is bytes or type(lut) is bytearray else list(lut)
             expected = 256 * len(self.getbands())
         if len(values) != expected:
             raise ValueError("wrong number of lut entries")
-        native, key = ops_point(self._native, values, self._lut_transparency())
+        operation = ops_apply_tone_table if isinstance(values, bytes) else ops_point
+        native, key = operation(self._native, values, self._lut_transparency())
         result = Image(native)
         result.info.update(self._metadata_info())
         result._set_lut_transparency(key)

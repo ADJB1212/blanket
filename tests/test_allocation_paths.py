@@ -27,6 +27,24 @@ def test_native_operations_do_not_construct_pixel_access(monkeypatch):
         image.getchannel("R")
 
 
+@pytest.mark.parametrize("storage", [bytes, bytearray])
+@pytest.mark.parametrize("mode", ["1", "L", "P", "LA", "RGB", "RGBA"])
+def test_point_byte_tables_use_bulk_transfer(mode, storage, monkeypatch):
+    image = Image.new(mode, (17, 2))
+    if mode in ("L", "RGB"):
+        image.info["transparency"] = 7 if mode == "L" else (7, 3, 5)
+    table = storage((v + c * 19) % 256 for c in range(len(image.getbands())) for v in range(256))
+    expected = image.point(list(table))
+
+    def no_conversion(*args):
+        pytest.fail("converted each byte to a Python number")
+
+    monkeypatch.setattr(Image, "ops_point", no_conversion)
+    assert image.point(table) == expected
+    with pytest.raises(ValueError, match="wrong number"):
+        image.point(table[:-1])
+
+
 @pytest.mark.parametrize("mode", ["LA", "RGB", "RGBA", "CMYK"])
 @pytest.mark.parametrize("count", [0, 17, 131073])
 @pytest.mark.parametrize("mask,xor", [(255, 0), (255, 255), (240, 0), (0, 137), (15, 128)])
