@@ -293,6 +293,12 @@ def test_group_hashes_full_radius_still_validates_input():
         ImageHash.group_hashes([*hashes, ImageHash.ImageHash(0, 9)], 1 << 100)
 
 
+@pytest.mark.parametrize("radius", [1, 4])
+def test_shared_hash_prefix_with_one_outlier(radius):
+    values = [i << 32 for i in range(512)] + [(1 << 64) - 1, 0, 1 << 63]
+    assert ImageHash.group_hashes(map(ImageHash.ImageHash, values), radius) == [[*range(512), 513, 514], [512]]
+
+
 @pytest.mark.parametrize("size", [9, 64])
 def test_wide_hash_radius_scans_keep_word_and_tail_matches(size: int) -> None:
     high_bit = 1 << (size**2 - 1)

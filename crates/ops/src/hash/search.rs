@@ -139,11 +139,6 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
     // bit ranges unchanged. Shortening a range only adds candidates.
     let parts = radius + 1;
     let bits = (width / parts).min(words.len().ilog2() as usize).min(16);
-    if bits < 5 {
-        // Very short keys cause more work than a contiguous word scan.
-        connect((0..words.len()).rev().collect(), groups, |a, b| Ok::<_, Infallible>((words[a] ^ words[b]).count_ones() as usize <= radius)).unwrap();
-        return;
-    }
     // Dropping constant bits preserves distances and avoids empty partitions.
     if width < 64 {
         for word in words.iter_mut() {
@@ -159,6 +154,28 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
     let buckets = 1 << bits;
     let bucket = |word: u64, part: usize| (word >> (part * width / parts)) as usize & (buckets - 1);
     let end = words.len();
+    // Count potential pairs before allocating links. A few outliers can make
+    // a nearly constant range look useful while leaving most keys identical.
+    let budget = end.saturating_mul(if radius == 1 { 64 } else { end / 8 });
+    let mut pairs = 0_usize;
+    let mut counts = vec![0_usize; buckets];
+    for part in 0..parts {
+        counts.fill(0);
+        for &word in words.iter() {
+            let count = &mut counts[bucket(word, part)];
+            pairs = pairs.saturating_add(*count);
+            *count += 1;
+        }
+        if pairs > budget {
+            if radius == 1 {
+                connect_single_bit(words, groups);
+            } else {
+                connect((0..end).rev().collect(), groups, |a, b| Ok::<_, Infallible>((words[a] ^ words[b]).count_ones() as usize <= radius)).unwrap();
+            }
+            return;
+        }
+    }
+
     // Each partition stores the next indices followed by the bucket heads.
     let mut links = vec![end; (end + buckets) * parts];
     for (part, chain) in links.chunks_exact_mut(end + buckets).enumerate() {
@@ -189,6 +206,26 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
                     }
                     // Unlink assigned entries, including matches from other ranges.
                     chain[link] = chain[candidate];
+                }
+            }
+        }
+    }
+}
+
+fn connect_single_bit(words: &[u64], groups: &mut [usize]) {
+    let mut remaining: FxHashMap<_, _> = words.iter().copied().zip(0..).collect();
+    let mut frontier = Vec::new();
+    for (seed, &word) in words.iter().enumerate() {
+        if remaining.remove(&word).is_none() {
+            continue;
+        }
+        frontier.push(word);
+        while let Some(current) = frontier.pop() {
+            for bit in 0..64 {
+                let neighbor = current ^ (1 << bit);
+                if let Some(index) = remaining.remove(&neighbor) {
+                    groups[index] = seed;
+                    frontier.push(neighbor);
                 }
             }
         }
