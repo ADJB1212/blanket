@@ -532,6 +532,8 @@ class ImageTransformHandler:
 
 def _pixel_coordinates(xy: Sequence[float | SupportsIndex]) -> tuple[int, int]:
     """Validate getpixel coordinates and truncate floating-point components."""
+    if type(xy) is tuple and len(xy) == 2 and type(xy[0]) is int and type(xy[1]) is int:
+        return cast("tuple[int, int]", xy)
     if not isinstance(xy, (tuple, list)):
         raise TypeError("argument must be a sequence")
     if len(xy) != 2:
@@ -1854,7 +1856,7 @@ class Image:
         """
         if isinstance(xy, (tuple, list)) and len(xy) == 2 and isinstance(xy[0], int) and isinstance(xy[1], int):
             # Native access already validates the image and coordinates.
-            return self._native.getpixel((xy[0], xy[1]))
+            return self._native.getpixel(xy if type(xy) is tuple else (xy[0], xy[1]))
         self.load()
         return self._native.getpixel(_pixel_coordinates(xy))
 
