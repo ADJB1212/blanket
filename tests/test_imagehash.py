@@ -269,11 +269,13 @@ def test_group_hashes_large_radius_one_search() -> None:
 
 
 @pytest.mark.parametrize("radius", [1, 2, 3, 4, 5, 6, 7, 8])
-def test_group_word_index_matches_exhaustive_components(radius):
+@pytest.mark.parametrize("mask_bits", [(1 << 64) - 1, 0x5555555555555555, 0xFFFFFFFF00000000])
+def test_group_word_index_matches_exhaustive_components(radius, mask_bits):
     values = [int(v) for v in np.random.default_rng(77).bit_generator.random_raw(300)]
     mask = (1 << radius) - 1
     values += [values[4], values[0] ^ mask, values[0] ^ mask ^ (mask << 32), values[3] ^ (mask << (64 - radius))]
     values += list(range(65))
+    values = [value & mask_bits for value in values]
     groups = list(range(len(values)))
     for i, value in enumerate(values):
         for j in range(i):

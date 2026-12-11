@@ -115,8 +115,8 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
     let mut group_by_hash: Vec<_> = (0..unique.len()).collect();
     drop(indices);
     if (1..=8).contains(&max_distance) && unique.len() >= 256 && unique[0].len() == 8 {
-        let words: Vec<_> = unique.iter().map(|&bytes| u64::from_ne_bytes(bytes.try_into().unwrap())).collect();
-        connect_words(&words, &mut group_by_hash, max_distance);
+        let mut words: Vec<_> = unique.iter().map(|&bytes| u64::from_ne_bytes(bytes.try_into().unwrap())).collect();
+        connect_words(&mut words, &mut group_by_hash, max_distance);
     } else if max_distance > 0 && !unique.is_empty() {
         if use_early_exit(unique[0].len(), max_distance) {
             connect_hashes::<true>(&unique, &mut group_by_hash, max_distance);
@@ -128,13 +128,36 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
     collect_groups(&group_by_hash, input_indices.into_iter())
 }
 
-fn connect_words(words: &[u64], groups: &mut [usize], radius: usize) {
+fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
+    let varying = words.iter().fold(0, |mask, &word| mask | (word ^ words[0]));
+    let width = varying.count_ones() as usize;
+    if width <= radius {
+        groups.fill(0);
+        return;
+    }
     // At most radius differences leave at least one of radius + 1 disjoint
     // bit ranges unchanged. Shortening a range only adds candidates.
     let parts = radius + 1;
-    let bits = (64 / parts).min(words.len().ilog2() as usize).min(16);
+    let bits = (width / parts).min(words.len().ilog2() as usize).min(16);
+    if bits < 5 {
+        // Very short keys cause more work than a contiguous word scan.
+        connect((0..words.len()).rev().collect(), groups, |a, b| Ok::<_, Infallible>((words[a] ^ words[b]).count_ones() as usize <= radius)).unwrap();
+        return;
+    }
+    // Dropping constant bits preserves distances and avoids empty partitions.
+    if width < 64 {
+        for word in words.iter_mut() {
+            let mut mask = varying;
+            let mut packed = 0;
+            for i in 0..width {
+                packed |= ((*word >> mask.trailing_zeros()) & 1) << i;
+                mask &= mask - 1;
+            }
+            *word = packed;
+        }
+    }
     let buckets = 1 << bits;
-    let bucket = |word: u64, part: usize| (word >> (part * 64 / parts)) as usize & (buckets - 1);
+    let bucket = |word: u64, part: usize| (word >> (part * width / parts)) as usize & (buckets - 1);
     let end = words.len();
     // Each partition stores the next indices followed by the bucket heads.
     let mut links = vec![end; (end + buckets) * parts];
