@@ -1019,6 +1019,15 @@ class Image:
         self._sync_palette()
         return PixelAccess(native)
 
+    def _ensure_loaded(self) -> None:
+        """Prepare pixels for an operation without allocating a PixelAccess."""
+        if type(self) is not Image:
+            # Mapped images and custom loaders control when pixels are read.
+            self.load()
+            return
+        self._native.load()
+        self._sync_palette()
+
     @property
     def __array_interface__(self) -> dict[str, object]:
         """
@@ -1084,7 +1093,7 @@ class Image:
                     ```
 
         """
-        self.load()
+        self._ensure_loaded()
         return image_buffer_view(self._native)
 
     def array_view(self) -> np.ndarray:
@@ -1153,7 +1162,7 @@ class Image:
         """
         if not isinstance(copy, bool):
             raise TypeError("copy must be a boolean")
-        self.load()
+        self._ensure_loaded()
         return image_capsule(self._native, copy)
 
     @property
@@ -1175,7 +1184,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         return self._native
 
     def getim(self) -> _Image:
@@ -1325,7 +1334,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         display = self if self.mode in ("1", "L", "LA", "P", "PA", "RGB", "RGBA") else self.convert("RGB")
         with ExitStack() as cleanup:
             with tempfile.NamedTemporaryFile(prefix="blanket-", suffix=".png", delete=False) as stream:
@@ -1857,7 +1866,7 @@ class Image:
         if isinstance(xy, (tuple, list)) and len(xy) == 2 and isinstance(xy[0], int) and isinstance(xy[1], int):
             # Native access already validates the image and coordinates.
             return self._native.getpixel(xy if type(xy) is tuple else (xy[0], xy[1]))
-        self.load()
+        self._ensure_loaded()
         return self._native.getpixel(_pixel_coordinates(xy))
 
     def getpalette(self, rawmode: str | None = "RGB") -> list[int] | None:
@@ -1882,7 +1891,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if self.palette is None:
             return None
         mode = self.palette.mode if rawmode is None else rawmode
@@ -1918,7 +1927,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if self.mode not in ("L", "P"):
             raise ValueError("illegal image mode")
         positions = [index(value) for value in dest_map]
@@ -1998,7 +2007,7 @@ class Image:
         """
         if band is None:
             return self._native.getdata()
-        self.load()
+        self._ensure_loaded()
         band = index(band)
         if not 0 <= band < len(self.getbands()):
             raise ValueError("band index out of range")
@@ -2028,7 +2037,7 @@ class Image:
         """
         if band is None:
             return self._native.get_flattened_data()
-        self.load()
+        self._ensure_loaded()
         band = index(band)
         if not 0 <= band < len(self.getbands()):
             raise ValueError("band index out of range")
@@ -2099,7 +2108,7 @@ class Image:
         """
         from .ImagePalette import ImagePalette
 
-        self.load()
+        self._ensure_loaded()
         if self.mode not in ("L", "P", "PA"):
             raise ValueError("illegal image mode")
         palette = data.copy() if isinstance(data, ImagePalette) else ImagePalette(rawmode, bytes(data))
@@ -2139,7 +2148,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         indexed_alpha = self.mode == "P" and self.has_transparency_data
         rgba = self.mode == "RGBA" or indexed_alpha
         method = (Quantize.FASTOCTREE if rgba else Quantize.MEDIANCUT) if method is None else index(method)
@@ -2243,7 +2252,7 @@ class Image:
         """
         import numpy as np
 
-        self.load()
+        self._ensure_loaded()
         data = tensor_export(self._native, layout, normalize, mean, std, dtype)
         return np.frombuffer(data, dtype=dtype).reshape(self._tensor_shape(layout))
 
@@ -2278,7 +2287,7 @@ class Image:
         """
         import torch
 
-        self.load()
+        self._ensure_loaded()
         data = tensor_export(self._native, layout, normalize, mean, std)
         shape = self._tensor_shape(layout)
         if not data:
@@ -2315,7 +2324,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         replacement = frombytes(self.mode, self.size, data, decoder_name, *args, bit_depth=self.bit_depth)
         self._sync_palette()
         if self.readonly:
@@ -2347,7 +2356,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if self.mode != "1":
             raise ValueError("not a bitmap")
         name.encode("ascii")
@@ -2374,7 +2383,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         result = Image(ops_spread(self._native, index(distance)))
         result.info.update(self._metadata_info())
         return result
@@ -2404,7 +2413,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         operation = filter() if callable(filter) else filter
         apply_filter = getattr(operation, "filter", None)
         if not callable(apply_filter):
@@ -2659,7 +2668,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         channel = self._channel_index(channel)
         if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
             return self.copy()
@@ -2704,7 +2713,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if mask is not None:
             mask.load()
             if self.mode in ("I", "F"):
@@ -2789,7 +2798,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if mode is not None and mode != self.mode:
             raise ValueError("point mode conversion is not supported")
         if self.mode == "F":
@@ -2885,7 +2894,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         factor = factor if isinstance(factor, (list, tuple)) else (factor, factor)
         factors = tuple(index(value) for value in factor)
         if len(factors) != 2:
@@ -2933,7 +2942,7 @@ class Image:
             ```
 
         """
-        self.load()
+        self._ensure_loaded()
         if mask is not None:
             mask.load()
         return ops_entropy(self._native, None if mask is None else mask._native, extrema)
@@ -2963,7 +2972,7 @@ class Image:
         method = index(method)
         if method not in range(7):
             raise ValueError("No such transpose operation")
-        self.load()
+        self._ensure_loaded()
         result = Image(ops_transpose(self._native, (2, 4, 8, 3, 6, 5, 7)[method]))
         result.info.update(self._metadata_info())
         return result
@@ -3021,7 +3030,7 @@ class Image:
         size = (dimensions[0], dimensions[1])
         if min(size) < 0:
             raise ValueError("width and height must be >= 0")
-        self.load()
+        self._ensure_loaded()
         color = list(struct.pack("<f", 0.0 if fillcolor is None else float(cast("FloatInput", fillcolor)))) if self.mode == "F" else color_pixel(fillcolor, self.mode)
 
         def coordinates(values: Sequence[object], count: int) -> tuple[float, ...]:
@@ -3079,14 +3088,14 @@ class Image:
 
         """
         if box is None:
-            self.load()
+            self._ensure_loaded()
             native = ops_transpose(self._native, 1)
         else:
             if box[2] < box[0]:
                 raise ValueError("Coordinate 'right' is less than 'left'")
             if box[3] < box[1]:
                 raise ValueError("Coordinate 'lower' is less than 'upper'")
-            self.load()
+            self._ensure_loaded()
             left, upper, right, lower = box
             if type(left) is not int or type(upper) is not int or type(right) is not int or type(lower) is not int:
                 left, upper, right, lower = round(left), round(upper), round(right), round(lower)
@@ -3170,7 +3179,7 @@ class Image:
             raise ValueError("box can't exceed original image size")
         if transfer not in ("srgb", "linear"):
             raise ValueError("transfer must be 'srgb' or 'linear'")
-        self.load()
+        self._ensure_loaded()
         with progress_display(progress, show_progress=show_progress, description="Resizing") as report:
             source = self if report is None else self.copy()
             native = source._native
@@ -3248,7 +3257,7 @@ class Image:
             raise TypeError("premultiply_alpha must be a boolean")
         if isinstance(fillcolor, (str, bytes, bytearray)):
             raise TypeError("fillcolor must be a number or sequence of numbers")
-        self.load()
+        self._ensure_loaded()
         coordinates.load()
         channels = len(self.getbands())
         fill = [float(fillcolor)] * channels if isinstance(fillcolor, (int, float)) else [float(value) for value in fillcolor]
@@ -3520,7 +3529,7 @@ class Image:
             raise TypeError("size must contain two integers")
         if min(dimensions) <= 0:
             raise ValueError("height and width must be > 0")
-        self.load()
+        self._ensure_loaded()
         with progress_display(progress, show_progress=show_progress, description="Seam carving") as report:
             source = self if report is None else self.copy()
             result = Image(ops_seam_carve(source._native, (dimensions[0], dimensions[1]), report))
@@ -3562,7 +3571,7 @@ class Image:
         angle %= 360.0
         if not math.isfinite(angle):
             raise ValueError("angle must be finite")
-        self.load()
+        self._ensure_loaded()
         orientation = None
         if not (center or translate):
             if angle in (0, 180):

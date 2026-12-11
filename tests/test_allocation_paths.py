@@ -9,6 +9,20 @@ from blanket import Image, ImageDraw, ImageHash, ImageOps, ImageStat, _blanket
 from blanket._sequence import _png_regions
 
 
+def test_native_operations_do_not_construct_pixel_access(monkeypatch):
+    image = Image.new("RGB", (3, 2), (17, 31, 89))
+
+    def no_access(*args, **kwargs):
+        pytest.fail("operation constructed a pixel accessor")
+
+    monkeypatch.setattr(Image, "PixelAccess", no_access)
+    assert image.getdata(1) == [31] * 6
+    assert image.transpose(0).getchannel("R").histogram()[17] == 6
+    image.close()
+    with pytest.raises(ValueError, match="closed"):
+        image.getchannel("R")
+
+
 @pytest.mark.parametrize("mode", ["LA", "RGB", "RGBA", "CMYK"])
 @pytest.mark.parametrize("count", [0, 17, 131073])
 @pytest.mark.parametrize("mask,xor", [(255, 0), (255, 255), (240, 0), (0, 137), (15, 128)])
