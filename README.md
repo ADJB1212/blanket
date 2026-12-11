@@ -90,9 +90,10 @@ runtime is missing. See setup and diagnostics in the
   has a length. The encoded video's `write()` method also accepts
   `show_progress=True`. Pass `progress=callback` to
   receive checkpoints and return `False` to cancel. Source builds look up
-  x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 via pkg-config. If libvvenc 1.14.0
-  is unavailable, the build fetches it with Git and compiles it with CMake and a
-  C++ compiler.
+  x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 or newer via pkg-config. If
+  libvvenc or libaom is unavailable, the build fetches the pinned version with
+  Git and compiles it with CMake and a C/C++ toolchain. The libaom source build
+  also requires Perl and, on x86, NASM or Yasm.
 - **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
   Blanket images in display order, or load the video with
   `video = Video.decode("clip.mp4")` and access an image with `video.frames[0]`.
