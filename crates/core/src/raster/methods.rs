@@ -11,7 +11,7 @@ use super::pixels::{
     byte_pixel_data, float_value, integer_bytes, integer_value, packed_pixel_data, parse_pixel, pixel_sequence, put_pixels, put_sample_pixel,
     wide_pixel_data,
 };
-use super::queries::{bounding_box_l, bounding_box_packed, count_colors, count_colors_map, extrema, integer_extrema, sample_extrema};
+use super::queries::{bounding_box_packed, count_colors, count_colors_map, extrema, integer_extrema, sample_extrema};
 use super::validation::expected_len;
 use super::{Image, PixelMode};
 
@@ -522,43 +522,26 @@ impl Image {
                     self.mode,
                     PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::RgbaF | PixelMode::La | PixelMode::PremulLa | PixelMode::Pa
                 );
-            if sample_bytes == 1 {
-                let width = self.width as usize;
-                let bounds = match channels {
-                    1 => bounding_box_l(pixels, width),
-                    2 => bounding_box_packed::<2>(pixels, width, alpha),
-                    3 => bounding_box_packed::<3>(pixels, width, false),
-                    4 => bounding_box_packed::<4>(pixels, width, alpha),
-                    _ => unreachable!(),
-                };
-                return bounds.map(|(left, top, right, bottom)| (left as u32, top as u32, right as u32, bottom as u32));
-            }
-            let row_bytes = self.width as usize * stride;
-            let occupied = |pixel: &[u8]| {
-                let values = if alpha { &pixel[(channels - 1) * sample_bytes..] } else { pixel };
-                if matches!(self.mode, PixelMode::RgbF | PixelMode::RgbaF) {
-                    values.as_chunks::<4>().0.iter().any(|bytes| float_value(bytes) != 0.0)
-                } else {
-                    values.iter().any(|&v| v != 0)
-                }
+            let width = self.width as usize;
+            // Float color compares numerically, so both signs of zero are empty.
+            // Scalar F retains its existing bitwise check.
+            let float_mask = [255, 255, 255, 127];
+            let bounds = match (stride, alpha) {
+                (1, _) => bounding_box_packed(pixels, width, [255]),
+                (2, true) => bounding_box_packed(pixels, width, [0, 255]),
+                (2, false) => bounding_box_packed(pixels, width, [255; 2]),
+                (3, _) => bounding_box_packed(pixels, width, [255; 3]),
+                (4, true) => bounding_box_packed(pixels, width, [0, 0, 0, 255]),
+                (4, false) => bounding_box_packed(pixels, width, [255; 4]),
+                (6, _) => bounding_box_packed(pixels, width, [255; 6]),
+                (8, true) => bounding_box_packed(pixels, width, [0, 0, 0, 0, 0, 0, 255, 255]),
+                (8, false) => bounding_box_packed(pixels, width, [255; 8]),
+                (12, _) => bounding_box_packed::<12>(pixels, width, std::array::from_fn(|i| float_mask[i % 4])),
+                (16, true) => bounding_box_packed(pixels, width, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 127]),
+                (16, false) => bounding_box_packed::<16>(pixels, width, std::array::from_fn(|i| float_mask[i % 4])),
+                _ => unreachable!("validated pixel stride"),
             };
-            let mut rows = pixels.chunks_exact(row_bytes);
-            let top = rows.position(|row| row.chunks_exact(stride).any(occupied))?;
-            let bottom = pixels.chunks_exact(row_bytes).rposition(|row| row.chunks_exact(stride).any(occupied)).unwrap();
-            let mut left = self.width as usize;
-            let mut right = 0;
-            for row in pixels[top * row_bytes..(bottom + 1) * row_bytes].chunks_exact(row_bytes) {
-                if let Some(x) = row[..left * stride].chunks_exact(stride).position(occupied) {
-                    left = x;
-                }
-                if let Some(x) = row[right * stride..].chunks_exact(stride).rposition(occupied) {
-                    right += x + 1;
-                }
-                if left == 0 && right == self.width as usize {
-                    break;
-                }
-            }
-            Some((left as u32, top as u32, right as u32, bottom as u32 + 1))
+            bounds.map(|(left, top, right, bottom)| (left as u32, top as u32, right as u32, bottom as u32))
         }))
     }
 

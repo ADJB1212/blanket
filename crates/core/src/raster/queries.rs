@@ -5,16 +5,13 @@ const COLOR_TABLE_SIZE: usize = 1 << COLOR_TABLE_BITS;
 
 pub(super) type ColorCounts = [(u64, usize, usize); COLOR_TABLE_SIZE];
 
-pub(super) fn bounding_box_l(pixels: &[u8], width: usize) -> Option<(usize, usize, usize, usize)> {
-    bounding_box_packed::<1>(pixels, width, false)
-}
+pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, mask: [u8; C]) -> Option<(usize, usize, usize, usize)> {
+    use crate::pixels::Bytes;
 
-pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, alpha: bool) -> Option<(usize, usize, usize, usize)> {
     let pixels = pixels.as_chunks::<C>().0;
     let rows = pixels.chunks_exact(width);
-    let occupied = |pixel: &[u8; C]| {
-        if alpha { pixel[C - 1] != 0 } else { *pixel != [0; C] }
-    };
+    let occupied = |pixel: &[u8; C]| pixel.iter().zip(mask).any(|(&v, bits)| v & bits != 0);
+    let masks: [Bytes; C] = std::array::from_fn(|i| Bytes::from_array(std::array::from_fn(|j| mask[(16 * i + j) % C])));
     let edge = |row: &[[u8; C]], reverse: bool| {
         use std::simd::cmp::SimdPartialEq;
 
@@ -26,12 +23,9 @@ pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, a
         }
         let (blocks, tail) = row.as_chunks::<16>();
         let block_occupied = |block: &[[u8; C]; 16]| {
-            let bytes = block.as_flattened();
-            if alpha {
-                crate::pixels::load::<C>(bytes)[C - 1].simd_ne(crate::pixels::Bytes::splat(0)).any()
-            } else {
-                bytes.as_chunks::<16>().0.iter().any(|&chunk| crate::pixels::Bytes::from_array(chunk).simd_ne(crate::pixels::Bytes::splat(0)).any())
-            }
+            let chunks = block.as_flattened().as_chunks::<16>().0;
+            let bits = chunks.iter().zip(&masks).fold(Bytes::splat(0), |acc, (&chunk, &mask)| acc | (Bytes::from_array(chunk) & mask));
+            bits.simd_ne(Bytes::splat(0)).any()
         };
         let offset = blocks.len() * 16;
         if reverse {

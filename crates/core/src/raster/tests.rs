@@ -4,6 +4,38 @@ use super::packing::lab_raw_bytes_mut;
 use super::queries::{extrema, sample_extrema};
 
 #[test]
+fn masked_bounds_match_scalar_for_unaligned_rows_and_tails() {
+    fn check<const C: usize>(mask: [u8; C]) {
+        for width in [1, 15, 16, 17, 31, 32, 33, 65] {
+            for offset in 0..4 {
+                let len = 5 * width * C;
+                let mut storage = vec![255; offset + len + 4];
+                let data = &mut storage[offset..offset + len];
+                for (i, byte) in data.iter_mut().enumerate() {
+                    *byte = !mask[i % C];
+                }
+                assert_eq!(super::queries::bounding_box_packed(data, width, mask), None);
+                for x in 0..width {
+                    let a = 2 * width + x;
+                    let b = 4 * width - 1 - x;
+                    data[a * C + C - 1] = 1;
+                    data[b * C + C - 1] = 1;
+                    let other = width - 1 - x;
+                    assert_eq!(super::queries::bounding_box_packed(data, width, mask), Some((x.min(other), 2, x.max(other) + 1, 4)));
+                    data[a * C + C - 1] = 0;
+                    data[b * C + C - 1] = 0;
+                }
+            }
+        }
+    }
+    check([255; 2]);
+    check([255; 6]);
+    check([0, 0, 0, 0, 0, 0, 255, 255]);
+    check::<12>(std::array::from_fn(|i| if i % 4 == 3 { 127 } else { 255 }));
+    check([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 127]);
+}
+
+#[test]
 fn sample_extrema_match_scalar_across_unaligned_vectors_and_tails() {
     fn check<const C: usize>() {
         for count in [0, 1, 15, 16, 17, 255, 256, 257, 1025] {

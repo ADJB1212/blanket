@@ -18,6 +18,18 @@ def test_grayscale_snapshots_return_all_byte_values():
     assert image.get_flattened_data() == tuple(raw)
 
 
+@pytest.mark.parametrize("mode", ["RGB;F", "RGBA;F"])
+def test_float_color_bounds_ignore_signed_zero_and_include_nan(mode):
+    image = Image.new(mode, (65, 3))
+    channels = len(image.getbands())
+    image.putdata([(-0.0,) * channels] * 195)
+    assert image.getbbox(alpha_only=False) is None
+    image.putpixel((16, 1), (float("nan"),) + (-0.0,) * (channels - 1))
+    image.putpixel((48, 2), (0.0,) * (channels - 1) + (float("inf"),))
+    assert image.getbbox(alpha_only=False) == (16, 1, 49, 3)
+    assert image.getbbox() == ((48, 2, 49, 3) if channels == 4 else (16, 1, 49, 3))
+
+
 @pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
 @pytest.mark.parametrize("count", [1023, 1024, 1025])
 def test_byte_band_exports_preserve_stride_and_tail(mode, count):
