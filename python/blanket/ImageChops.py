@@ -134,8 +134,8 @@ def logical_xor(image1: Image.Image, image2: Image.Image) -> Image.Image:
 
 def _binary(image1: Image.Image, image2: Image.Image, operation: str, scale: float = 1.0, offset: int = 0) -> Image.Image:
     """Apply native channel arithmetic and copy metadata from the first image."""
-    image1.load()
-    image2.load()
+    image1._ensure_loaded()
+    image2._ensure_loaded()
     result = Image.Image(chops_binary(image1._native, image2._native, operation, scale, offset))
     result.info.update(image1._metadata_info())
     return result
@@ -491,7 +491,7 @@ def invert(image: Image.Image) -> Image.Image:
         ```
 
     """
-    image.load()
+    image._ensure_loaded()
     result = Image.Image(chops_invert(image._native))
     result.info.update(image._metadata_info())
     key = image.info.get("transparency")
@@ -524,7 +524,7 @@ def offset(image: Image.Image, xoffset: int, yoffset: int | None = None) -> Imag
         ```
 
     """
-    image.load()
+    image._ensure_loaded()
     result = Image.Image(chops_offset(image._native, xoffset, xoffset if yoffset is None else yoffset))
     result.info.update(image._metadata_info())
     return result

@@ -5,7 +5,7 @@ import struct
 
 import pytest
 
-from blanket import Image, ImageDraw, ImageHash, ImageOps, ImageStat, _blanket
+from blanket import Image, ImageChops, ImageDraw, ImageHash, ImageOps, ImageStat, _blanket
 from blanket._sequence import _png_regions
 
 
@@ -18,6 +18,10 @@ def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     monkeypatch.setattr(Image, "PixelAccess", no_access)
     assert image.getdata(1) == [31] * 6
     assert image.transpose(0).getchannel("R").histogram()[17] == 6
+    assert ImageChops.difference(image, image).getbbox() is None
+    assert ImageChops.offset(image, 1) == image
+    assert ImageChops.invert(image).getpixel((0, 0)) == (238, 224, 166)
+    assert Image.blend(image, image, 0.5) == image
     image.close()
     with pytest.raises(ValueError, match="closed"):
         image.getchannel("R")

@@ -4114,8 +4114,8 @@ def blend(im1: Image, im2: Image, alpha: float) -> Image:
         ```
 
     """
-    im1.load()
-    im2.load()
+    im1._ensure_loaded()
+    im2._ensure_loaded()
     if im1.mode == "P" or im2.mode == "P":
         raise ValueError("image has wrong mode")
     if im1.mode == im2.mode == "PA":
