@@ -400,6 +400,10 @@ fn _point_table(values: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<u8>> {
             }
             let rounded;
             let value = if value.is_exact_instance_of::<PyInt>() {
+                if let Ok(number) = value.extract::<i64>() {
+                    return Ok(number.clamp(0, 255) as u8);
+                }
+                // Arbitrarily large Python integers still saturate.
                 value
             } else {
                 rounded = value.call_method0("__round__")?;

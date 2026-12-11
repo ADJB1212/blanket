@@ -18,6 +18,16 @@ def test_grayscale_snapshots_return_all_byte_values():
     assert image.get_flattened_data() == tuple(raw)
 
 
+def test_point_integer_tables_preserve_saturation_and_round_overrides():
+    class CustomInt(int):
+        def __round__(self):
+            return 33
+
+    image = Image.frombytes("L", (8, 1), bytes(range(8)))
+    table = [-(1 << 100), -1, 42, 255, 256, 1 << 100, CustomInt(117), True] * 32
+    assert image.point(table).getdata() == [0, 0, 42, 255, 255, 255, 33, 1]
+
+
 @pytest.mark.parametrize("mode", ["RGB;F", "RGBA;F"])
 def test_float_color_bounds_ignore_signed_zero_and_include_nan(mode):
     image = Image.new(mode, (65, 3))
