@@ -37,16 +37,32 @@ pub(crate) fn ops_seam_carve(py: Python<'_>, image: &Image, size: (u32, u32), pr
         maximum: (1_u32 << image.bit_depth()) - 1,
     };
     py.detach(|| {
-        raster.resize_width(size.0 as usize, &progress)?;
+        let mut scratch = SeamScratch::default();
+        raster.resize_width(size.0 as usize, &mut scratch, &progress)?;
         if raster.height != size.1 as usize {
             raster.transpose()?;
-            raster.resize_width(size.1 as usize, &progress)?;
+            raster.resize_width(size.1 as usize, &mut scratch, &progress)?;
             raster.transpose()?;
         }
         let result = output(image, size, raster.pixels)?;
         progress.checkpoint()?;
         Ok(result)
     })
+}
+
+#[derive(Default)]
+struct SeamScratch {
+    costs: [Vec<u64>; 2],
+    distances: [Vec<u32>; 3],
+    parents: Vec<u8>,
+    seam: Vec<usize>,
+}
+
+fn reserve_scratch<T>(values: &mut Vec<T>, length: usize) -> PyResult<()> {
+    if values.capacity() < length {
+        *values = reserved(length)?;
+    }
+    Ok(())
 }
 
 struct Raster {
@@ -76,26 +92,34 @@ impl Raster {
         }
     }
 
-    fn seam(&self, progress: &Progress) -> PyResult<Vec<usize>> {
-        let mut costs = reserved::<u64>(self.width)?;
-        costs.resize(self.width, 0);
-        let mut next = copy(&costs)?;
-        let mut right = reserved(self.width)?;
-        right.resize(self.width, 0);
-        let mut above = copy(&right)?;
-        let mut below = copy(&right)?;
-        let mut parents = reserved::<u8>(self.width * self.height)?;
+    fn seam<'a>(&self, scratch: &'a mut SeamScratch, progress: &Progress) -> PyResult<&'a [usize]> {
+        let [mut costs, mut next] = scratch.costs.each_mut();
+        for row in [&mut *costs, &mut *next] {
+            reserve_scratch(row, self.width)?;
+            row.resize(self.width, 0);
+        }
+        costs.fill(0);
+        let [right, mut above, mut below] = scratch.distances.each_mut();
+        for row in [&mut *right, &mut *above, &mut *below] {
+            reserve_scratch(row, self.width)?;
+            row.resize(self.width, 0);
+        }
+        right[self.width - 1] = 0;
+        above.fill(0);
+        let parents = &mut scratch.parents;
+        reserve_scratch(parents, self.width * self.height)?;
+        parents.clear();
         let stride = self.stride();
         let row_bytes = self.width * stride;
         for (y, row) in self.pixels.chunks_exact(row_bytes).enumerate() {
             self.distances(row, &row[stride..], &mut right[..self.width - 1]);
             if y + 1 < self.height {
-                self.distances(row, &self.pixels[(y + 1) * row_bytes..], &mut below);
+                self.distances(row, &self.pixels[(y + 1) * row_bytes..], below);
             } else {
                 below.fill(0);
             }
             let mut left = 0;
-            for (x, (((cost, &right), &above), &below)) in next.iter_mut().zip(&right).zip(&above).zip(&below).enumerate() {
+            for (x, (((cost, &right), &above), &below)) in next.iter_mut().zip(right.iter()).zip(above.iter()).zip(below.iter()).enumerate() {
                 let energy = u64::from(left + right + above + below);
                 left = right;
                 let mut parent = x;
@@ -114,7 +138,8 @@ impl Raster {
                 progress.checkpoint()?;
             }
         }
-        let mut seam = reserved(self.height)?;
+        let seam = &mut scratch.seam;
+        reserve_scratch(seam, self.height)?;
         seam.resize(self.height, 0);
         let mut x = costs.iter().enumerate().min_by_key(|&(_, cost)| cost).unwrap().0;
         for y in (0..self.height).rev() {
@@ -124,21 +149,21 @@ impl Raster {
         Ok(seam)
     }
 
-    fn resize_width(&mut self, target: usize, progress: &Progress) -> PyResult<()> {
+    fn resize_width(&mut self, target: usize, scratch: &mut SeamScratch, progress: &Progress) -> PyResult<()> {
         while self.width > target {
-            let seam = self.seam(progress)?;
+            let seam = self.seam(scratch, progress)?;
             let stride = self.stride();
-            remove_seam(&mut self.pixels, self.width, stride, &seam);
+            remove_seam(&mut self.pixels, self.width, stride, seam);
             self.width -= 1;
             progress.checkpoint()?;
         }
         while self.width < target {
-            self.insert_seams((target - self.width).min(self.width.saturating_sub(1).max(1)), progress)?;
+            self.insert_seams((target - self.width).min(self.width.saturating_sub(1).max(1)), scratch, progress)?;
         }
         Ok(())
     }
 
-    fn insert_seams(&mut self, count: usize, progress: &Progress) -> PyResult<()> {
+    fn insert_seams(&mut self, count: usize, scratch: &mut SeamScratch, progress: &Progress) -> PyResult<()> {
         let stride = self.stride();
         let mut selected = reserved::<bool>(self.width * self.height)?;
         selected.resize(self.width * self.height, false);
@@ -149,12 +174,12 @@ impl Raster {
             indices.extend((0..self.height).flat_map(|_| 0..self.width));
             let mut work = Self { pixels: copy(&self.pixels)?, ..*self };
             for _ in 0..count {
-                let seam = work.seam(progress)?;
+                let seam = work.seam(scratch, progress)?;
                 for (y, &x) in seam.iter().enumerate() {
                     selected[y * self.width + indices[y * work.width + x]] = true;
                 }
-                remove_seam(&mut indices, work.width, 1, &seam);
-                remove_seam(&mut work.pixels, work.width, stride, &seam);
+                remove_seam(&mut indices, work.width, 1, seam);
+                remove_seam(&mut work.pixels, work.width, stride, seam);
                 work.width -= 1;
                 progress.checkpoint()?;
             }
