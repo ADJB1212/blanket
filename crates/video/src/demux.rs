@@ -1,10 +1,9 @@
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use blanket_codec_common::{CodecErrorKind, validate_dimensions};
-use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
+
+use crate::{VideoData, VideoTiming};
 
 const MAX_MOOV_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SAMPLE_BYTES: usize = 128 * 1024 * 1024;
@@ -16,6 +15,16 @@ pub enum VideoCodec {
     Av1,
     Hevc,
     Vvc,
+}
+
+impl VideoCodec {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Av1 => "av1",
+            Self::Hevc => "hevc",
+            Self::Vvc => "vvc",
+        }
+    }
 }
 
 /// Optional container-level color parameters from an `nclx` `colr` box.
@@ -44,31 +53,30 @@ struct SampleLocation {
 /// Streaming reader for samples of the first visual track in an MP4 container.
 #[derive(Debug)]
 pub(crate) struct Mp4Demuxer {
-    file: File,
+    input: Arc<VideoData>,
     track: TrackInfo,
+    timing: Option<VideoTiming>,
     samples: Vec<SampleLocation>,
     next_index: usize,
 }
 
 impl Mp4Demuxer {
-    /// Open an MP4 file, validate its container structure, and locate samples for its first video track.
-    pub(crate) fn open(path: PathBuf) -> PyResult<Self> {
-        let path = std::path::absolute(path)?;
-        let mut file = File::open(&path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(PyOSError::new_err("video input must be a regular file"));
-        }
-        let file_len = metadata.len();
-        let moov = read_moov(&mut file, file_len)?;
-        let (track, samples) = parse_moov(&moov, file_len)?;
-        Ok(Self { file, track, samples, next_index: 0 })
+    /// Validate the MP4 container and locate samples for its first video track.
+    pub(crate) fn new(input: Arc<VideoData>) -> PyResult<Self> {
+        let file_len = input.len() as u64;
+        let moov = read_moov(&input, file_len)?;
+        let (track, timing, samples) = parse_moov(&moov, file_len)?;
+        Ok(Self { input, track, timing, samples, next_index: 0 })
     }
 
     /// Metadata and decoder configuration for the selected visual track.
     #[must_use]
     pub(crate) fn track(&self) -> &TrackInfo {
         &self.track
+    }
+
+    pub(crate) fn timing(&self) -> Option<VideoTiming> {
+        self.timing
     }
 
     /// Read the next sample in decode order into `buffer`, returning `None` at end of track.
@@ -82,13 +90,12 @@ impl Mp4Demuxer {
             return Err(resource_error("MP4 sample size exceeds limit"));
         }
         buffer.resize(size, 0);
-        self.file.seek(SeekFrom::Start(sample.offset))?;
-        self.file.read_exact(buffer)?;
+        self.input.read_exact_at(sample.offset, buffer)?;
         Ok(Some(buffer.as_slice()))
     }
 }
 
-fn read_moov(file: &mut File, file_len: u64) -> PyResult<Vec<u8>> {
+fn read_moov(input: &VideoData, file_len: u64) -> PyResult<Vec<u8>> {
     let mut offset = 0_u64;
     let mut seen_ftyp = false;
     let mut moov: Option<Vec<u8>> = None;
@@ -98,8 +105,7 @@ fn read_moov(file: &mut File, file_len: u64) -> PyResult<Vec<u8>> {
         if file_len - offset < 8 {
             return Err(corrupt_error("truncated MP4 box header"));
         }
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut header)?;
+        input.read_exact_at(offset, &mut header)?;
         let raw_size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
         let tag: [u8; 4] = [header[4], header[5], header[6], header[7]];
         let (box_size, header_len) = match raw_size {
@@ -109,7 +115,7 @@ fn read_moov(file: &mut File, file_len: u64) -> PyResult<Vec<u8>> {
                     return Err(corrupt_error("truncated extended MP4 box header"));
                 }
                 let mut ext = [0_u8; 8];
-                file.read_exact(&mut ext)?;
+                input.read_exact_at(offset + 8, &mut ext)?;
                 (u64::from_be_bytes(ext), 16_u64)
             }
             size => (u64::from(size), 8_u64),
@@ -132,7 +138,7 @@ fn read_moov(file: &mut File, file_len: u64) -> PyResult<Vec<u8>> {
                 .filter(|&len| len <= MAX_MOOV_BYTES)
                 .ok_or_else(|| resource_error("MP4 moov box exceeds size limit"))?;
             let mut data = vec![0_u8; payload_len];
-            file.read_exact(&mut data)?;
+            input.read_exact_at(offset + header_len, &mut data)?;
             moov = Some(data);
         } else if &tag == b"moof" {
             return Err(unsupported_error("fragmented MP4 streams are not supported"));
@@ -146,7 +152,7 @@ fn read_moov(file: &mut File, file_len: u64) -> PyResult<Vec<u8>> {
     moov.ok_or_else(|| corrupt_error("MP4 container has no moov box"))
 }
 
-fn parse_moov(moov: &[u8], file_len: u64) -> PyResult<(TrackInfo, Vec<SampleLocation>)> {
+fn parse_moov(moov: &[u8], file_len: u64) -> PyResult<(TrackInfo, Option<VideoTiming>, Vec<SampleLocation>)> {
     for (tag, payload) in BoxIter::new(moov) {
         let (tag, payload) = (tag?, payload);
         if &tag != b"trak" {
@@ -163,11 +169,27 @@ fn parse_moov(moov: &[u8], file_len: u64) -> PyResult<(TrackInfo, Vec<SampleLoca
         let minf = find_child(mdia, *b"minf")?.ok_or_else(|| corrupt_error("MP4 video track is missing minf box"))?;
         let stbl = find_child(minf, *b"stbl")?.ok_or_else(|| corrupt_error("MP4 video track is missing stbl box"))?;
         let track = parse_stsd(stbl)?;
+        let timing = find_child(mdia, *b"mdhd")?.and_then(parse_mdhd);
         let samples = parse_sample_table(stbl, file_len)?;
-        return Ok((track, samples));
+        return Ok((track, timing, samples));
     }
 
     Err(unsupported_error("MP4 contains no video track"))
+}
+
+fn parse_mdhd(mdhd: &[u8]) -> Option<VideoTiming> {
+    let (timescale, ticks) = match *mdhd.first()? {
+        0 => {
+            let ticks = read_u32_be(mdhd.get(16..20)?)?;
+            if ticks == u32::MAX {
+                return None;
+            }
+            (read_u32_be(mdhd.get(12..16)?)?, u64::from(ticks))
+        }
+        1 => (read_u32_be(mdhd.get(20..24)?)?, u64::from_be_bytes(*mdhd.get(24..32)?.first_chunk()?)),
+        _ => return None,
+    };
+    (timescale > 0 && ticks > 0 && ticks < u64::MAX).then_some(VideoTiming { timescale, ticks })
 }
 
 fn parse_stsd(stbl: &[u8]) -> PyResult<TrackInfo> {
@@ -492,9 +514,10 @@ mod tests {
         let mdia = mp4_box(*b"mdia", &[hdlr, minf].concat());
         let trak = mp4_box(*b"trak", &mdia);
 
-        let (track, samples) = parse_moov(&trak, 500).unwrap();
+        let (track, timing, samples) = parse_moov(&trak, 500).unwrap();
         assert_eq!(track.codec, VideoCodec::Av1);
         assert_eq!((track.width, track.height), (64, 64));
+        assert!(timing.is_none());
         assert_eq!(samples.len(), 3);
         assert_eq!((samples[0].offset, samples[0].size), (100, 10));
         assert_eq!((samples[1].offset, samples[1].size), (110, 10));

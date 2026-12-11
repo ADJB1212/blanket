@@ -1,11 +1,13 @@
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use blanket_codec_common::CodecErrorKind;
 use blanket_core::Image;
+use pyo3::exceptions::{PyMemoryError, PyOSError};
 use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 
+use crate::VideoData;
 use crate::demux::{Mp4Demuxer, TrackInfo, VideoCodec};
 
 /// Native codec decoder for samples from an MP4 video track.
@@ -54,7 +56,7 @@ pub struct VideoDecoder {
 impl VideoDecoder {
     #[new]
     fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let decoder = py.detach(|| Decoder::open(path))?;
+        let decoder = py.detach(|| Decoder::new(Mp4Demuxer::new(Arc::new(VideoData::open(&path)?))?))?;
         Ok(Self { decoder: Mutex::new(Some(decoder)) })
     }
 
@@ -82,7 +84,7 @@ impl VideoDecoder {
     }
 }
 
-struct Decoder {
+pub(crate) struct Decoder {
     demuxer: Mp4Demuxer,
     codec: Box<dyn CodecDecoder>,
     sample: Vec<u8>,
@@ -96,10 +98,21 @@ impl std::fmt::Debug for Decoder {
 }
 
 impl Decoder {
-    fn open(path: PathBuf) -> PyResult<Self> {
-        let demuxer = Mp4Demuxer::open(path)?;
+    pub(crate) fn new(demuxer: Mp4Demuxer) -> PyResult<Self> {
         let codec = create_codec_decoder(demuxer.track())?;
         Ok(Self { demuxer, codec, sample: Vec::new(), flushed: false })
+    }
+
+    pub(crate) fn into_frames(mut self) -> PyResult<Vec<Image>> {
+        let mut frames = Vec::new();
+        while let Some(frame) = self.next_frame()? {
+            frames.try_reserve(1).map_err(|_| PyMemoryError::new_err("cannot allocate video frames"))?;
+            frames.push(frame);
+        }
+        if frames.is_empty() {
+            return Err(PyOSError::new_err("video contains no frames"));
+        }
+        Ok(frames)
     }
 
     fn next_frame(&mut self) -> PyResult<Option<Image>> {

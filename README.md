@@ -94,10 +94,10 @@ runtime is missing. See setup and diagnostics in the
   is unavailable, the build fetches it with Git and compiles it with CMake and a
   C++ compiler.
 - **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
-  Blanket images in display order, or `Video.decode("clip.mp4")` to load a
-  NumPy array shaped `(frames, height, width, 3)`. Decoding uses native
-  H.265, H.266, and AV1 decoders without requiring `ffmpeg`. Higher-depth
-  videos decode to 16-bit RGB.
+  Blanket images in display order, or load the video with
+  `video = Video.decode("clip.mp4")` and access an image with `video.frames[0]`.
+  Native H.265, H.266, and AV1 decoding works without NumPy or `ffmpeg`.
+  Higher-depth videos decode to 16-bit RGB.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected

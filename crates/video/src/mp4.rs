@@ -1,13 +1,13 @@
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use mp4io::{Codec, FourCC, InputSample, TrackId, TrackParams, Writer, WriterConfig};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use tempfile::NamedTempFile;
 
-use crate::{FrameRate, Progress, Video, VideoData, persist_file, stage_file};
+use crate::{FrameRate, Progress, Video, VideoData, VideoTiming, persist_file, stage_file};
 
 const MDAT_HEADER_LEN: usize = 16;
 
@@ -175,7 +175,17 @@ impl EncodedVideo {
                 VideoData::File { file: Mutex::new(file), len: self.len }
             }
         };
-        Ok(Video { mp4, width: self.width, height: self.height, rate: self.rate, codec: self.codec, frame_count: self.frame_count })
+        let timing =
+            VideoTiming { timescale: self.rate.numerator.get(), ticks: u64::from(self.frame_count) * u64::from(self.rate.denominator.get()) };
+        Ok(Video {
+            mp4: Arc::new(mp4),
+            frames: OnceLock::new(),
+            width: self.width,
+            height: self.height,
+            timing: Some(timing),
+            codec: self.codec,
+            frame_count: self.frame_count,
+        })
     }
 }
 

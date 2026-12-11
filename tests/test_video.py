@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import builtins
 import json
 import shutil
 import subprocess
+import sys
 from fractions import Fraction
 from io import BytesIO
 from random import Random
@@ -22,11 +24,12 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize("codec", list(Video.Codec))
-def test_decode_video_frames_and_array(tmp_path: Path, codec: Video.Codec) -> None:
+def test_decode_video_returns_indexable_images(tmp_path: Path, codec: Video.Codec) -> None:
     size = (70, 66)
     colors = [(220, 30, 30), (30, 220, 30), (30, 30, 220), *((level,) * 3 for level in range(40, 200, 4))]
     path = tmp_path / "frames.mp4"
-    Video.write((Image.new("RGB", size, color) for color in colors), path, codec=codec, crf=18)
+    rate = Fraction(30_000, 1001)
+    written = Video.write((Image.new("RGB", size, color) for color in colors), path, codec=codec, crf=18, fps=rate)
 
     frames = list(Video.iter_frames(path))
     assert len(frames) == len(colors)
@@ -36,10 +39,21 @@ def test_decode_video_frames_and_array(tmp_path: Path, codec: Video.Codec) -> No
         assert isinstance(frame, Image.Image)
         assert (frame.mode, frame.size, frame.bit_depth) == ("RGB", size, depth)
         assert frame.getpixel((0, 0)) == pytest.approx(tuple(channel * scale for channel in color), abs=6 * scale)
-    pixels = Video.decode(str(path))
-    assert pixels.shape == (len(colors), size[1], size[0], 3)
-    assert pixels.dtype == (np.uint16 if depth == 16 else np.uint8)
-    np.testing.assert_array_equal(pixels, np.stack([frame.array_view() for frame in frames]))
+    video = Video.decode(str(path))
+    assert isinstance(video, Video.Video)
+    assert video.size == size
+    assert video.codec == codec
+    assert video.fps == rate
+    assert video.duration == pytest.approx(len(frames) / rate)
+    assert video.frame_count == len(video.frames) == len(frames)
+    assert bytes(video) == path.read_bytes()
+    assert video.frames[-1] is video.frames[len(frames) - 1]
+    with pytest.raises(IndexError):
+        video.frames[len(frames)]
+    for actual, expected, from_write in zip(video.frames, frames, written.frames, strict=True):
+        assert isinstance(actual, Image.Image)
+        assert (actual.mode, actual.size, actual.bit_depth) == ("RGB", size, depth)
+        assert actual.tobytes() == expected.tobytes() == from_write.tobytes()
 
 
 @pytest.mark.parametrize("depth", (10, 12))
@@ -47,16 +61,16 @@ def test_decode_video_uses_wide_rgb_for_high_depth_hevc(tmp_path: Path, depth: i
     size = (70, 66)
     level = (1 << (depth - 1)) + 1
     path = tmp_path / "wide.mp4"
-    frame = Image.fromarray(np.full((size[1], size[0]), level, dtype=np.uint16), mode="L", bit_depth=depth)
+    frame = Image.frombytes("L", size, level.to_bytes(2, "little") * (size[0] * size[1]), bit_depth=depth)
     Video.write([frame], path, bit_depth=depth, crf=0)
 
     (decoded,) = Video.iter_frames(path)
     assert decoded.bit_depth == 16
     expected = level << (16 - depth)
     assert decoded.getpixel((0, 0)) == pytest.approx((expected,) * 3, abs=64)
-    pixels = Video.decode(path)
-    assert pixels.dtype == np.uint16
-    np.testing.assert_array_equal(pixels[0], decoded.array_view())
+    frame = Video.decode(path).frames[0]
+    assert frame.bit_depth == 16
+    assert frame.tobytes() == decoded.tobytes()
 
 
 def test_video_iterator_is_lazy_and_keeps_yielded_frames(tmp_path: Path) -> None:
@@ -79,12 +93,23 @@ def test_decode_rejects_invalid_video(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("codec", list(Video.Codec))
-def test_decode_does_not_require_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: Video.Codec) -> None:
+def test_decode_does_not_require_numpy_or_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: Video.Codec) -> None:
     path = tmp_path / f"{codec}.mp4"
     Video.write([Image.new("RGB", (64, 64), (40, 120, 200))], path, codec=codec)
+    real_import = builtins.__import__
+
+    def without_numpy(name: str, *args: object, **kwargs: object):
+        if name.partition(".")[0] == "numpy":
+            raise ImportError("NumPy is unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_numpy)
+    monkeypatch.setitem(sys.modules, "numpy", None)
     monkeypatch.setenv("PATH", str(tmp_path))
-    decoded = Video.decode(path)
-    assert decoded.shape == (1, 64, 64, 3)
+    video = Video.decode(path)
+    (frame,) = video.frames
+    assert isinstance(frame, Image.Image)
+    assert frame.size == (64, 64)
 
 
 def test_decode_rejects_unsupported_codec(tmp_path: Path) -> None:
@@ -116,6 +141,8 @@ def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc
     assert bytes(video) == video.tobytes() == data
     assert data[4:8] == b"ftyp"
     assert box in data
+    assert len(video.frames) == 6
+    assert video.frames[0].tobytes() == next(Video.iter_frames(first)).tobytes()
     if codec == "av1":
         ftyp_size = int.from_bytes(data[:4], "big")
         assert b"av01" in data[16:ftyp_size]

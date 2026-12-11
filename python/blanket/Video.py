@@ -1,4 +1,9 @@
-"""Encode and decode MP4 video frames."""
+"""Encode and decode HEVC, AV1, and VVC video in MP4 containers.
+
+Load a video with ``decode()`` to access its frames by index, or use
+``iter_frames()`` to read frames one at a time. Decoding works without NumPy
+or FFmpeg. Use ``encode()`` to keep an MP4 in memory or ``write()`` to save it.
+"""
 
 from __future__ import annotations
 
@@ -20,8 +25,6 @@ if TYPE_CHECKING:
     from fractions import Fraction
     from typing import Protocol, SupportsIndex
 
-    import numpy as np
-
     from ._typing import FilePath, ProgressCallback, Writable
     from .Image import Image
 
@@ -35,7 +38,13 @@ __all__ = ["Codec", "Video", "decode", "encode", "iter_frames", "write"]
 
 
 class Codec(StrEnum):
-    """The codecs available for encoding video."""
+    """The codecs available for encoding video.
+
+    Attributes:
+        HEVC: H.265 (``"hevc"``).
+        AV1: AOMedia Video 1 (``"av1"``).
+        VVC: H.266 (``"vvc"``).
+    """
 
     HEVC = "hevc"
     AV1 = "av1"
@@ -45,9 +54,33 @@ class Codec(StrEnum):
 def iter_frames(path: FilePath) -> Generator[Image]:
     """Yield RGB images from the first visual track of an MP4 in display order.
 
-    Opens the file on first iteration and keeps only the frames needed by
-    the decoder. Close the iterator when stopping early. Supports H.265,
-    AV1, and H.266 video tracks. Higher-depth video is converted to 16-bit RGB.
+    The file opens on first iteration and closes when the generator is
+    exhausted or closed. Close the generator when stopping early. Previously
+    yielded images are still usable after closing it.
+
+    Args:
+        path: Filesystem path to an MP4 with a HEVC, AV1, or VVC video track.
+
+    Yields:
+        A Blanket ``Image.Image`` in ``RGB`` mode. Higher-depth video yields
+        16-bit RGB images.
+
+    Raises:
+        TypeError: ``path`` is not a filesystem path.
+        OSError: The file cannot be opened or read, or decoding fails.
+        UnsupportedCodecError: The video codec or MP4 layout is unsupported.
+        CorruptImageError: The MP4 or its video data is malformed.
+        CodecResourceLimitError: The input exceeds a native decoder limit.
+        MissingBackendError: The native decoder for the video codec is unavailable.
+
+    Examples:
+        ```python
+        from contextlib import closing
+        from blanket import Video
+
+        with closing(Video.iter_frames("clip.mp4")) as frames:
+            first_frame = next(frames)
+        ```
     """
     from .Image import Image
 
@@ -56,24 +89,40 @@ def iter_frames(path: FilePath) -> Generator[Image]:
             yield Image(frame)
 
 
-def decode(path: FilePath) -> np.ndarray:
-    """Load an MP4's frames into a NumPy array of shape (frames, height, width, 3).
+def decode(path: FilePath) -> Video:
+    """Decode the first visual track of an MP4 into a ``Video``.
 
-    The array stores RGB as uint8 or uint16, matching the images yielded
-    by ``iter_frames()``. All frames must have the same size and bit depth.
+    This loads all frames into memory. Use ``iter_frames()`` to stream them
+    one at a time. The returned video keeps the MP4 file open for ``tobytes()``
+    and ``write()``.
+
+    Args:
+        path: Filesystem path to an MP4 with a HEVC, AV1, or VVC video track.
+
+    Returns:
+        A video whose ``frames`` tuple contains Blanket ``Image.Image``
+        objects in display order. Frames use ``RGB`` mode with 8-bit samples
+        or 16-bit samples for higher-depth video. Use ``video.frames[0]`` for
+        the first frame and ``video.frames[-1]`` for the last.
+
+    Raises:
+        TypeError: ``path`` is not a filesystem path.
+        OSError: The file cannot be opened or read, decoding fails, or the
+            video contains no frames.
+        UnsupportedCodecError: The video codec or MP4 layout is unsupported.
+        CorruptImageError: The MP4 or its video data is malformed.
+        CodecResourceLimitError: The input exceeds a native decoder limit.
+        MissingBackendError: The native decoder for the video codec is unavailable.
+
+    Examples:
+        ```python
+        from blanket import Video
+
+        video = Video.decode("clip.mp4")
+        video.frames[0].save("first-frame.png")
+        ```
     """
-    import numpy as np
-
-    with closing(iter_frames(path)) as frames:
-        first = next(frames, None)
-        if first is None:
-            raise OSError("video contains no frames")
-        arrays = [first.array_view()]
-        for frame in frames:
-            if frame.size != first.size or frame.bit_depth != first.bit_depth:
-                raise ValueError("video frames must have the same size and bit depth to decode to an array")
-            arrays.append(frame.array_view())
-        return np.stack(arrays)
+    return Video.decode(fspath(path))
 
 
 def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
@@ -89,6 +138,7 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
             or ``(frames, height, width, channels)``. Array frames use the
             layouts and sample types supported by ``Image.fromarray()``.
         fps: Positive integer or exact fraction, such as ``Fraction(30000, 1001)``.
+            The numerator and denominator must each fit in 32 unsigned bits.
         crf: Quality from 0 to 51 for HEVC or 0 to 63 for AV1 and VVC. Lower
             values give higher quality. VVC uses this value as its base QP.
         codec: A ``Codec`` member or a case-insensitive string. HEVC also
@@ -103,14 +153,24 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
             checkpoints for other inputs when tqdm is installed.
 
     Returns:
-        A video with read-only dimensions, codec, frame rate, frame count,
-        duration, and byte size. Use ``write()`` or ``tobytes()`` for MP4 output.
+        A video with the encoded MP4 in memory. Use ``video.write()`` or
+        ``video.tobytes()`` for MP4 output. Accessing ``video.frames`` decodes
+        the encoded video on first use.
 
     Raises:
         ValueError: The sequence is empty or the frame dimensions or options are invalid.
         TypeError: A frame or an option has an unsupported type.
         OSError: The native encoder failed.
         OperationCancelledError: The progress callback returned ``False``.
+
+    Examples:
+        ```python
+        from blanket import Image, Video
+
+        frames = [Image.new("RGB", (64, 64), color) for color in ("red", "blue")]
+        video = Video.encode(frames, codec=Video.Codec.AV1)
+        data = video.tobytes()
+        ```
     """
     return _encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=progress, show_progress=show_progress, path=None)
 
@@ -152,7 +212,7 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
     For a filesystem path, encoded packets are written to a temporary file
     alongside the destination. The finished MP4 replaces the destination
     on success. The returned video reads from that file, so changes to its
-    contents can affect later reads.
+    contents can affect later reads. A caller-owned stream stays open.
 
     Args:
         frames: A nonempty iterable of images or a stacked pixel array, as in ``encode()``.
@@ -166,6 +226,25 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
             Cancellation between writes to a binary stream can leave a partial MP4.
         show_progress: Show one tqdm display for the operation, using the
             frame count when available.
+
+    Returns:
+        The encoded video, backed by the output file for a filesystem path
+        or by MP4 bytes in memory for a stream. Accessing ``video.frames``
+        decodes the video on first use.
+
+    Raises:
+        ValueError: The sequence is empty or the frame dimensions or options are invalid.
+        TypeError: A frame, destination, or option has an unsupported type.
+        OSError: Encoding or writing the MP4 failed.
+        OperationCancelledError: The progress callback returned ``False``.
+
+    Examples:
+        ```python
+        from blanket import Image, Video
+
+        frames = (Image.new("RGB", (64, 64), color) for color in ("red", "blue"))
+        video = Video.write(frames, "clip.mp4", fps=24)
+        ```
     """
     validate_progress(progress, show_progress=show_progress)
     total = _frame_total(frames, show_progress=show_progress)
