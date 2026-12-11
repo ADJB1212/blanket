@@ -18,6 +18,16 @@ def test_grayscale_snapshots_return_all_byte_values():
     assert image.get_flattened_data() == tuple(raw)
 
 
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
+@pytest.mark.parametrize("count", [1023, 1024, 1025])
+def test_byte_band_exports_preserve_stride_and_tail(mode, count):
+    raw = (bytes(range(256)) * 17)[: count * len(mode)]
+    image = Image.frombytes(mode, (count, 1), raw)
+    for band in range(len(mode)):
+        assert image.getdata(band) == list(raw[band :: len(mode)])
+        assert image.get_flattened_data(band) == tuple(raw[band :: len(mode)])
+
+
 @pytest.mark.parametrize("mode", ["1", "L", "P"])
 @pytest.mark.parametrize("length", [17, 255, 256, 321])
 @pytest.mark.parametrize("scale,offset", [(1, 0), (1.25, -30), (-0.5, 128), (float("inf"), 0), (1, float("nan"))])

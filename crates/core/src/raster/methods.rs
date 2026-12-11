@@ -232,7 +232,7 @@ impl Image {
         }
         if self.bit_depth == 8 {
             if data.len() >= 1024 {
-                return Ok(byte_pixel_data(py, data, false)?.cast_into::<PyList>()?.unbind());
+                return Ok(byte_pixel_data(py, data.iter().copied(), false)?.cast_into::<PyList>()?.unbind());
             }
             return Ok(PyList::new(py, data.iter().copied())?.unbind());
         }
@@ -258,7 +258,7 @@ impl Image {
         }
         if self.bit_depth == 8 {
             if data.len() >= 1024 {
-                return Ok(byte_pixel_data(py, data, true)?.cast_into::<PyTuple>()?.unbind());
+                return Ok(byte_pixel_data(py, data.iter().copied(), true)?.cast_into::<PyTuple>()?.unbind());
             }
             return Ok(PyTuple::new(py, data.iter().copied())?.unbind());
         }
@@ -272,6 +272,9 @@ impl Image {
         }
         let stride = self.raw_bytes_per_pixel();
         let sample_bytes = stride / self.mode.channels();
+        if sample_bytes == 1 && data.len() >= 1024 * stride {
+            return byte_pixel_data(py, data[channel..].iter().step_by(stride).copied(), tuple);
+        }
         let items = data.chunks_exact(stride).map(|pixel| {
             let sample = &pixel[channel * sample_bytes..(channel + 1) * sample_bytes];
             if self.mode.is_float() {
