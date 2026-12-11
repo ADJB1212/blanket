@@ -392,10 +392,9 @@ class TrueTypeFont(ImageFont):
         self, text: str, foreground: tuple[int, int, int, int], anchor: str | None, start: tuple[float, float], *, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
     ) -> tuple[Image.Image, tuple[int, int]]:
         """Render embedded colors and fallback outlines into a straight RGBA image."""
-        advance, bounds, data = self._layout(_text(text), direction, features, language, True, start, foreground=foreground)
+        advance, bounds, raster = self._native.color_image(_text(text), self.size, direction, [] if features is None else list(features), language, start, foreground)
         x, y = self._anchor(bounds, advance, anchor, direction)
-        size = (bounds[2] - bounds[0], bounds[3] - bounds[1])
-        return Image.frombytes("RGBA", size, data), (bounds[0] + x, bounds[1] + y)
+        return Image.Image(raster), (bounds[0] + x, bounds[1] + y)
 
     def getname(self) -> tuple[str, str]:
         """

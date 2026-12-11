@@ -9,6 +9,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+blanket-core.workspace = true
 blanket-kernels.workspace = true
 png.workspace = true
 kurbo = "0.13"

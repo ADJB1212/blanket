@@ -115,6 +115,16 @@ def test_colr_layers_and_outline_fallback() -> None:
     assert draw.textlength("AV", font, embedded_color=True) == draw.textlength("AV", font)
 
 
+def test_embedded_color_text_with_stroke() -> None:
+    font = ImageFont.truetype(BytesIO(_font_data("colr")), 20)
+    image = Image.new("RGBA", (40, 24))
+    ImageDraw.Draw(image).text((3, 17), "AV", font=font, anchor="ls", fill="lime", stroke_width=2, stroke_fill="white", embedded_color=True)
+    assert image.getbbox() == (1, 1, 24, 19)
+    assert image.getpixel((1, 5)) == (255, 255, 255, 255)
+    assert image.getpixel((3, 5)) == (127, 0, 128, 255)
+    assert image.getpixel((16, 5)) == (0, 255, 0, 255)
+
+
 def test_color_bitmap_strike_and_unsupported_format_fallback() -> None:
     image = Image.new("RGBA", (30, 25))
     draw = ImageDraw.Draw(image)

@@ -586,6 +586,7 @@ name = "blanket-font"
 version = "0.8.0"
 dependencies = [
  "ab_glyph",
+ "blanket-core",
  "blanket-kernels",
  "kurbo",
  "png",

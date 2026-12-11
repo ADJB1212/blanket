@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use ab_glyph::{Font, FontVec, Glyph, GlyphId, Outline, OutlinedGlyph, PxScale, ScaleFont, point};
+use blanket_core::{Image, PixelMode};
 use blanket_kernels::cache::ByteLru;
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
@@ -63,6 +64,7 @@ struct ShapedGlyph {
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeFont>()?;
     module.add_function(wrap_pyfunction!(_font_stroke, module)?)?;
+    module.add_function(wrap_pyfunction!(_font_stroke_image, module)?)?;
     Ok(())
 }
 
@@ -113,12 +115,32 @@ impl NativeFont {
         &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, render: bool,
         start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>,
     ) -> PyResult<MaskResult> {
+        let (advance, bounds, data) = self.layout_raster(py, text, size, direction, features, language, render, start, advance_only, foreground)?;
+        Ok((advance, bounds, PyBytes::new(py, &data).unbind()))
+    }
+
+    #[pyo3(signature = (text, size, direction, features, language, start, foreground))]
+    fn color_image(
+        &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, start: (f32, f32),
+        foreground: [u8; 4],
+    ) -> PyResult<(f32, Bounds, Image)> {
+        let (advance, bounds, data) = self.layout_raster(py, text, size, direction, features, language, true, start, false, Some(foreground))?;
+        let image = Image::from_pixels((bounds.2 - bounds.0) as u32, (bounds.3 - bounds.1) as u32, PixelMode::Rgba, data, None)?;
+        Ok((advance, bounds, image))
+    }
+}
+
+impl NativeFont {
+    fn layout_raster(
+        &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, render: bool,
+        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>,
+    ) -> PyResult<(f32, Bounds, Vec<u8>)> {
         self.validate_size(size)?;
         if !start.0.is_finite() || !start.1.is_finite() || start.0.abs() > 1.0 || start.1.abs() > 1.0 {
             return Err(PyValueError::new_err("start must contain fractional pixel offsets"));
         }
         let (key, parsed_features, parsed_language) = ShapeKey::parse(text, direction, features, language)?;
-        let (advance, bounds, data) = py.detach(|| {
+        py.detach(|| {
             let color = foreground.map(|[r, g, b, a]| RgbaColor::new(r, g, b, a));
             let face = color.map(|_| rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap());
             let units_per_em = self.font.units_per_em().unwrap();
@@ -210,12 +232,9 @@ impl NativeFont {
                 }
             }
             Ok((advance, bounds, data))
-        })?;
-        Ok((advance, bounds, PyBytes::new(py, &data).unbind()))
+        })
     }
-}
 
-impl NativeFont {
     /// Shape horizontal text and collect visible outlines using a transform at each cluster's advance midpoint.
     pub fn outline_on_path(
         &self, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, clip: kurbo::Rect,
@@ -433,6 +452,21 @@ fn allocate_mask_channels(bounds: Bounds, channels: usize) -> PyResult<Vec<u8>> 
 
 #[pyfunction]
 fn _font_stroke(py: Python<'_>, data: &[u8], size: (usize, usize), stroke: usize) -> PyResult<Py<PyBytes>> {
+    let (_, output) = stroked_mask(py, data, size, stroke)?;
+    Ok(PyBytes::new(py, &output).unbind())
+}
+
+#[pyfunction]
+fn _font_stroke_image(py: Python<'_>, image: &Image, stroke: usize) -> PyResult<Image> {
+    if image.pixel_mode() != PixelMode::L || image.palette().is_some() {
+        return Err(PyValueError::new_err("invalid font mask or stroke size"));
+    }
+    let size = (image.width() as usize, image.height() as usize);
+    let ((width, height), output) = stroked_mask(py, image.pixel_data()?, size, stroke)?;
+    Image::from_pixels(width, height, PixelMode::L, output, None)
+}
+
+fn stroked_mask(py: Python<'_>, data: &[u8], size: (usize, usize), stroke: usize) -> PyResult<((u32, u32), Vec<u8>)> {
     let (width, height) = size;
     if width.checked_mul(height) != Some(data.len()) || stroke > MAX_STROKE_WIDTH || width > MAX_MASK_PIXELS || height > MAX_MASK_PIXELS {
         return Err(PyValueError::new_err("invalid font mask or stroke size"));
@@ -440,11 +474,10 @@ fn _font_stroke(py: Python<'_>, data: &[u8], size: (usize, usize), stroke: usize
     let output_width = width + 2 * stroke;
     let output_height = height + 2 * stroke;
     let mut output = allocate_mask((0, 0, output_width as i32, output_height as i32))?;
-    if width == 0 || height == 0 {
-        return Ok(PyBytes::new(py, &output).unbind());
+    if width != 0 && height != 0 {
+        py.detach(|| stroke_mask(data, width, stroke, &mut output));
     }
-    py.detach(|| stroke_mask(data, width, stroke, &mut output));
-    Ok(PyBytes::new(py, &output).unbind())
+    Ok(((output_width as u32, output_height as u32), output))
 }
 
 fn stroke_mask(data: &[u8], width: usize, stroke: usize, output: &mut [u8]) {

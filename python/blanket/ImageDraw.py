@@ -21,7 +21,7 @@ from . import Image
 from ._blanket import (
     BezierPath,
     Outline,
-    _font_stroke,
+    _font_stroke_image,
     draw_arc_points,
     draw_bezier,
     draw_bezier_path,
@@ -1174,15 +1174,16 @@ class ImageDraw:
             position = int(xy[0]) + offset[0], int(xy[1]) + offset[1]
             if not layer.width or not layer.height:
                 return
-            alpha = layer.getchannel("A")
-            if stroke:
-                data = _font_stroke(alpha.tobytes(), alpha.size, stroke)
-                size = alpha.width + 2 * stroke, alpha.height + 2 * stroke
-                draw_mask(self.im._native, (position[0] - stroke, position[1] - stroke), size, data, self._ink(fill if stroke_fill is None else stroke_fill), bool(self.blend), 0)
-            if self.im.mode == "RGBA":
-                self.im.alpha_composite(layer, dest=position)
-            else:
-                self.im.paste(layer, position, alpha)
+            rgba = self.im.mode == "RGBA"
+            if stroke or not rgba:
+                alpha = layer.getchannel("A")
+                if stroke:
+                    outline = _font_stroke_image(alpha._native, stroke)
+                    draw_image_mask(self.im._native, (position[0] - stroke, position[1] - stroke), outline, self._ink(fill if stroke_fill is None else stroke_fill), bool(self.blend))
+                if not rgba:
+                    self.im.paste(layer, position, alpha)
+                    return
+            self.im.alpha_composite(layer, dest=position)
             return
 
         def render(ink: Color, outline: int) -> None:
