@@ -10,4 +10,5 @@ mod non_local;
 mod projections;
 mod repair;
 mod restoration;
+mod simd;
 mod working;

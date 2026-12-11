@@ -1,10 +1,14 @@
+use std::simd::StdFloat;
+use std::simd::num::SimdFloat;
+
 use blanket_core::Image;
 use blanket_core::buffers::{copy, output, reserved};
 use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::working::{Color, Grid, Raster, luma, mean, zeros};
+use crate::simd::{F64, LANES, bands, exp_negative, pixels};
+use crate::working::{Color, Grid, Raster, luma, mean, update_sum, zeros};
 
 const GAUSSIAN: [f64; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
 
@@ -36,25 +40,35 @@ where [f64; N]: Default {
     let mut result: Vec<[f64; N]> = zeros(target.len())?;
     let mut columns = reserved(target.width)?;
     columns.extend((0..target.width).map(|x| taps(x, grid.width)));
-    chunks_mut_above(&mut horizontal, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, pixels| {
-        for (j, output) in pixels.iter_mut().enumerate() {
-            let i = chunk * CHUNK_PIXELS + j;
-            let (x, row) = (i % target.width, i / target.width * grid.width);
-            let (indices, weights) = columns[x];
-            for (x, weight) in indices.into_iter().zip(weights) {
-                for (value, sample) in output.iter_mut().zip(source[row + x]) {
-                    *value += sample * weight;
+    let rows = (CHUNK_PIXELS / target.width).max(1);
+    let chunk_size = rows * target.width;
+    chunks_mut_above(&mut horizontal, chunk_size, MIN_PARALLEL_BYTES, |chunk, pixels| {
+        for (y, row) in pixels.chunks_exact_mut(target.width).enumerate() {
+            let start = (chunk * rows + y) * grid.width;
+            let input = &source[start..start + grid.width];
+            for (output, &(indices, weights)) in row.iter_mut().zip(&columns) {
+                for (x, weight) in indices.into_iter().zip(weights) {
+                    for (value, sample) in output.iter_mut().zip(input[x]) {
+                        *value += sample * weight;
+                    }
                 }
             }
         }
     });
-    chunks_mut_above(&mut result, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, pixels| {
-        for (j, output) in pixels.iter_mut().enumerate() {
-            let (x, y) = target.xy(chunk * CHUNK_PIXELS + j);
-            let (indices, weights) = taps(y, grid.height);
+    chunks_mut_above(&mut result, chunk_size, MIN_PARALLEL_BYTES, |chunk, pixels| {
+        for (y, row) in pixels.chunks_exact_mut(target.width).enumerate() {
+            let (indices, weights) = taps(chunk * rows + y, grid.height);
+            let output = row.as_flattened_mut();
             for (y, weight) in indices.into_iter().zip(weights) {
-                for (value, sample) in output.iter_mut().zip(horizontal[target.index(x, y)]) {
-                    *value += sample * weight;
+                let start = y * target.width;
+                let input = horizontal[start..start + target.width].as_flattened();
+                let (outputs, tail) = output.as_chunks_mut::<LANES>();
+                let (inputs, last) = input.as_chunks::<LANES>();
+                for (output, &input) in outputs.iter_mut().zip(inputs) {
+                    *output = (F64::from_array(*output) + F64::from_array(input) * F64::splat(weight)).to_array();
+                }
+                for (output, &input) in tail.iter_mut().zip(last) {
+                    *output += input * weight;
                 }
             }
         }
@@ -68,36 +82,108 @@ enum Blend {
     Exposure([f64; 3]),
 }
 
+fn power(value: F64, exponent: f64) -> F64 {
+    match exponent {
+        0.0 => F64::splat(1.0),
+        1.0 => value,
+        _ => F64::from_array(value.to_array().map(|v| v.powf(exponent))),
+    }
+}
+
 impl Blend {
+    fn vector_weights(self, horizontal: F64, vertical: F64, pixels: &[Color; LANES], channels: usize) -> F64 {
+        match self {
+            Self::Focus(_) => horizontal.abs() + vertical.abs(),
+            Self::Exposure([contrast, saturation, exposure]) => {
+                let [r, g, b] = bands(pixels);
+                let middle = F64::splat(0.5);
+                let (dr, dg, db) = (r - middle, g - middle, b - middle);
+                let mut exposures = dr * dr;
+                let minimum = F64::splat(1e-12);
+                let mut chroma = F64::splat(1.0);
+                if channels == 3 {
+                    exposures += dg * dg;
+                    exposures += db * db;
+                    if saturation != 0.0 {
+                        let average = (r + g + b) / F64::splat(3.0);
+                        let (r, g, b) = (r - average, g - average, b - average);
+                        let deviation = ((r * r + g * g + b * b) / F64::splat(3.0)).sqrt();
+                        chroma = power(deviation.simd_max(minimum), saturation);
+                    }
+                }
+                let well_exposed =
+                    if exposure == 0.0 { F64::splat(1.0) } else { power(exp_negative(-exposures / F64::splat(2.0 * 0.2_f64.powi(2))), exposure) };
+                power((horizontal + vertical).abs().simd_max(minimum), contrast) * chroma * well_exposed
+            }
+        }
+    }
+
+    fn scalar_weight(self, horizontal: f64, vertical: f64, color: &[f64]) -> f64 {
+        match self {
+            Self::Focus(_) => horizontal.abs() + vertical.abs(),
+            Self::Exposure([contrast, saturation, exposure]) => {
+                let average = color.iter().sum::<f64>() / color.len() as f64;
+                let deviation = (color.iter().map(|v| (v - average).powi(2)).sum::<f64>() / color.len() as f64).sqrt();
+                let well_exposed = (-color.iter().map(|v| (v - 0.5).powi(2)).sum::<f64>() / (2.0 * 0.2_f64.powi(2))).exp();
+                (horizontal + vertical).abs().max(1e-12).powf(contrast)
+                    * (if color.len() == 1 { 1.0 } else { deviation.max(1e-12) }).powf(saturation)
+                    * well_exposed.powf(exposure)
+            }
+        }
+    }
+
     fn weights(self, grid: Grid, pixels: &[Color], channels: usize) -> PyResult<Vec<[f64; 1]>> {
         let mut gray = reserved(grid.len())?;
-        gray.extend(pixels.iter().map(|&color| luma(color, channels)));
-        let mut weights = zeros(grid.len())?;
-        chunks_mut_above(&mut weights, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, weights| {
-            for (j, weight) in weights.iter_mut().enumerate() {
-                let i = chunk * CHUNK_PIXELS + j;
-                let (x, y) = grid.xy(i);
-                let horizontal = 2.0 * gray[i] - gray[grid.index(x.saturating_sub(1), y)] - gray[grid.index((x + 1).min(grid.width - 1), y)];
-                let vertical = 2.0 * gray[i] - gray[grid.index(x, y.saturating_sub(1))] - gray[grid.index(x, (y + 1).min(grid.height - 1))];
-                *weight = [match self {
-                    Self::Focus(_) => horizontal.abs() + vertical.abs(),
-                    Self::Exposure([contrast, saturation, exposure]) => {
-                        let color = &pixels[i][..channels];
-                        let average = color.iter().sum::<f64>() / channels as f64;
-                        let deviation = (color.iter().map(|v| (v - average).powi(2)).sum::<f64>() / channels as f64).sqrt();
-                        let well_exposed = (-color.iter().map(|v| (v - 0.5).powi(2)).sum::<f64>() / (2.0 * 0.2_f64.powi(2))).exp();
-                        ((horizontal + vertical).abs().max(1e-12)).powf(contrast)
-                            * (if channels == 1 { 1.0 } else { deviation.max(1e-12) }).powf(saturation)
-                            * well_exposed.powf(exposure)
-                    }
-                }];
+        let (blocks, tail) = pixels.as_chunks::<LANES>();
+        for block in blocks {
+            let [r, g, b] = bands(block);
+            let luminance = if channels == 1 { r } else { r * F64::splat(0.299) + g * F64::splat(0.587) + b * F64::splat(0.114) };
+            gray.extend_from_slice(&luminance.to_array());
+        }
+        gray.extend(tail.iter().map(|&color| luma(color, channels)));
+        let mut weights: Vec<[f64; 1]> = zeros(grid.len())?;
+        let width = grid.width;
+        let rows = (CHUNK_PIXELS / width).max(1);
+        chunks_mut_above(&mut weights, rows * width, MIN_PARALLEL_BYTES, |chunk, weights| {
+            for (y, output) in weights.chunks_exact_mut(width).enumerate() {
+                let y = chunk * rows + y;
+                let start = y * width;
+                let row = &gray[start..start + width];
+                let above = &gray[y.saturating_sub(1) * width..];
+                let below = &gray[(y + 1).min(grid.height - 1) * width..];
+                let scalar = |x: usize| {
+                    let center = 2.0 * row[x];
+                    let horizontal = center - row[x.saturating_sub(1)] - row[(x + 1).min(width - 1)];
+                    let vertical = center - above[x] - below[x];
+                    self.scalar_weight(horizontal, vertical, &pixels[start + x][..channels])
+                };
+                output[0][0] = scalar(0);
+                let mut x = 1;
+                while x + LANES < width {
+                    let center = F64::from_slice(&row[x..]) * F64::splat(2.0);
+                    let horizontal = center - F64::from_slice(&row[x - 1..]) - F64::from_slice(&row[x + 1..]);
+                    let vertical = center - F64::from_slice(&above[x..]) - F64::from_slice(&below[x..]);
+                    let samples = pixels[start + x..].first_chunk().unwrap();
+                    let out = self.vector_weights(horizontal, vertical, samples, channels);
+                    out.copy_to_slice(output[x..x + LANES].as_flattened_mut());
+                    x += LANES;
+                }
+                for (j, [weight]) in output[x..].iter_mut().enumerate() {
+                    *weight = scalar(x + j);
+                }
             }
         });
         if let Self::Focus(radius) = self {
             if radius > 0 {
                 mean(grid, &mut weights, radius)?;
             }
-            for [value] in &mut weights {
+            let (blocks, tail) = weights.as_flattened_mut().as_chunks_mut::<LANES>();
+            for block in blocks {
+                let value = F64::from_array(*block) + F64::splat(1e-4);
+                let square = value * value;
+                *block = (square * square).to_array();
+            }
+            for value in tail {
                 *value = (*value + 1e-4).powi(4);
             }
         }
@@ -158,8 +244,18 @@ fn add_pyramid(levels: &mut [(Grid, Vec<Color>)], mut colors: Vec<Color>, mut we
             (Vec::new(), Vec::new())
         };
         chunks_mut_above(&mut levels[level].1, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, output| {
-            for (j, output) in output.iter_mut().enumerate() {
-                let i = chunk * CHUNK_PIXELS + j;
+            let start = chunk * CHUNK_PIXELS;
+            let (blocks, tail) = output.as_chunks_mut::<LANES>();
+            for (j, block) in blocks.iter_mut().enumerate() {
+                let i = start + j * LANES;
+                let current = bands(block);
+                let high = bands(colors[i..].first_chunk().unwrap());
+                let low = expanded.get(i..).and_then(<[_]>::first_chunk).map_or([F64::splat(0.0); 3], bands);
+                let w = F64::from_slice(weights.as_flattened().get(i..).unwrap());
+                *block = pixels(std::array::from_fn(|c| current[c] + (high[c] - low[c]) * w));
+            }
+            for (j, output) in tail.iter_mut().enumerate() {
+                let i = start + blocks.len() * LANES + j;
                 let low = expanded.get(i).copied().unwrap_or([0.0; 3]);
                 for ((value, high), low) in output.iter_mut().zip(colors[i]).zip(low) {
                     *value += (high - low) * weights[i][0];
@@ -193,9 +289,7 @@ fn fuse(images: &[&Image], offsets: &[(f64, f64)], levels: Option<usize>, blend:
     for (&image, &offset) in images.iter().zip(offsets) {
         let colors = overlap.read(&Raster::new(image)?, offset)?;
         let weights = blend.weights(overlap.grid, &colors, reference.colors)?;
-        for ([total], [weight]) in totals.iter_mut().zip(&weights) {
-            *total += weight;
-        }
+        update_sum::<false>(totals.as_flattened_mut(), weights.as_flattened());
     }
     let mut pyramid = Vec::new();
     let mut grid = overlap.grid;
@@ -209,7 +303,12 @@ fn fuse(images: &[&Image], offsets: &[(f64, f64)], levels: Option<usize>, blend:
     for (&image, &offset) in images.iter().zip(offsets) {
         let colors = overlap.read(&Raster::new(image)?, offset)?;
         let mut weights = blend.weights(overlap.grid, &colors, reference.colors)?;
-        for ([weight], [total]) in weights.iter_mut().zip(&totals) {
+        let (blocks, tail) = weights.as_flattened_mut().as_chunks_mut::<LANES>();
+        let (divisors, last) = totals.as_flattened().as_chunks::<LANES>();
+        for (weight, &total) in blocks.iter_mut().zip(divisors) {
+            *weight = (F64::from_array(*weight) / F64::from_array(total)).to_array();
+        }
+        for (weight, &total) in tail.iter_mut().zip(last) {
             *weight /= total;
         }
         add_pyramid(&mut pyramid, colors, weights)?;
@@ -217,11 +316,7 @@ fn fuse(images: &[&Image], offsets: &[(f64, f64)], levels: Option<usize>, blend:
     let (mut grid, mut colors) = pyramid.pop().expect("at least one level");
     while let Some((target, mut laplacian)) = pyramid.pop() {
         let expanded = resample(&colors, grid, target, expand_taps)?;
-        for (pixel, coarse) in laplacian.iter_mut().zip(expanded) {
-            for (value, coarse) in pixel.iter_mut().zip(coarse) {
-                *value += coarse;
-            }
-        }
+        update_sum::<false>(laplacian.as_flattened_mut(), expanded.as_flattened());
         (grid, colors) = (target, laplacian);
     }
     reference.write_region((grid.width as u32, grid.height as u32), &colors, Some(overlap.origin))

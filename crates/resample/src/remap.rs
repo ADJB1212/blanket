@@ -1,9 +1,9 @@
 use std::ops::Range;
 use std::simd::num::{SimdFloat, SimdUint};
-use std::simd::{Simd, StdFloat};
+use std::simd::{Mask, Select, Simd, StdFloat, ToBytes};
 
 use blanket_core::buffers::{buffer, output};
-use blanket_core::pixels::{load, store};
+use blanket_core::pixels::{load, load_word_bytes, store};
 use blanket_core::{Image, PixelMode};
 use blanket_kernels::parallel::chunks_mut;
 use blanket_kernels::projective::Projection;
@@ -11,7 +11,7 @@ use blanket_resample_kernels::remap::{Accumulator, lens_map};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::lens::{Calibration, Vignetting};
+use crate::lens::{Calibration, RadialResponse, Vignetting};
 
 #[derive(Clone, Copy)]
 enum Border {
@@ -54,7 +54,43 @@ struct Sampler<'a> {
     maximum: f64,
     border: Border,
     fill: &'a [f64],
-    vignetting: Option<Vignetting>,
+    vignetting: Option<RadialResponse>,
+}
+
+enum Location {
+    Fill,
+    Exact(i64, i64),
+    Interpolate(Taps),
+}
+
+struct Taps {
+    x: i64,
+    y: i64,
+    tx: f64,
+    ty: f64,
+    method: u8,
+}
+
+impl Taps {
+    fn for_each(self, mut sample: impl FnMut(i64, i64, f64)) {
+        let (first, count) = if self.method == 2 { (0, 2) } else { (-1, 4) };
+        let axis = |fraction: f64| {
+            if self.method == 2 {
+                [1.0 - fraction, fraction, 0.0, 0.0]
+            } else {
+                std::array::from_fn(|i| super::kernel(fraction - f64::from(first + i as i32), 3))
+            }
+        };
+        let (horizontal, vertical) = (axis(self.tx), axis(self.ty));
+        for (dy, &wy) in vertical[..count].iter().enumerate() {
+            for (dx, &wx) in horizontal[..count].iter().enumerate() {
+                let weight = wx * wy;
+                if weight != 0.0 {
+                    sample(self.x + i64::from(first) + dx as i64, self.y + i64::from(first) + dy as i64, weight);
+                }
+            }
+        }
+    }
 }
 
 impl Sampler<'_> {
@@ -89,13 +125,23 @@ impl Sampler<'_> {
         if self.channels < 3 { 1 } else { 3 }
     }
 
+    fn corrected(&self, pixel: &[u8], response: f64) -> [f64; 4] {
+        if self.channels < 3 {
+            let gray = self.read(pixel, 0) / response;
+            let alpha = if self.channels == 2 { self.read(pixel, 1) } else { 0.0 };
+            return [gray, alpha, 0.0, 0.0];
+        }
+        let samples = Simd::from_array(std::array::from_fn(|c| if c < self.channels { self.read(pixel, c) } else { 0.0 }));
+        let mask = Mask::<i64, 4>::from_array([true, true, true, false]);
+        mask.select(samples / Simd::splat(response), samples).to_array()
+    }
+
     fn sample_exact(&self, x: i64, y: i64, destination: &mut [u8]) {
         if let Some((x, y)) = self.position(x, y) {
             let pixel = self.at(x, y);
             destination.copy_from_slice(pixel);
-            if let Some(model) = self.vignetting {
-                let response = model.response_at(x, y);
-                let values: [f64; 3] = std::array::from_fn(|c| if c < self.color_channels() { self.read(pixel, c) / response } else { 0.0 });
+            if let Some(model) = &self.vignetting {
+                let values = self.corrected(pixel, model.at(x, y));
                 self.write(&values[..self.color_channels()], destination);
             }
         } else {
@@ -116,65 +162,139 @@ impl Sampler<'_> {
         }
     }
 
-    fn sample(&self, x: f64, y: f64, method: u8, premultiply: bool, destination: &mut [u8]) {
+    fn locate(&self, x: f64, y: f64, method: u8) -> Location {
         if !x.is_finite() || !y.is_finite() {
-            self.write(self.fill, destination);
-            return;
+            return Location::Fill;
         }
         let x = self.border.coordinate(x, self.width);
         let y = self.border.coordinate(y, self.height);
-        let (ix, iy) = (x.floor() as i64, y.floor() as i64);
         if method == 0 {
-            self.sample_exact(ix, iy, destination);
-            return;
+            return Location::Exact(x.floor() as i64, y.floor() as i64);
         }
         let (x, y) = (x - 0.5, y - 0.5);
         let (ix, iy) = (x.floor() as i64, y.floor() as i64);
         let (tx, ty) = (x - x.floor(), y - y.floor());
         // Preserve exact samples, including hidden color and float bit patterns.
-        if tx == 0.0 && ty == 0.0 {
-            self.sample_exact(ix, iy, destination);
-            return;
-        }
+        if tx == 0.0 && ty == 0.0 { Location::Exact(ix, iy) } else { Location::Interpolate(Taps { x: ix, y: iy, tx, ty, method }) }
+    }
+
+    fn sample(&self, x: f64, y: f64, method: u8, premultiply: bool, destination: &mut [u8]) {
+        let taps = match self.locate(x, y, method) {
+            Location::Fill => return self.write(self.fill, destination),
+            Location::Exact(x, y) => return self.sample_exact(x, y, destination),
+            Location::Interpolate(taps) => taps,
+        };
         let alpha = self.channels - 1;
         let premultiply = premultiply && matches!(self.mode, PixelMode::La | PixelMode::Rgba | PixelMode::RgbaF);
         let mut accumulator = Accumulator::new(premultiply.then_some(alpha), self.maximum);
-        let offsets = if method == 2 { 0..2 } else { -1..3 };
-        for dy in offsets.clone() {
-            for dx in offsets.clone() {
-                let weight = if method == 2 {
-                    (if dx == 0 { 1.0 - tx } else { tx }) * (if dy == 0 { 1.0 - ty } else { ty })
+        taps.for_each(|x, y, weight| {
+            let samples = if let Some((x, y)) = self.position(x, y) {
+                let pixel = self.at(x, y);
+                if let Some(model) = &self.vignetting {
+                    self.corrected(pixel, model.at(x, y))
                 } else {
-                    super::kernel(tx - f64::from(dx), 3) * super::kernel(ty - f64::from(dy), 3)
-                };
-                if weight == 0.0 {
-                    continue;
+                    std::array::from_fn(|c| if c < self.channels { self.read(pixel, c) } else { 0.0 })
                 }
-                let (x, y) = (ix + i64::from(dx), iy + i64::from(dy));
-                let samples = if let Some(model) = self.vignetting
-                    && let Some((x, y)) = self.position(x, y)
-                {
-                    let pixel = self.at(x, y);
-                    let response = model.response_at(x, y);
-                    std::array::from_fn(|c| {
-                        if c < self.color_channels() {
-                            self.read(pixel, c) / response
-                        } else if c < self.channels {
-                            self.read(pixel, c)
-                        } else {
-                            0.0
-                        }
-                    })
-                } else {
-                    let pixel = self.pixel(x, y);
-                    let get = |channel| pixel.map_or(self.fill[channel], |pixel| self.read(pixel, channel));
-                    std::array::from_fn(|channel| if channel < self.channels { get(channel) } else { 0.0 })
-                };
-                accumulator.add(samples, weight);
-            }
-        }
+            } else {
+                std::array::from_fn(|c| self.fill.get(c).copied().unwrap_or(0.0))
+            };
+            accumulator.add(samples, weight);
+        });
         let values = accumulator.finish();
         self.write(&values[..self.channels], destination);
+    }
+
+    fn sample_color(&self, x: f64, y: f64, c: usize, method: u8, premultiply: bool, dst: &mut [u8]) {
+        let taps = match self.locate(x, y, method) {
+            Location::Fill => return self.write(&[self.fill[c]], dst),
+            Location::Exact(x, y) => {
+                if let Some((x, y)) = self.position(x, y) {
+                    let pixel = self.at(x, y);
+                    if let Some(model) = &self.vignetting {
+                        self.write(&[self.read(pixel, c) / model.at(x, y)], dst);
+                    } else {
+                        dst.copy_from_slice(&pixel[c * self.sample_bytes..][..self.sample_bytes]);
+                    }
+                } else {
+                    self.write(&[self.fill[c]], dst);
+                }
+                return;
+            }
+            Location::Interpolate(taps) => taps,
+        };
+        let premultiply = premultiply && self.channels == 4;
+        let mut sum = Simd::<f64, 2>::splat(0.0);
+        taps.for_each(|x, y, weight| {
+            let (mut color, alpha) = if let Some((x, y)) = self.position(x, y) {
+                let pixel = self.at(x, y);
+                let color = self.read(pixel, c);
+                let color = self.vignetting.as_ref().map_or(color, |model| color / model.at(x, y));
+                (color, if premultiply { self.read(pixel, 3) } else { 0.0 })
+            } else {
+                (self.fill[c], if premultiply { self.fill[3] } else { 0.0 })
+            };
+            if premultiply {
+                let coverage = alpha / self.maximum;
+                color = if coverage == 0.0 { 0.0 } else { color * coverage };
+            }
+            sum += Simd::splat(weight) * Simd::from_array([color, alpha]);
+        });
+        let [color, alpha] = sum.to_array();
+        let color = if premultiply {
+            let coverage = alpha / self.maximum;
+            if coverage > 0.0 { color / coverage } else { 0.0 }
+        } else {
+            color
+        };
+        self.write(&[color], dst);
+    }
+
+    fn sample_chromatic(&self, points: [(f64, f64); 3], chromatic: (f64, f64), method: u8, premultiply: bool, pixel: &mut [u8]) {
+        let [(x, y), red, blue] = points;
+        self.sample(x, y, method, premultiply, pixel);
+        for (c, scale, (x, y)) in [(0, chromatic.0, red), (2, chromatic.1, blue)] {
+            if scale != 1.0 {
+                let sample = c * self.sample_bytes..(c + 1) * self.sample_bytes;
+                self.sample_color(x, y, c, method, premultiply, &mut pixel[sample]);
+            }
+        }
+    }
+}
+
+fn map_point(bytes: &[u8; 12]) -> (f64, f64) {
+    let x = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let y = f32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    (f64::from(x), f64::from(y))
+}
+
+fn corrected_coordinates(
+    sample: &Sampler<'_>, map: &[u8], destination: &mut [u8], chromatic: (f64, f64), center: (f64, f64), method: u8, premultiply: bool,
+) {
+    let stride = sample.channels * sample.sample_bytes;
+    let (cmap, tail) = map.as_chunks::<{ 12 * 16 }>();
+    type Coordinates = Simd<f64, 16>;
+    let scale = |xy: Coordinates, origin, factor| {
+        let origin = Coordinates::splat(origin);
+        origin + (xy - origin) * Coordinates::splat(factor)
+    };
+    for (map, pixels) in cmap.iter().zip(destination.chunks_exact_mut(stride * 16)) {
+        let [x, y, _] = load_word_bytes::<3>(map);
+        let decode = |words: Simd<u32, 16>| {
+            let words = if cfg!(target_endian = "big") { Simd::from_le_bytes(words.to_ne_bytes()) } else { words };
+            Simd::<f32, 16>::from_bits(words).cast::<f64>()
+        };
+        let (x, y) = (decode(x), decode(y));
+        let (rx, ry) = (scale(x, center.0, chromatic.0), scale(y, center.1, chromatic.0));
+        let (bx, by) = (scale(x, center.0, chromatic.1), scale(y, center.1, chromatic.1));
+        for (i, pixel) in pixels.chunks_exact_mut(stride).enumerate() {
+            sample.sample_chromatic([(x[i], y[i]), (rx[i], ry[i]), (bx[i], by[i])], chromatic, method, premultiply, pixel);
+        }
+    }
+    let remaining = &mut destination[cmap.len() * 16 * stride..];
+    for (bytes, pixel) in tail.as_chunks::<12>().0.iter().zip(remaining.chunks_exact_mut(stride)) {
+        let (x, y) = map_point(bytes);
+        let adjust = |scale| (center.0 + (x - center.0) * scale, center.1 + (y - center.1) * scale);
+        sample.sample_chromatic([(x, y), adjust(chromatic.0), adjust(chromatic.1)], chromatic, method, premultiply, pixel);
     }
 }
 
@@ -247,7 +367,7 @@ pub(crate) fn ops_remap(
             return Err(PyValueError::new_err("chromatic scales must be finite and positive and require an RGB image"));
         }
         if coefficients != (0.0, 0.0) {
-            sampler.vignetting = Some(Vignetting::new(image.size(), origin, focal, coefficients)?);
+            sampler.vignetting = Some(Vignetting::new(image.size(), origin, focal, coefficients)?.responses(image.size())?);
         }
         chromatic = scales;
         center = origin;
@@ -257,24 +377,15 @@ pub(crate) fn ops_remap(
     let mut pixels = buffer(coordinates.size(), stride)?;
     py.detach(|| {
         chunks_mut(&mut pixels, stride * 4096, |chunk, destination| {
-            for (i, pixel) in destination.chunks_exact_mut(stride).enumerate() {
-                let offset = (chunk * 4096 + i) * 12;
-                let x = f32::from_le_bytes(map[offset..offset + 4].try_into().unwrap());
-                let y = f32::from_le_bytes(map[offset + 4..offset + 8].try_into().unwrap());
-                let (x, y) = (f64::from(x), f64::from(y));
-                sampler.sample(x, y, method, premultiply_alpha, pixel);
-                if chromatic != (1.0, 1.0) {
-                    let mut shifted = [0; 16];
-                    for (c, scale) in [(0, chromatic.0), (2, chromatic.1)] {
-                        if scale != 1.0 {
-                            let sx = center.0 + (x - center.0) * scale;
-                            let sy = center.1 + (y - center.1) * scale;
-                            sampler.sample(sx, sy, method, premultiply_alpha, &mut shifted[..stride]);
-                            let sample = c * sampler.sample_bytes..(c + 1) * sampler.sample_bytes;
-                            pixel[sample.clone()].copy_from_slice(&shifted[sample]);
-                        }
-                    }
+            let start = chunk * 4096 * 12;
+            let map = &map[start..start + destination.len() / stride * 12];
+            if chromatic == (1.0, 1.0) {
+                for (bytes, pixel) in map.as_chunks::<12>().0.iter().zip(destination.chunks_exact_mut(stride)) {
+                    let (x, y) = map_point(bytes);
+                    sampler.sample(x, y, method, premultiply_alpha, pixel);
                 }
+            } else {
+                corrected_coordinates(&sampler, map, destination, chromatic, center, method, premultiply_alpha);
             }
         });
         output(image, coordinates.size(), pixels)
@@ -557,4 +668,66 @@ pub(crate) fn ops_lens_map(py: Python<'_>, size: (u32, u32), coefficients: [f64;
         });
         Image::from_color_float_bytes(size.0, size.1, PixelMode::RgbF, pixels)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_band_sampling_matches_the_full_pixel_sampler() {
+        let size = (19, 9);
+        let source: Vec<_> = (0..size.0 * size.1 * 4).flat_map(|i| ((i * 31 % 127) as f32 / 127.0).to_le_bytes()).collect();
+        let center = (9.25, 4.75);
+        let model = Vignetting::new(size, center, (9.5, 4.5), (-0.2, 0.04)).unwrap();
+        let chromatic = (0.93, 1.07);
+        let fill = [0.125, 0.4, 0.875, 0.0];
+        let coordinates: Vec<_> = (0..37)
+            .map(|i| match i % 7 {
+                0 => (f32::INFINITY, 1.0),
+                1 => (4.5, 2.5),
+                _ => (i as f32 * 0.63 - 2.0, (i % 11) as f32 * 0.92 - 0.75),
+            })
+            .collect();
+        let map: Vec<_> = coordinates.iter().flat_map(|&(x, y)| [x, y, 0.0].into_iter().flat_map(f32::to_le_bytes)).collect();
+        for border in [Border::Constant, Border::Clamp, Border::Reflect, Border::Wrap] {
+            for vignetting in [None, Some(model.responses(size).unwrap())] {
+                let sampler = Sampler {
+                    source: &source,
+                    width: size.0 as usize,
+                    height: size.1 as usize,
+                    channels: 4,
+                    sample_bytes: 4,
+                    mode: PixelMode::RgbaF,
+                    maximum: 1.0,
+                    border,
+                    fill: &fill,
+                    vignetting,
+                };
+                for method in [0, 2, 3] {
+                    for premultiply in [false, true] {
+                        let mut guarded = vec![177; coordinates.len() * 16 + 6];
+                        let output = &mut guarded[1..1 + coordinates.len() * 16];
+                        corrected_coordinates(&sampler, &map, output, chromatic, center, method, premultiply);
+                        for (&(x, y), &actual) in coordinates.iter().zip(output.as_chunks::<16>().0) {
+                            let (x, y) = (f64::from(x), f64::from(y));
+                            let mut expected = [0; 16];
+                            sampler.sample(x, y, method, premultiply, &mut expected);
+                            for (channel, scale) in [(0, chromatic.0), (2, chromatic.1)] {
+                                let sx = center.0 + (x - center.0) * scale;
+                                let sy = center.1 + (y - center.1) * scale;
+                                let mut pixel = [0; 16];
+                                sampler.sample(sx, sy, method, premultiply, &mut pixel);
+                                let offset = channel * 4;
+                                expected[offset..offset + 4].copy_from_slice(&pixel[offset..offset + 4]);
+                            }
+                            assert_eq!(actual, expected, "method {method}, x {x}, y {y}, premultiply {premultiply}");
+                        }
+                        assert_eq!(guarded[0], 177);
+                        assert_eq!(guarded[1 + coordinates.len() * 16..], [177; 5]);
+                    }
+                }
+            }
+        }
+    }
 }

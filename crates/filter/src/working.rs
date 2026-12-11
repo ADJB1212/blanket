@@ -1,9 +1,15 @@
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::num::SimdFloat;
+use std::simd::{Select, Simd, ToBytes};
+
 use blanket_core::buffers::{copy, output, reserved, reserved_buffer};
 use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
 use blanket_core::samples::{self, SampleReader};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+use crate::simd::{F64, LANES, bands};
 
 pub(super) type Color = [f64; 3];
 
@@ -112,12 +118,34 @@ impl<'a> Raster<'a> {
 
     pub(super) fn read(&self) -> PyResult<Vec<Color>> {
         let mut result = reserved(self.grid.len())?;
-        for i in 0..self.grid.len() {
+        let end = self.grid.len() / 16 * 16;
+        let scale = Simd::<f64, 16>::splat(self.maximum);
+        let minimum = Simd::splat(0.0);
+        let maximum = Simd::splat(1.0);
+        let invalid = || PyValueError::new_err("restoration requires finite float color samples in [0, 1]");
+        let float = self.image.pixel_mode().is_float();
+        for i in (0..end).step_by(16) {
+            let mut bands = [minimum; 3];
+            for (c, samples) in bands[..self.colors].iter_mut().enumerate() {
+                let value = self.reader.band_f64(i, c);
+                if float {
+                    if !(value.simd_ge(minimum) & value.simd_le(maximum)).all() {
+                        return Err(invalid());
+                    }
+                    *samples = value;
+                } else {
+                    *samples = value / scale;
+                }
+            }
+            let pixels: [Color; 16] = std::array::from_fn(|j| std::array::from_fn(|c| bands[c][j]));
+            result.extend_from_slice(&pixels);
+        }
+        for i in end..self.grid.len() {
             let mut color = [0.0; 3];
             for (c, sample) in color[..self.colors].iter_mut().enumerate() {
                 *sample = self.reader.get_f64(i * self.channels + c) / self.maximum;
                 if !(0.0..=1.0).contains(sample) {
-                    return Err(PyValueError::new_err("restoration requires finite float color samples in [0, 1]"));
+                    return Err(invalid());
                 }
             }
             result.push(color);
@@ -134,7 +162,7 @@ impl<'a> Raster<'a> {
         let stride = self.image.raw_bytes_per_pixel();
         let same_size = size == self.image.size();
         let grid = Grid::new(size);
-        let mut bytes = if same_size {
+        let mut bytes = if same_size && self.colors < self.channels {
             copy(self.reader.bytes())?
         } else {
             let mut bytes = reserved_buffer(size, stride)?;
@@ -142,6 +170,13 @@ impl<'a> Raster<'a> {
             bytes
         };
         let sample_bytes = stride / self.channels;
+        if matches!(mode, PixelMode::F | PixelMode::RgbF) {
+            chunks_mut(&mut bytes, CHUNK_PIXELS * stride, |chunk, output| {
+                let start = chunk * CHUNK_PIXELS;
+                write_float_colors(&colors[start..start + output.len() / stride], output, self.colors);
+            });
+            return output(self.image, size, bytes);
+        }
         let write = |data: &mut [u8], sample: f64| match sample_bytes {
             1 => data[0] = sample.round() as u8,
             2 => {
@@ -174,30 +209,108 @@ impl<'a> Raster<'a> {
     }
 }
 
+fn write_float_colors(colors: &[Color], output: &mut [u8], channels: usize) {
+    let (output, tail) = output.as_chunks_mut::<{ LANES * 4 }>();
+    let lo = F64::splat(0.0);
+    let hi = F64::splat(1.0);
+    let bytes = |value: F64| {
+        let value = value.simd_lt(lo).select(lo, value);
+        value.simd_gt(hi).select(hi, value).cast::<f32>().to_le_bytes().to_array()
+    };
+    if channels == 3 {
+        let (colors, last) = colors.as_flattened().as_chunks::<LANES>();
+        for (output, &color) in output.iter_mut().zip(colors) {
+            *output = bytes(F64::from_array(color));
+        }
+        for (output, &color) in tail.as_chunks_mut::<4>().0.iter_mut().zip(last) {
+            *output = (color.clamp(0.0, 1.0) as f32).to_le_bytes();
+        }
+    } else {
+        let (colors, last) = colors.as_chunks::<LANES>();
+        for (output, color) in output.iter_mut().zip(colors) {
+            *output = bytes(bands(color)[0]);
+        }
+        for (output, color) in tail.as_chunks_mut::<4>().0.iter_mut().zip(last) {
+            *output = (color[0].clamp(0.0, 1.0) as f32).to_le_bytes();
+        }
+    }
+}
+
 pub(super) fn luma([r, g, b]: Color, colors: usize) -> f64 {
     if colors == 1 { r } else { 0.299 * r + 0.587 * g + 0.114 * b }
 }
 
-fn sliding_mean<const N: usize>(source: &[[f64; N]], target: &mut [[f64; N]], start: usize, stride: usize, len: usize, radius: usize) {
+fn horizontal_mean<const N: usize>(source: &[[f64; N]], target: &mut [[f64; N]], radius: usize) {
     let mut begin = 0;
     let mut end = 0;
     let mut sum = [0.0; N];
-    for i in 0..len {
-        let limit = i.saturating_add(radius).saturating_add(1).min(len);
+    for (i, pixel) in target.iter_mut().enumerate() {
+        let limit = i.saturating_add(radius).saturating_add(1).min(source.len());
         while end < limit {
-            for (total, value) in sum.iter_mut().zip(source[start + end * stride]) {
+            for (total, value) in sum.iter_mut().zip(source[end]) {
                 *total += value;
             }
             end += 1;
         }
         let left = i.saturating_sub(radius);
         while begin < left {
-            for (total, value) in sum.iter_mut().zip(source[start + begin * stride]) {
+            for (total, value) in sum.iter_mut().zip(source[begin]) {
                 *total -= value;
             }
             begin += 1;
         }
-        target[start + i * stride] = sum.map(|v| v / (end - begin) as f64);
+        *pixel = sum.map(|v| v / (end - begin) as f64);
+    }
+}
+
+pub(super) fn update_sum<const SUBTRACT: bool>(sum: &mut [f64], row: &[f64]) {
+    let (blocks, tail) = sum.as_chunks_mut::<LANES>();
+    let (rows, last) = row.as_chunks::<LANES>();
+    for (sum, &src) in blocks.iter_mut().zip(rows) {
+        let (a, b) = (F64::from_array(*sum), F64::from_array(src));
+        *sum = (if SUBTRACT { a - b } else { a + b }).to_array();
+    }
+    for (sum, &src) in tail.iter_mut().zip(last) {
+        if SUBTRACT {
+            *sum -= src;
+        } else {
+            *sum += src;
+        }
+    }
+}
+
+fn vertical_mean<const N: usize>(grid: Grid, source: &[[f64; N]], target: &mut [[f64; N]], radius: usize) {
+    const TILE_WIDTH: usize = 128;
+    for x in (0..grid.width).step_by(TILE_WIDTH) {
+        let count = (grid.width - x).min(TILE_WIDTH);
+        let mut sum = [[0.0; N]; TILE_WIDTH];
+        let sum = sum[..count].as_flattened_mut();
+        let (mut begin, mut end) = (0, 0);
+        for y in 0..grid.height {
+            let limit = y.saturating_add(radius).saturating_add(1).min(grid.height);
+            while end < limit {
+                let start = grid.index(x, end);
+                update_sum::<false>(sum, source[start..start + count].as_flattened());
+                end += 1;
+            }
+            let top = y.saturating_sub(radius);
+            while begin < top {
+                let start = grid.index(x, begin);
+                update_sum::<true>(sum, source[start..start + count].as_flattened());
+                begin += 1;
+            }
+            let start = grid.index(x, y);
+            let output = target[start..start + count].as_flattened_mut();
+            let denominator = (end - begin) as f64;
+            let (blocks, tail) = output.as_chunks_mut::<LANES>();
+            let (sums, last) = sum.as_chunks::<LANES>();
+            for (out, &sum) in blocks.iter_mut().zip(sums) {
+                *out = (F64::from_array(sum) / F64::splat(denominator)).to_array();
+            }
+            for (out, &sum) in tail.iter_mut().zip(last) {
+                *out = sum / denominator;
+            }
+        }
     }
 }
 
@@ -205,12 +318,10 @@ pub(super) fn box_mean<const N: usize>(grid: Grid, values: &mut [[f64; N]], scra
     if radius == 0 {
         return;
     }
-    for y in 0..grid.height {
-        sliding_mean(values, scratch, y * grid.width, 1, grid.width, radius);
+    for (source, target) in values.chunks_exact(grid.width).zip(scratch.chunks_exact_mut(grid.width)) {
+        horizontal_mean(source, target, radius);
     }
-    for x in 0..grid.width {
-        sliding_mean(scratch, values, x, grid.width, grid.height, radius);
-    }
+    vertical_mean(grid, scratch, values, radius);
 }
 
 pub(super) fn mean<const N: usize>(grid: Grid, values: &mut [[f64; N]], radius: usize) -> PyResult<()>
@@ -218,4 +329,46 @@ where [f64; N]: Default {
     let mut scratch = zeros(grid.len())?;
     box_mean(grid, values, &mut scratch, radius);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compare_box<const N: usize>(width: usize, radius: usize) {
+        let grid = Grid { width, height: 9 };
+        let source: Vec<[f64; N]> = (0..grid.len()).map(|i| std::array::from_fn(|c| ((i * 677 + c * 83) % 997) as f64 / 997.0)).collect();
+        let mut scratch = vec![[0.0; N]; grid.len()];
+        let mut horizontal = vec![[0.0; N]; grid.len()];
+        for (input, output) in source.chunks_exact(width).zip(horizontal.chunks_exact_mut(width)) {
+            horizontal_mean(input, output, radius);
+        }
+        let mut guarded = vec![[4.25; N]; grid.len() + 3];
+        let output = &mut guarded[1..1 + grid.len()];
+        output.copy_from_slice(&source);
+        box_mean(grid, output, &mut scratch, radius);
+        for x in 0..width {
+            let input: Vec<_> = (0..grid.height).map(|y| horizontal[grid.index(x, y)]).collect();
+            let mut expected = vec![[0.0; N]; grid.height];
+            horizontal_mean(&input, &mut expected, radius);
+            for (y, values) in expected.into_iter().enumerate() {
+                assert_eq!(output[grid.index(x, y)].map(f64::to_bits), values.map(f64::to_bits));
+            }
+        }
+        assert_eq!(guarded[0], [4.25; N]);
+        assert_eq!(guarded[grid.len() + 1..], [[4.25; N]; 2]);
+    }
+
+    #[test]
+    fn rolling_simd_windows_preserve_scalar_order_and_guards() {
+        for width in [1, 3, 4, 5, 19, 127, 128, 129, 133] {
+            for radius in [1, 5, 12, usize::MAX] {
+                compare_box::<1>(width, radius);
+                compare_box::<2>(width, radius);
+                compare_box::<3>(width, radius);
+                compare_box::<4>(width, radius);
+                compare_box::<6>(width, radius);
+            }
+        }
+    }
 }

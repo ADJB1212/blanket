@@ -8,13 +8,13 @@ import pytest
 from blanket import Image, ImageFilter
 
 
-@pytest.mark.parametrize("shape", [(1, 1), (5, 9), (6, 8), (11, 1)])
+@pytest.mark.parametrize("shape", [(1, 1), (5, 9), (6, 8), (11, 1), (16, 32), (17, 31)])
 def test_frequency_planes_match_numpy(shape):
     source = np.random.default_rng(10).normal(size=shape).astype(np.float32)
     image = Image.fromarray(source)
     image.info["test"] = [1, 2]
     real, imaginary = ImageFilter.fft2(image)
-    expected = np.fft.fft2(source)
+    expected = np.fft.fft2(source.astype(np.float64))
     np.testing.assert_allclose(real.to_numpy()[..., 0], expected.real, atol=2e-6)
     np.testing.assert_allclose(imaginary.to_numpy()[..., 0], expected.imag, atol=2e-6)
     assert real.info == image.info and real.info["test"] is not image.info["test"]
@@ -46,6 +46,30 @@ def test_frequency_mask_removes_periodic_noise_and_checks_symmetry():
         ImageFilter.fft2(Image.new("F", (1, 1), math.inf))
     with pytest.raises(ValueError, match="equal-sized"):
         ImageFilter.ifft2(image, unit)
+
+
+@pytest.mark.parametrize("size", [(1, 17), (4, 4), (17, 7), (32, 18)])
+def test_frequency_mask_keeps_inclusive_boundaries_in_vectors_and_tails(size):
+    width, height = size
+    radius = math.hypot(1 / width, 1 / height)
+    other = (0.5, -0.25, 0.25)
+    high = math.sqrt(0.5)
+    mask = ImageFilter.frequency_mask(size, bandpass=(0.25, high), notches=[(0.0, 0.0, radius), other])
+
+    def frequency(index, length):
+        return (index if index <= length // 2 else index - length) / length
+
+    def wrapped(a, b):
+        delta = abs(a - b)
+        return min(delta, 1 - delta)
+
+    expected = []
+    for y, x in np.ndindex(height, width):
+        i = min(y * width + x, (-y % height) * width + (-x % width))
+        fx, fy = frequency(i % width, width), frequency(i // width, height)
+        notch = any(math.hypot(wrapped(fx, nx), wrapped(fy, ny)) <= r for nx, ny, r in ((0.0, 0.0, radius), other, (-other[0], -other[1], other[2])))
+        expected.append(float(0.25 <= math.hypot(fx, fy) <= high and not notch))
+    assert list(mask.get_flattened_data()) == expected
 
 
 def test_guided_matches_clipped_local_linear_models():
@@ -95,6 +119,29 @@ def test_guided_alpha_and_domain_transform_preserve_current_samples():
     assert enlarged.getpixel((0, 0))[1] == 0
     assert enlarged.getpixel((1, 0))[1] == 19
     assert enlarged.getpixel((11, 1))[1] == 250
+
+
+@pytest.mark.parametrize("shape", [(1, 17), (7, 1), (5, 4), (7, 9), (11, 17)])
+def test_domain_transform_matches_recursive_scalar_sweeps(shape):
+    source = np.random.default_rng(30).uniform(0.1, 0.9, (*shape, 3)).astype(np.float32)
+    expected = source.astype(np.float64)
+    guide = expected.copy()
+    spatial, color, iterations = 4.0, 0.37, 3
+    normalization = math.sqrt((4**iterations - 1) * 2 / 3)
+    for step in range(iterations):
+        scale = normalization / 2 ** (iterations - step - 1)
+        for axis in (1, 0):
+            current = np.moveaxis(expected, axis, 0)
+            reference = np.moveaxis(guide, axis, 0)
+            distances = np.abs(reference[1:] - reference[:-1]).sum(axis=-1) / color + 1 / spatial
+            weights = np.exp(-scale * distances)[..., None]
+            for i in range(1, len(current)):
+                current[i] += weights[i - 1] * (current[i - 1] - current[i])
+            for i in range(len(current) - 1, 0, -1):
+                current[i - 1] += weights[i - 1] * (current[i] - current[i - 1])
+    image = Image.fromarray(source, mode="RGB;F")
+    result = ImageFilter.domain_transform(image, spatial_sigma=spatial, range_sigma=color, iterations=iterations)
+    np.testing.assert_allclose(result.to_numpy(), expected, atol=6e-8)
 
 
 def test_non_local_means_matches_direct_reflected_patch_distances():
@@ -205,6 +252,22 @@ def test_mertens_weights_and_pyramid_reconstruction():
     np.testing.assert_allclose(mean.to_numpy()[..., 0], (a + b) / 2, atol=1e-7)
     for image in [Image.fromarray(a), Image.fromarray(b[:, :1]), Image.new("RGB", (1, 1), "red")]:
         assert ImageFilter.exposure_fusion([image, image]).tobytes() == image.tobytes()
+
+
+def test_exposure_fusion_vector_and_scalar_tails_match_rgb_weights():
+    source = np.random.default_rng(2).uniform(0.05, 0.95, (3, 9, 19, 3)).astype(np.float32)
+    weights = []
+    for image in source.astype(np.float64):
+        gray = image @ [0.299, 0.587, 0.114]
+        padded = np.pad(gray, 1, mode="edge")
+        laplacian = 4 * gray - padded[1:-1, :-2] - padded[1:-1, 2:] - padded[:-2, 1:-1] - padded[2:, 1:-1]
+        well_exposed = np.exp(-((image - 0.5) ** 2).sum(axis=-1) / (2 * 0.2**2))
+        weights.append((np.maximum(np.abs(laplacian), 1e-12) ** 0.75) * image.std(axis=-1) ** 1.5 * well_exposed**3)
+    weights = np.asarray(weights)[..., None]
+    expected = (source * weights).sum(axis=0) / weights.sum(axis=0)
+    frames = [Image.fromarray(samples, mode="RGB;F") for samples in source]
+    result = ImageFilter.exposure_fusion(frames, contrast=0.75, saturation=1.5, well_exposedness=3, levels=1)
+    np.testing.assert_allclose(result.to_numpy(), expected, atol=6e-8)
 
 
 def test_restoration_controls_and_incompatible_frames():

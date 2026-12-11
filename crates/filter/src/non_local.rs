@@ -1,8 +1,12 @@
+use std::simd::StdFloat;
+use std::simd::num::SimdFloat;
+
 use blanket_core::Image;
 use blanket_core::buffers::{copy, output, reserved};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::simd::{F64, LANES, bands, exp_negative, pixels};
 use crate::working::{Color, Grid, Raster, box_mean, luma, zeros};
 
 const MAX_PATCH_RADIUS: i32 = 16;
@@ -26,6 +30,35 @@ fn squared_distance(a: Color, b: Color) -> [f64; 2] {
 
 fn weight(distance: f64, strength: f64) -> f64 {
     if strength == 0.0 { 0.0 } else { (-(distance.max(0.0).sqrt() / strength).powi(2)).exp() }
+}
+
+fn distance_row(output: &mut [[f64; 2]], a: &[Color], b: &[Color], columns: &[(usize, usize)], start: usize, end: usize) {
+    let (head, interior) = output.split_at_mut(start);
+    let (interior, tail) = interior.split_at_mut(end - start);
+    let mut x = start;
+    let (blocks, last) = interior.as_chunks_mut::<LANES>();
+    for block in blocks {
+        let (a_start, b_start) = columns[x];
+        let left = bands(a[a_start..].first_chunk().unwrap());
+        let right = bands(b[b_start..].first_chunk().unwrap());
+        let [y, cb, cr]: [F64; 3] = std::array::from_fn(|c| left[c] - right[c]);
+        *block = pixels([y * y, (cb * cb + cr * cr) * F64::splat(0.5)]);
+        x += LANES;
+    }
+    for (output, &(left, right)) in head.iter_mut().zip(columns) {
+        *output = squared_distance(a[left], b[right]);
+    }
+    for (output, &(left, right)) in last.iter_mut().chain(tail).zip(&columns[x..]) {
+        *output = squared_distance(a[left], b[right]);
+    }
+}
+
+fn weights(distance: F64, strength: f64) -> F64 {
+    if strength == 0.0 {
+        return F64::splat(0.0);
+    }
+    let scaled = distance.simd_max(F64::splat(0.0)).sqrt() / F64::splat(strength);
+    exp_negative(-(scaled * scaled))
 }
 
 struct Average {
@@ -100,26 +133,39 @@ fn filter_non_local_means(
                     let x = x as isize - radius as isize;
                     (reflected(x, grid.width), reflected(x + dx, grid.width))
                 }));
+                let x_start = (-dx).max(0) as usize;
+                let x_end = grid.width - dx.max(0) as usize;
                 for (y, row) in distances.chunks_exact_mut(padded.width).enumerate() {
                     let y = y as isize - radius as isize;
                     let a = reflected(y, grid.height) * grid.width;
                     let b = reflected(y + dy as isize, grid.height) * grid.width;
-                    for (distance, &(x, shifted)) in row.iter_mut().zip(&columns) {
-                        *distance = squared_distance(colors[a + x], colors[b + shifted]);
-                    }
+                    distance_row(row, &colors[a..a + grid.width], &colors[b..b + grid.width], &columns, x_start + radius, x_end + radius);
                 }
                 box_mean(padded, &mut distances, &mut scratch, radius);
-                let x_start = (-dx).max(0) as usize;
-                let x_end = grid.width - dx.max(0) as usize;
                 for y in 0..grid.height - dy {
-                    for x in x_start..x_end {
-                        let a = grid.index(x, y);
-                        let b = grid.index(x.wrapping_add_signed(dx), y + dy);
-                        let [dl, dc] = distances[padded.index(x + radius, y + radius)];
-                        let luminance = weight(dl, strength);
-                        let chroma = weight(dl + dc, chroma_strength);
+                    let start = padded.index(x_start + radius, y + radius);
+                    let distances = &distances[start..start + x_end - x_start];
+                    let (blocks, tail) = distances.as_chunks::<LANES>();
+                    let mut a = grid.index(x_start, y);
+                    let mut b = grid.index(x_start.wrapping_add_signed(dx), y + dy);
+                    let mut add_pair = |luminance, chroma| {
                         sums[a].add(colors[b], luminance, chroma);
                         sums[b].add(colors[a], luminance, chroma);
+                        a += 1;
+                        b += 1;
+                    };
+                    for block in blocks {
+                        let [dl, dc] = bands(block);
+                        let luminance = weights(dl, strength);
+                        let chroma = if raster.colors == 3 { weights(dl + dc, chroma_strength) } else { F64::splat(0.0) };
+                        for (luminance, chroma) in luminance.to_array().into_iter().zip(chroma.to_array()) {
+                            add_pair(luminance, chroma);
+                        }
+                    }
+                    for &[dl, dc] in tail {
+                        let luminance = weight(dl, strength);
+                        let chroma = if raster.colors == 3 { weight(dl + dc, chroma_strength) } else { 0.0 };
+                        add_pair(luminance, chroma);
                     }
                 }
             }

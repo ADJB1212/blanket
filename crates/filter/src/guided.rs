@@ -1,9 +1,13 @@
+use std::simd::StdFloat;
+use std::simd::num::SimdFloat;
+
 use blanket_core::Image;
 use blanket_core::buffers::{copy, reserved};
 use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::simd::{F64, LANES, bands, exp_negative, partial_bands, pixels};
 use crate::working::{Color, Grid, Raster, box_mean, mean, zeros};
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -35,22 +39,26 @@ fn reduce_guide(source: &[Color], grid: Grid, target: Grid) -> PyResult<Vec<Colo
 }
 
 // Packed Cholesky factor of the regularized guide covariance.
-fn factor([rr, rg, rb, gg, gb, bb]: [f64; 6], epsilon: f64) -> [f64; 6] {
-    let r = (rr + epsilon).max(epsilon).sqrt();
+fn factor([rr, rg, rb, gg, gb, bb]: [F64; 6], epsilon: F64) -> [F64; 6] {
+    let r = (rr + epsilon).simd_max(epsilon).sqrt();
     let (gr, br) = (rg / r, rb / r);
-    let g = (gg + epsilon - gr * gr).max(epsilon).sqrt();
+    let g = (gg + epsilon - gr * gr).simd_max(epsilon).sqrt();
     let bg = (gb - gr * br) / g;
-    let b = (bb + epsilon - br * br - bg * bg).max(epsilon).sqrt();
+    let b = (bb + epsilon - br * br - bg * bg).simd_max(epsilon).sqrt();
     [r, gr, br, g, bg, b]
 }
 
-fn solve([r, gr, br, g, bg, b]: [f64; 6], rhs: Color) -> Color {
+fn solve([r, gr, br, g, bg, b]: [F64; 6], rhs: [F64; 3]) -> [F64; 3] {
     let y0 = rhs[0] / r;
     let y1 = (rhs[1] - gr * y0) / g;
     let y2 = (rhs[2] - br * y0 - bg * y1) / b;
     let a2 = y2 / b;
     let a1 = (y1 - bg * a2) / g;
     [(y0 - gr * a1 - br * a2) / r, a1, a2]
+}
+
+fn moments([r, g, b]: [F64; 3]) -> [F64; 6] {
+    [r * r, r * g, r * b, g * g, g * b, b * b]
 }
 
 fn dot(a: Color, b: Color) -> f64 {
@@ -72,7 +80,8 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             return Err(PyValueError::new_err("the guide must be at least as large as the source on both axes"));
         }
         let input = source.read()?;
-        let full_guide = if std::ptr::eq(image, guide) { None } else { Some(guide_raster.read()?) };
+        let self_guided = std::ptr::eq(image, guide);
+        let full_guide = if self_guided { None } else { Some(guide_raster.read()?) };
         if radius == 0 {
             if grid == target {
                 return source.write(image.size(), &input);
@@ -89,29 +98,49 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
         let guidance = reduced.as_deref().unwrap_or(full_guide);
         let mut mean_guide = copy(guidance)?;
         mean(grid, &mut mean_guide, radius)?;
-        let mut factors = reserved(grid.len())?;
-        factors.extend(guidance.iter().map(|&[r, g, b]| [r * r, r * g, r * b, g * g, g * b, b * b]));
-        mean(grid, &mut factors, radius)?;
-        for (covariance, &[r, g, b]) in factors.iter_mut().zip(&mean_guide) {
-            for (value, product) in covariance.iter_mut().zip([r * r, r * g, r * b, g * g, g * b, b * b]) {
-                *value -= product;
-            }
-            *covariance = factor(*covariance, epsilon);
+        let mut covariance: Vec<[f64; 6]> = zeros(grid.len())?;
+        for (block, guide) in covariance.chunks_mut(LANES).zip(guidance.chunks(LANES)) {
+            block.copy_from_slice(&pixels(moments(partial_bands(guide)))[..block.len()]);
+        }
+        mean(grid, &mut covariance, radius)?;
+        for (block, guide) in covariance.chunks_mut(LANES).zip(mean_guide.chunks(LANES)) {
+            let product = moments(partial_bands(guide));
+            let covariance = partial_bands(block);
+            block.copy_from_slice(&pixels(std::array::from_fn(|c| covariance[c] - product[c]))[..block.len()]);
+        }
+        let mut factors = if self_guided { copy(&covariance)? } else { std::mem::take(&mut covariance) };
+        for block in factors.chunks_mut(LANES) {
+            block.copy_from_slice(&pixels(factor(partial_bands(block), F64::splat(epsilon)))[..block.len()]);
         }
         let mut output: Vec<Color> = zeros(target.len())?;
-        let mut coefficients = reserved(grid.len())?;
+        let mut coefficients: Vec<[f64; 4]> = zeros(grid.len())?;
         let mut scratch = zeros(grid.len())?;
         for channel in 0..source.colors {
-            coefficients.clear();
-            coefficients.extend(guidance.iter().zip(&input).map(|(&[r, g, b], p)| {
-                let p = p[channel];
-                [r * p, g * p, b * p, p]
-            }));
-            box_mean(grid, &mut coefficients, &mut scratch, radius);
-            for ((coefficient, &guide), &factor) in coefficients.iter_mut().zip(&mean_guide).zip(&factors) {
-                let [r, g, b, p] = *coefficient;
-                let a = solve(factor, [r - guide[0] * p, g - guide[1] * p, b - guide[2] * p]);
-                *coefficient = [a[0], a[1], a[2], p - dot(a, guide)];
+            if !self_guided {
+                for ((block, guide), input) in coefficients.chunks_mut(LANES).zip(guidance.chunks(LANES)).zip(input.chunks(LANES)) {
+                    let [r, g, b] = partial_bands(guide);
+                    let p = partial_bands(input)[channel];
+                    block.copy_from_slice(&pixels([r * p, g * p, b * p, p])[..block.len()]);
+                }
+                box_mean(grid, &mut coefficients, &mut scratch, radius);
+            }
+            for (i, ((block, guide), factors)) in coefficients.chunks_mut(LANES).zip(mean_guide.chunks(LANES)).zip(factors.chunks(LANES)).enumerate()
+            {
+                let guide = partial_bands(guide);
+                let [x, y, z] = guide;
+                let (p, rhs) = if self_guided {
+                    // Cov(guide, source band) is a column of the guide covariance.
+                    let start = i * LANES;
+                    let packed = partial_bands(&covariance[start..start + block.len()]);
+                    let column = [[0, 1, 2], [1, 3, 4], [2, 4, 5]][channel];
+                    (guide[channel], column.map(|c| packed[c]))
+                } else {
+                    let [r, g, b, p] = partial_bands(block);
+                    (p, [r - x * p, g - y * p, b - z * p])
+                };
+                let [a, b, c] = solve(partial_bands(factors), rhs);
+                let intercept = p - (a * x + b * y + c * z);
+                block.copy_from_slice(&pixels([a, b, c, intercept])[..block.len()]);
             }
             box_mean(grid, &mut coefficients, &mut scratch, radius);
             chunks_mut_above(&mut output, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, colors| {
@@ -131,21 +160,83 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
     })
 }
 
-fn recursive_pass(colors: &mut [Color], domain: &[f64], start: usize, stride: usize, len: usize, scale: f64) {
-    for k in 1..len {
-        let i = start + k * stride;
-        let previous = colors[i - stride];
-        let weight = (-scale * domain[i]).exp();
-        for (value, previous) in colors[i].iter_mut().zip(previous) {
-            *value += weight * (previous - *value);
+fn fill_weights(domain: &[f64], weights: &mut [f64], scale: f64) {
+    let (values, tail) = domain.as_chunks::<LANES>();
+    let (weights, last) = weights.as_chunks_mut::<LANES>();
+    for (&values, output) in values.iter().zip(weights) {
+        *output = exp_negative(F64::from_array(values) * F64::splat(-scale)).to_array();
+    }
+    for (&value, weight) in tail.iter().zip(last) {
+        *weight = (-scale * value).exp();
+    }
+}
+
+fn mix_pixel(dst: &mut Color, previous: Color, weight: f64) {
+    let [r, g, b] = *dst;
+    let current = F64::from_array([r, g, b, 0.0]);
+    let [r, g, b] = previous;
+    let other = F64::from_array([r, g, b, 0.0]);
+    let [r, g, b, _] = (current + F64::splat(weight) * (other - current)).to_array();
+    *dst = [r, g, b];
+}
+
+fn mix_rows(current: &mut [Color], previous: &[Color], weights: &[f64]) {
+    let (output, tail) = current.as_chunks_mut::<LANES>();
+    let (input, last) = previous.as_chunks::<LANES>();
+    let (weights, last_weights) = weights.as_chunks::<LANES>();
+    for ((output, input), &weights) in output.iter_mut().zip(input).zip(weights) {
+        let current = bands(output);
+        let previous = bands(input);
+        let weights = F64::from_array(weights);
+        *output = pixels(std::array::from_fn(|c| current[c] + weights * (previous[c] - current[c])));
+    }
+    for ((out, &input), &weight) in tail.iter_mut().zip(last).zip(last_weights) {
+        mix_pixel(out, input, weight);
+    }
+}
+
+fn domain_differences(high: &[Color], low: &[Color], output: &mut [f64], range: f64, spatial: f64) {
+    let (high, high_tail) = high.as_chunks::<LANES>();
+    let (low, low_tail) = low.as_chunks::<LANES>();
+    let (blocks, tail) = output.as_chunks_mut::<LANES>();
+    for ((high, low), output) in high.iter().zip(low).zip(blocks) {
+        let high = bands(high);
+        let low = bands(low);
+        let [r, g, b]: [F64; 3] = std::array::from_fn(|c| (high[c] - low[c]).abs());
+        *output = ((r + g + b) / F64::splat(range) + F64::splat(spatial)).to_array();
+    }
+    for ((&high, &low), output) in high_tail.iter().zip(low_tail).zip(tail) {
+        let difference = high.into_iter().zip(low).map(|(a, b)| (a - b).abs()).sum::<f64>();
+        *output = difference / range + spatial;
+    }
+}
+
+fn recursive_filter(colors: &mut [Color], horizontal: &[f64], vertical: &[f64], weights: &mut [f64], grid: Grid, scale: f64) {
+    let width = grid.width;
+    if width > 1 {
+        fill_weights(horizontal, weights, scale);
+        for (row, weights) in colors.chunks_exact_mut(width).zip(weights.chunks_exact(width)) {
+            for x in 1..width {
+                let previous = row[x - 1];
+                mix_pixel(&mut row[x], previous, weights[x]);
+            }
+            for x in (1..width).rev() {
+                let previous = row[x];
+                mix_pixel(&mut row[x - 1], previous, weights[x]);
+            }
         }
     }
-    for k in (1..len).rev() {
-        let i = start + k * stride;
-        let next = colors[i];
-        let weight = (-scale * domain[i]).exp();
-        for (value, next) in colors[i - stride].iter_mut().zip(next) {
-            *value += weight * (next - *value);
+    if grid.height > 1 {
+        fill_weights(vertical, weights, scale);
+        for y in 1..grid.height {
+            let start = y * width;
+            let (above, below) = colors.split_at_mut(start);
+            mix_rows(&mut below[..width], &above[start - width..], &weights[start..start + width]);
+        }
+        for y in (1..grid.height).rev() {
+            let start = y * width;
+            let (above, below) = colors.split_at_mut(start);
+            mix_rows(&mut above[start - width..], &below[..width], &weights[start..start + width]);
         }
     }
 }
@@ -167,25 +258,16 @@ fn filter_domain_transform(py: Python<'_>, image: &Image, guide: &Image, spatial
         let guidance = guidance.as_deref().unwrap_or(&colors);
         let mut horizontal = zeros(grid.len())?;
         let mut vertical = zeros(grid.len())?;
-        let distance = |a: Color, b: Color| a.into_iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f64>() / range_sigma + spatial_sigma.recip();
-        for (i, &color) in guidance.iter().enumerate() {
-            let (x, y) = grid.xy(i);
-            if x > 0 {
-                horizontal[i] = distance(color, guidance[i - 1]);
-            }
-            if y > 0 {
-                vertical[i] = distance(color, guidance[i - grid.width]);
-            }
+        let spatial = spatial_sigma.recip();
+        for (row, output) in guidance.chunks_exact(grid.width).zip(horizontal.chunks_exact_mut(grid.width)) {
+            domain_differences(&row[1..], &row[..grid.width - 1], &mut output[1..], range_sigma, spatial);
         }
+        domain_differences(&guidance[grid.width..], &guidance[..grid.len() - grid.width], &mut vertical[grid.width..], range_sigma, spatial);
+        let mut weights = zeros(grid.len())?;
         let normalization = ((4.0_f64.powi(iterations) - 1.0) * 2.0 / 3.0).sqrt();
         for pass in 0..iterations {
             let scale = normalization / 2.0_f64.powi(iterations - pass - 1);
-            for y in 0..grid.height {
-                recursive_pass(&mut colors, &horizontal, y * grid.width, 1, grid.width, scale);
-            }
-            for x in 0..grid.width {
-                recursive_pass(&mut colors, &vertical, x, grid.width, grid.height, scale);
-            }
+            recursive_filter(&mut colors, &horizontal, &vertical, &mut weights, grid, scale);
         }
         source.write(image.size(), &colors)
     })
