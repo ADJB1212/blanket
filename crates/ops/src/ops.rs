@@ -30,6 +30,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ops_lut, module)?)?;
     module.add_function(wrap_pyfunction!(apply_tone_table, module)?)?;
     module.add_function(wrap_pyfunction!(ops_point, module)?)?;
+    module.add_function(wrap_pyfunction!(_point_table, module)?)?;
     module.add_function(wrap_pyfunction!(ops_linear_gradient, module)?)?;
     module.add_function(wrap_pyfunction!(wide_histogram, module)?)?;
     module.add_function(wrap_pyfunction!(ops_colorize, module)?)?;
@@ -379,7 +380,12 @@ fn ops_xbm<'py>(py: Python<'py>, image: &Image, name: &str) -> PyResult<Bound<'p
 
 #[pyfunction(signature = (image, values, key=None))]
 fn ops_point(py: Python<'_>, image: &Image, values: Vec<Bound<'_, PyAny>>, key: Option<Vec<u8>>) -> PyResult<(Image, Option<Vec<u8>>)> {
-    let lut = values
+    apply_tone_table(py, image, _point_table(values)?, key)
+}
+
+#[pyfunction]
+fn _point_table(values: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<u8>> {
+    values
         .iter()
         .map(|value| {
             if value.is_exact_instance_of::<PyFloat>() {
@@ -407,8 +413,7 @@ fn ops_point(py: Python<'_>, image: &Image, values: Vec<Bound<'_, PyAny>>, key: 
                 value.extract()
             }
         })
-        .collect::<PyResult<Vec<_>>>()?;
-    apply_tone_table(py, image, lut, key)
+        .collect()
 }
 
 #[pyfunction]

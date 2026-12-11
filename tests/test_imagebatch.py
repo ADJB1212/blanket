@@ -8,9 +8,109 @@ from threading import Barrier, Event, current_thread
 from weakref import ref
 
 import pytest
-from helpers import assert_pixels_equal
+from helpers import assert_pixels_equal, image_buffer
+from PIL import Image as PillowImage
 
 from blanket import Image, ImageBatch, ImageOps
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_processing_plan_fuses_tone_and_point_in_order(mode, monkeypatch):
+    from blanket import _processing_plan
+
+    channels = Image.getmodebands(mode)
+    raw = bytes((sample + 47 * band) % 256 for sample in range(513) for band in range(channels))
+    source = Image.frombytes(mode, (513, 1), raw)
+    source.info.update(transparency=source.getpixel((73, 0)), labels=["source"])
+    source.getexif()[274] = 6
+    first = [sample / 2 + 0.5 - 11 * band for band in range(channels) for sample in range(256)]
+    last = [(sample - 25) * 3.5 + 41 * band for band in range(channels) for sample in range(256)]
+    expected = ImageOps.posterize(ImageOps.invert(ImageOps.solarize(source.point(first), 63)), 5).point(last)
+    plan = ImageBatch.ProcessingPlan(mode, [("point", {"lut": first}), ("solarize", {"threshold": 63}), ("invert", {}), ("posterize", {"bits": 5}), ("point", {"lut": last})])
+    first[:] = [0] * len(first)
+    last[:] = [0] * len(last)
+
+    apply = _processing_plan.ops_apply_tone_table
+    calls = []
+
+    def count_apply(image, table, key):
+        calls.append(len(table))
+        return apply(image, table, key)
+
+    monkeypatch.setattr(_processing_plan, "ops_apply_tone_table", count_apply)
+    actual = plan.run(source)
+    assert calls == [256 * channels]
+    assert_pixels_equal(actual, expected)
+    assert actual.info == expected.info
+    assert actual.getexif()[274] == 6
+    actual.info["labels"].append("result")
+    assert source.info["labels"] == ["source"]
+    assert source.tobytes() == raw
+
+
+@pytest.mark.parametrize("mode", ["LA", "La", "RGBA", "RGBa", "RGBX", "HSV", "CMYK", "YCbCr", "LAB"])
+def test_processing_plan_prepares_shared_lookups_once_and_reuses_them_in_batches(mode):
+    calls = []
+
+    def lookup(sample):
+        calls.append(sample)
+        return sample * 1.5
+
+    plan = ImageBatch.ProcessingPlan(mode, [("point", {"lut": lookup}), ("point", {"lut": lambda sample: 207 - sample})])
+    sources = [Image.new("RGB", size, "orange").convert(mode) for size in [(19, 17), (3, 7)]]
+    pipeline = ImageBatch.Pipeline([ImageOps.flip, plan])
+    results = pipeline.map(sources, max_workers=2)
+    assert calls == list(range(256))
+    for source, actual in zip(sources, results, strict=True):
+        expected = ImageOps.flip(source).point(lambda sample: sample * 1.5).point(lambda sample: 207 - sample)
+        assert_pixels_equal(actual, expected)
+
+
+def test_processing_plan_empty_and_composed_identity_return_independent_images():
+    source = Image.new("L", (1, 1), 19)
+    source.info["transparency"] = 19
+    for operations in ([], [("invert", {}), ("invert", {})]):
+        actual = ImageBatch.ProcessingPlan("L", operations).run(source)
+        assert actual.info == source.info
+        assert_pixels_equal(actual, source)
+        actual.putpixel((0, 0), 0)
+        assert source.getpixel((0, 0)) == 19
+
+
+def test_processing_plan_uses_the_selected_lazy_frame():
+    with PillowImage.new("L", (3, 2), 40) as first, PillowImage.new("L", (5, 4), 98) as second:
+        stream = image_buffer(first, "TIFF", save_all=True, append_images=[second])
+    plan = ImageBatch.ProcessingPlan("L", [("invert", {}), ("posterize", {"bits": 5})])
+    with Image.open(stream, lazy=True) as source:
+        source.seek(1)
+        actual = plan.run(source)
+        assert source.tell() == 1
+        assert_pixels_equal(actual, ImageOps.posterize(ImageOps.invert(source), 5))
+        source.seek(0)
+        assert actual.size == (5, 4)
+        assert actual.getpixel((0, 0)) == 152
+
+
+def test_processing_plan_validates_controls_and_input():
+    with pytest.raises(ValueError, match="plan mode"):
+        ImageBatch.ProcessingPlan("F", [])
+    with pytest.raises(ValueError, match="plan operation"):
+        ImageBatch.ProcessingPlan("RGBA", [("solarize", {})])
+    with pytest.raises(ValueError, match="lut entries"):
+        ImageBatch.ProcessingPlan("RGB", [("point", {"lut": [0] * 256})])
+    with pytest.raises(ValueError, match="NaN"):
+        ImageBatch.ProcessingPlan("RGB", [("point", {"lut": lambda _: float("nan")})])
+    with pytest.raises(ValueError, match="bits"):
+        ImageBatch.ProcessingPlan("L", [("posterize", {"bits": 0})])
+    plan = ImageBatch.ProcessingPlan("L", [("invert", {})])
+    with pytest.raises(ValueError, match="8-bit L"):
+        plan.run(Image.frombytes("L", (1, 1), b"\x00\x00", bit_depth=12))
+    with pytest.raises(ValueError, match="8-bit L"):
+        plan.run(Image.new("RGB", (1, 1)))
+    image = Image.new("L", (1, 1))
+    image.close()
+    with pytest.raises(ValueError, match="closed image"):
+        plan.run(image)
 
 
 @pytest.mark.parametrize("mode", ["1", "L", "LA", "RGB", "RGBA", "P", "PA", "I", "I;16", "I;16B", "F", "RGB;F", "RGBA;F"])

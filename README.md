@@ -50,6 +50,9 @@ runtime is missing. See setup and diagnostics in the
 
 - **Reach for the familiar tools.** Resize, crop, draw, filter, enhance,
   composite, quantize, and gather image statistics through Pillow-shaped modules.
+- **Reuse CPU processing plans.** `ImageBatch.ProcessingPlan` combines ordered
+  8-bit point and tone lookups into one native pixel pass. Apply the same plan
+  to multiple images or use it as a step in an `ImageBatch.Pipeline`.
 - **Keep the extra bits.** Selected operations preserve 10/12/16-bit samples and
   float color. Resize and composite in linear light where supported.
 - **Work with more than four bands.** `Image.stack(bands)` stores equal-sized

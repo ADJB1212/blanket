@@ -17,6 +17,7 @@ from . import Image
 from ._augmentation import AffineReplay, AugmentationReplay, ColorJitter, CropReplay, EraseReplay, JitterReplay, RandomAffine, RandomErase, RandomResizedCrop, _Augmentation, _random
 from ._blanket import _deterministic_seed
 from ._model_inputs import Letterbox, LetterboxGeometry, TilePlan
+from ._processing_plan import ProcessingPlan
 
 type Source = Image.Image | str | os.PathLike[str]
 type Step = Callable[[Image.Image], Image.Image]
@@ -317,4 +318,4 @@ class Pipeline:
                     future.cancel()
 
 
-__all__ = ["AffineReplay", "AugmentationReplay", "ColorJitter", "CropReplay", "EraseReplay", "JitterReplay", "Letterbox", "LetterboxGeometry", "Pipeline", "RandomAffine", "RandomErase", "RandomResizedCrop", "TilePlan"]
+__all__ = ["AffineReplay", "AugmentationReplay", "ColorJitter", "CropReplay", "EraseReplay", "JitterReplay", "Letterbox", "LetterboxGeometry", "Pipeline", "ProcessingPlan", "RandomAffine", "RandomErase", "RandomResizedCrop", "TilePlan"]

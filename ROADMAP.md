@@ -345,8 +345,9 @@ with new processing semantics exposed explicitly.
       evicted frame edits are discarded and animation cache misses replay originals
 - [ ] **Processing budgets** — configurable memory, decoded-pixel, frame-count,
       and worker limits for applications handling many images concurrently
-- [ ] **Reusable processing plans** — combine compatible operations to reduce
-      intermediate allocations while preserving rounding and operation order
+- [x] **Reusable processing plans** — `ImageBatch.ProcessingPlan` combines
+      8-bit point and tone lookups into a single CPU pass while preserving
+      per-operation rounding, order, and transparency key mapping
 - [ ] **Tiled and chunked image pyramids** — generate Deep Zoom (DZI) or
       slippy-map tile trees from large rasters or `open_region` sources without
       materializing full-canvas intermediates
