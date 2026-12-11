@@ -8,7 +8,7 @@ or FFmpeg. Use ``encode()`` to keep an MP4 in memory or ``write()`` to save it.
 
 from __future__ import annotations
 
-__lazy_modules__ = {"itertools", "fractions"}
+__lazy_modules__ = {"itertools", "fractions", "threading"}
 
 from collections.abc import Sized
 from contextlib import closing, suppress
@@ -16,9 +16,10 @@ from enum import StrEnum
 from itertools import count
 from operator import index
 from os import fspath
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
-from ._blanket import Video, _encode_av1, _encode_hevc, _encode_vvc, _VideoDecoder
+from ._blanket import _encode_av1, _encode_hevc, _encode_vvc, _VideoDecoder, _VideoSource
 from ._progress import progress_display, validate_progress
 
 if TYPE_CHECKING:
@@ -52,6 +53,131 @@ class Codec(StrEnum):
     HEVC = "hevc"
     AV1 = "av1"
     VVC = "vvc"
+
+
+class Video:
+    """An MP4 video returned by ``decode()``, ``encode()``, or ``write()``."""
+
+    __slots__ = ("_codec", "_frame_count", "_frames", "_frames_lock", "_size", "_source", "_timing")
+
+    def __init__(self, source: _VideoSource, codec: str, timing: tuple[int, int] | None, size: tuple[int, int], frame_count: int, frames: tuple[Image, ...] | None = None, /) -> None:
+        """Wrap a native MP4 source and its track metadata."""
+        self._source = source
+        self._codec = codec
+        self._timing = timing
+        self._size = size
+        self._frame_count = frame_count
+        self._frames = frames
+        self._frames_lock = Lock()
+
+    @staticmethod
+    def decode(path: FilePath) -> Video:
+        """Load an MP4 and decode all its frames, as in ``blanket.Video.decode()``."""
+        from .Image import Image
+
+        source, codec, timing, decoded = _VideoSource.open(fspath(path))
+        frames = tuple(Image(frame) for frame in decoded)
+        return Video(source, codec, timing, frames[0].size, len(frames), frames)
+
+    @property
+    def frames(self) -> tuple[Image, ...]:
+        """Return the cached RGB images in display order.
+
+        Encoded videos decode all frames on first access. Pixel edits affect
+        the cached images. MP4 output uses the original data.
+        """
+        if self._frames is None:
+            from .Image import Image
+
+            with self._frames_lock:
+                if self._frames is None:
+                    self._frames = tuple(Image(frame) for frame in self._source.decode_frames())
+        return self._frames
+
+    @property
+    def codec(self) -> str:
+        """Return the encoded codec, ``"hevc"``, ``"av1"``, or ``"vvc"``."""
+        return self._codec
+
+    @property
+    def format(self) -> str:
+        """Return the container name, ``"MP4"``."""
+        return "MP4"
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """Return the first frame's dimensions as ``(width, height)`` in pixels."""
+        return self._size
+
+    @property
+    def width(self) -> int:
+        """Return the frame width in pixels."""
+        return self._size[0]
+
+    @property
+    def height(self) -> int:
+        """Return the frame height in pixels."""
+        return self._size[1]
+
+    @property
+    def frame_count(self) -> int:
+        """Return the number of video frames."""
+        return self._frame_count
+
+    @property
+    def fps(self) -> int | Fraction | None:
+        """Return the average frame rate, or None when timing is unavailable."""
+        if self._timing is None:
+            return None
+        timescale, ticks = self._timing
+        numerator = self._frame_count * timescale
+        rate, remainder = divmod(numerator, ticks)
+        if remainder == 0:
+            return rate
+
+        from fractions import Fraction
+
+        return Fraction(numerator, ticks)
+
+    @property
+    def duration(self) -> float | None:
+        """Return the track duration in seconds, or None when timing is unavailable."""
+        if self._timing is None:
+            return None
+        timescale, ticks = self._timing
+        return ticks / timescale
+
+    @property
+    def nbytes(self) -> int:
+        """Return the size of the complete MP4 in bytes."""
+        return self._source.nbytes
+
+    def tobytes(self) -> bytes:
+        """Return the complete MP4. Reading a file-backed video can raise OSError."""
+        return self._source.tobytes()
+
+    def __bytes__(self) -> bytes:
+        """Return the MP4 bytes."""
+        return self.tobytes()
+
+    def write(self, path: FilePath | Writable, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> None:
+        """Write the MP4 to a path or a caller-owned binary stream.
+
+        Args:
+            path: Output path or binary stream. The stream stays open.
+            progress: Callback receiving consecutive checkpoints, starting at
+                zero before output and continuing between chunks. Return
+                ``False`` to cancel.
+            show_progress: Show write checkpoints when tqdm is installed.
+
+        Raises:
+            OSError: Reading or writing the MP4 failed.
+            OperationCancelledError: The progress callback returned ``False``.
+                Cancellation after writing begins can leave partial output.
+        """
+        validate_progress(progress, show_progress=show_progress)
+        with progress_display(progress, show_progress=show_progress, description="Writing video") as callback:
+            self._source.write(path, callback)
 
 
 def iter_frames(path: FilePath) -> Generator[Image]:
@@ -129,10 +255,10 @@ def decode(path: FilePath) -> Video:
         ```
 
     """
-    return Video.decode(fspath(path))
+    return Video.decode(path)
 
 
-def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
+def encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
     """
     Encode images as an MP4 video.
 
@@ -141,8 +267,10 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
     4:2:0 at the selected bit depth before encoding. Alpha and image metadata are omitted.
 
     Args:
-        frames: A nonempty iterable of Blanket images or pixel arrays in display
-            order. A stacked pixel array has shape ``(frames, height, width)``
+        frames: A ``Video`` or a nonempty iterable of Blanket images or pixel
+            arrays in display order. A ``Video`` supplies its frames, and
+            the output uses the encoding options passed here. A stacked
+            pixel array has shape ``(frames, height, width)``
             or ``(frames, height, width, channels)``. Array frames use the
             layouts and sample types supported by ``Image.fromarray()``.
         fps: Positive integer or exact fraction, such as ``Fraction(30000, 1001)``.
@@ -157,7 +285,7 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
         progress: Callback receiving sequential checkpoint numbers starting at
             zero, before consuming frames, after submitting each frame, and
             during encoder finalization. Return ``False`` to cancel.
-        show_progress: Show a frame count for sized inputs or encoding
+        show_progress: Show a frame count for videos and sized inputs or encoding
             checkpoints for other inputs when tqdm is installed.
 
     Returns:
@@ -184,7 +312,7 @@ def encode(frames: _Frames, *, fps: SupportsIndex | Fraction = 30, crf: int = 28
     return _encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=progress, show_progress=show_progress, path=None)
 
 
-def _encode(frames: _Frames, *, fps: SupportsIndex | Fraction, crf: int, codec: str, bit_depth: SupportsIndex, progress: ProgressCallback | None, show_progress: bool, path: FilePath | None) -> Video:
+def _encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction, crf: int, codec: str, bit_depth: SupportsIndex, progress: ProgressCallback | None, show_progress: bool, path: FilePath | None) -> Video:
     from fractions import Fraction
 
     validate_progress(progress, show_progress=show_progress)
@@ -209,13 +337,18 @@ def _encode(frames: _Frames, *, fps: SupportsIndex | Fraction, crf: int, codec: 
     if not all(1 <= term <= 0xFFFF_FFFF for term in rate):
         raise ValueError("fps must have a positive 32-bit numerator and denominator")
     total = _frame_total(frames, show_progress=show_progress)
+    source = _video_frames(frames) if isinstance(frames, Video) else frames
     with progress_display(progress, show_progress=show_progress, description="Encoding video", total=total, unit="frame" if total is not None else "checkpoint") as callback:
         if name == Codec.HEVC:
-            return _encode_hevc(frames, rate, crf, callback, bit_depth=depth, path=path)
-        return encoders[Codec(name)](frames, rate, crf, callback, path=path)
+            parts = _encode_hevc(source, rate, crf, callback, bit_depth=depth, path=path)
+        else:
+            parts = encoders[Codec(name)](source, rate, crf, callback, path=path)
+    return Video(*parts)
 
 
-def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False) -> Video:
+def write(
+    frames: Video | _Frames, destination: FilePath | Writable, *, fps: SupportsIndex | Fraction = 30, crf: int = 28, codec: str = Codec.HEVC, bit_depth: SupportsIndex = 8, progress: ProgressCallback | None = None, show_progress: bool = False
+) -> Video:
     """
     Encode frames, write their MP4, and return the encoded video.
 
@@ -225,7 +358,8 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
     contents can affect later reads. A caller-owned stream stays open.
 
     Args:
-        frames: A nonempty iterable of images or a stacked pixel array, as in ``encode()``.
+        frames: A ``Video``, a nonempty iterable of images, or a stacked pixel
+            array, as in ``encode()``.
         destination: A filesystem path or a caller-owned binary stream.
         fps: Constant frame rate, as in ``encode()``.
         crf: Quality setting, as in ``encode()``.
@@ -276,14 +410,16 @@ def write(frames: _Frames, destination: FilePath | Writable, *, fps: SupportsInd
         return video
 
 
-def _write_with_progress(video: Video, destination: FilePath | Writable, progress: ProgressCallback | None) -> None:
-    validate_progress(progress)
-    with progress_display(progress, show_progress=True, description="Writing video") as callback:
-        video.write(destination, progress=callback)
+def _video_frames(video: Video) -> Generator[Image]:
+    yield from video.frames
 
 
-def _frame_total(frames: _Frames, *, show_progress: bool) -> int | None:
-    if show_progress and isinstance(frames, Sized):
+def _frame_total(frames: Video | _Frames, *, show_progress: bool) -> int | None:
+    if not show_progress:
+        return None
+    if isinstance(frames, Video):
+        return frames.frame_count
+    if isinstance(frames, Sized):
         with suppress(TypeError, OverflowError):
             return len(frames)
     return None

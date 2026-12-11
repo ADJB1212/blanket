@@ -1,13 +1,13 @@
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use mp4io::{Codec, FourCC, InputSample, TrackId, TrackParams, Writer, WriterConfig};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use tempfile::NamedTempFile;
 
-use crate::{FrameRate, Progress, Video, VideoData, VideoTiming, persist_file, stage_file};
+use crate::{FrameRate, Progress, VideoData, VideoSource, persist_file, stage_file};
 
 const MDAT_HEADER_LEN: usize = 16;
 
@@ -164,8 +164,11 @@ pub struct EncodedVideo {
     frame_count: u32,
 }
 
+/// MP4 source, codec, timing, dimensions, and frame count for the Python wrapper.
+pub type EncodedVideoParts = (VideoSource, &'static str, (u32, u64), (u32, u32), u32);
+
 impl EncodedVideo {
-    pub(crate) fn publish(self, py: Python<'_>, progress: &Progress) -> PyResult<Video> {
+    pub(crate) fn publish(self, py: Python<'_>, progress: &Progress) -> PyResult<EncodedVideoParts> {
         progress.checkpoint()?;
         let mp4 = match self.output {
             Output::Memory(buffer) => VideoData::Memory(buffer.into_inner()),
@@ -175,17 +178,8 @@ impl EncodedVideo {
                 VideoData::File { file: Mutex::new(file), len: self.len }
             }
         };
-        let timing =
-            VideoTiming { timescale: self.rate.numerator.get(), ticks: u64::from(self.frame_count) * u64::from(self.rate.denominator.get()) };
-        Ok(Video {
-            mp4: Arc::new(mp4),
-            frames: OnceLock::new(),
-            width: self.width,
-            height: self.height,
-            timing: Some(timing),
-            codec: self.codec,
-            frame_count: self.frame_count,
-        })
+        let timing = (self.rate.numerator.get(), u64::from(self.frame_count) * u64::from(self.rate.denominator.get()));
+        Ok((VideoSource(Arc::new(mp4)), self.codec, timing, (self.width, self.height), self.frame_count))
     }
 }
 

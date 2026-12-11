@@ -97,6 +97,7 @@ future-annotations = true
 "tests/**/*.py" = ["S", "D", "ANN", "ARG"]
 "scripts/**/*.py" = ["S", "D", "ANN", "ARG"]
 "docs/tests/**/*.py" = ["ALL"]
+"test.py" = ["ALL"]
 "python/blanket/Image.py" = ["S603", "S606", "ARG002"]
 "python/blanket/ImageDraw.py" = ["ARG"]
 "python/blanket/ImageMath.py" = ["S307"]

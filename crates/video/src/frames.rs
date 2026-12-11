@@ -12,7 +12,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyIterator, PyType};
 
-use crate::{EncodedVideo, FrameRate, Progress, Video, pack};
+use crate::{EncodedVideo, EncodedVideoParts, FrameRate, Progress, pack};
 
 static IMAGE_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 static FROMARRAY_FN: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -441,7 +441,7 @@ fn buffer_frame_pixels<'a>(pixels: &'a [u8], mode: PixelMode, depth: u8, format:
 pub fn encode_frames<E: FrameEncoder>(
     py: Python<'_>, frames: &Bound<'_, PyAny>, rate: (i64, i64), progress: Option<Py<PyAny>>, format: FrameFormat,
     init: impl FnOnce(u32, u32, FrameRate) -> PyResult<E> + Send,
-) -> PyResult<Video> {
+) -> PyResult<EncodedVideoParts> {
     let positive_term = |term| {
         u32::try_from(term)
             .ok()

@@ -290,6 +290,35 @@ def test_video_tqdm_uses_frame_count(operation, description, stacked, mock_tqdm)
     bar.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize(("destination", "description"), [("memory", "Encoding video"), ("path", "Encoding and writing video"), ("stream", "Encoding and writing video")])
+def test_video_uses_source_frames_and_frame_count(destination, description, mock_tqdm, tmp_path):
+    tqdm, bar = mock_tqdm
+    frames = [Image.new("RGB", (64, 64), color) for color in ("red", "green", "blue")]
+    source = Video.encode(frames, codec=Video.Codec.AV1)
+
+    def progress(completed):
+        if completed == 0:
+            assert source._frames is None
+
+    options = {"fps": 24, "codec": Video.Codec.AV1, "progress": progress, "show_progress": True}
+    if destination == "path":
+        path = tmp_path / "encoded.mp4"
+        encoded = Video.write(source, path, **options)
+        assert path.read_bytes() == bytes(encoded)
+    elif destination == "stream":
+        with BytesIO() as stream:
+            encoded = Video.write(source, stream, **options)
+            assert stream.getvalue() == bytes(encoded)
+    else:
+        encoded = Video.encode(source, **options)
+    expected = Video.encode(iter(source.frames), fps=24, codec=Video.Codec.AV1)
+
+    assert bytes(encoded) == bytes(expected)
+    tqdm.assert_called_once_with(desc=description, total=source.frame_count, unit="frame")
+    assert bar.update.call_args_list == [call(1)] * source.frame_count
+    bar.close.assert_called_once_with()
+
+
 def test_video_show_progress_when_tqdm_is_missing(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "tqdm", None)
     frames = [Image.new("RGB", (64, 64))]
