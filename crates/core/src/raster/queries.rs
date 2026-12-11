@@ -11,7 +11,9 @@ pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, m
     let pixels = pixels.as_chunks::<C>().0;
     let rows = pixels.chunks_exact(width);
     let occupied = |pixel: &[u8; C]| pixel.iter().zip(mask).any(|(&v, bits)| v & bits != 0);
-    let masks: [Bytes; C] = std::array::from_fn(|i| Bytes::from_array(std::array::from_fn(|j| mask[(16 * i + j) % C])));
+    // All supported masks repeat every 16 bytes, including RGB float sign bits.
+    debug_assert!((0..C).all(|i| mask[i] == mask[(i + 16) % C]));
+    let block_mask = Bytes::from_array(std::array::from_fn(|i| mask[i % C]));
     let edge = |row: &[[u8; C]], reverse: bool| {
         use std::simd::cmp::SimdPartialEq;
 
@@ -24,8 +26,8 @@ pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, m
         let (blocks, tail) = row.as_chunks::<16>();
         let block_occupied = |block: &[[u8; C]; 16]| {
             let chunks = block.as_flattened().as_chunks::<16>().0;
-            let bits = chunks.iter().zip(&masks).fold(Bytes::splat(0), |acc, (&chunk, &mask)| acc | (Bytes::from_array(chunk) & mask));
-            bits.simd_ne(Bytes::splat(0)).any()
+            let bits = chunks.iter().fold(Bytes::splat(0), |acc, &chunk| acc | Bytes::from_array(chunk));
+            (bits & block_mask).simd_ne(Bytes::splat(0)).any()
         };
         let offset = blocks.len() * 16;
         if reverse {
