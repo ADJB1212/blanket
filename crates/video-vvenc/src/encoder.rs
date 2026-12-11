@@ -2,12 +2,12 @@ use std::ffi::CStr;
 use std::path::PathBuf;
 use std::ptr::{NonNull, null_mut};
 
-use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, VideoSample, Yuv420};
+use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use vvenc_sys as ffi;
 
-use crate::nal::{decoder_config, pack_sample};
+use crate::nal::{decoder_config, write_sample};
 
 struct Handle(NonNull<ffi::vvencEncoder>);
 
@@ -37,7 +37,7 @@ pub(super) struct Encoder {
     width: u16,
     height: u16,
     payload: Vec<u8>,
-    sample: Vec<u8>,
+    capacity: i32,
     writer: Mp4Writer,
 }
 
@@ -102,30 +102,29 @@ impl Encoder {
 
         let mut payload = Vec::new();
         payload.try_reserve_exact(capacity as usize).map_err(|_| PyMemoryError::new_err("could not allocate the VVenC output buffer"))?;
-        payload.resize(capacity as usize, 0);
         let mut unit = access_unit(&mut payload, capacity);
         // SAFETY: The live encoder writes at most capacity bytes into payload via unit.
         handle.check(unsafe { ffi::vvenc_get_headers(handle.0.as_ptr(), &raw mut unit) }, "header encoding")?;
-        let headers = decoder_config(used_payload(&payload, &unit)?, coded_width, coded_height)?;
+        // SAFETY: A successful header call initialized the reported payload prefix.
+        let headers = decoder_config(unsafe { used_payload(&mut payload, &unit) }?, coded_width, coded_height)?;
         let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Vvc(headers), path)?;
-        Ok(Self { handle, width, height, payload, sample: Vec::new(), writer })
+        Ok(Self { handle, width, height, payload, capacity, writer })
     }
 
     fn encode(&mut self, picture: *mut ffi::vvencYUVBuffer) -> PyResult<bool> {
-        let capacity = i32::try_from(self.payload.len()).expect("capacity was sized as i32");
-        let mut unit = access_unit(&mut self.payload, capacity);
+        let mut unit = access_unit(&mut self.payload, self.capacity);
         let mut done = false;
         // SAFETY: The encoder, output and done flag are live. The caller supplies
         // either a picture with live planes or null to flush delayed frames.
         let status = unsafe { ffi::vvenc_encode(self.handle.0.as_ptr(), picture, &raw mut unit, &raw mut done) };
         self.handle.check(status, "frame encoding")?;
-        let payload = used_payload(&self.payload, &unit)?;
+        // SAFETY: A successful encode initialized the reported payload prefix.
+        let payload = unsafe { used_payload(&mut self.payload, &unit) }?;
         if !payload.is_empty() {
             if !unit.ctsValid {
                 return Err(PyOSError::new_err("VVenC returned a frame without a presentation timestamp"));
             }
-            pack_sample(payload, &mut self.sample)?;
-            self.writer.push(VideoSample { data: &self.sample, pts: unit.cts, is_sync: unit.rap })?;
+            self.writer.push_with(unit.cts, unit.rap, |sink| write_sample(payload, sink))?;
         }
         Ok(done)
     }
@@ -165,7 +164,9 @@ impl FrameEncoder for Encoder {
     }
 }
 
-fn access_unit(payload: &mut [u8], capacity: i32) -> ffi::vvencAccessUnit {
+fn access_unit(payload: &mut Vec<u8>, capacity: i32) -> ffi::vvencAccessUnit {
+    payload.clear();
+    assert!(payload.capacity() >= capacity as usize);
     // SAFETY: All access-unit fields accept zero. The payload points to writable
     // Rust storage that stays live throughout the call that uses the unit.
     let mut unit: ffi::vvencAccessUnit = unsafe { std::mem::zeroed() };
@@ -174,6 +175,14 @@ fn access_unit(payload: &mut [u8], capacity: i32) -> ffi::vvencAccessUnit {
     unit
 }
 
-fn used_payload<'a>(payload: &'a [u8], unit: &ffi::vvencAccessUnit) -> PyResult<&'a [u8]> {
-    payload.get(..unit.payloadUsedSize as usize).ok_or_else(|| PyOSError::new_err("VVenC returned an invalid payload size"))
+/// # Safety
+/// VVenC must have written the reported bytes to this allocation.
+unsafe fn used_payload<'a>(payload: &'a mut Vec<u8>, unit: &ffi::vvencAccessUnit) -> PyResult<&'a [u8]> {
+    let len = unit.payloadUsedSize as usize;
+    if len > payload.capacity() {
+        return Err(PyOSError::new_err("VVenC returned an invalid payload size"));
+    }
+    // SAFETY: The caller guarantees initialization and the length fits.
+    unsafe { payload.set_len(len) };
+    Ok(payload)
 }

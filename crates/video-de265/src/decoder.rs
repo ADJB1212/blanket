@@ -47,7 +47,6 @@ impl HevcDecoder {
             // SAFETY: Sets libde265 global verbosity once before decoder creation.
             unsafe { ffi::de265_set_verbosity(0) };
         });
-        let (nal_length_size, parameter_sets) = parse_hvcc(&track.config)?;
         // SAFETY: Allocates a fresh libde265 decoder context or returns null.
         let ctx = NonNull::new(unsafe { ffi::de265_new_decoder() }).ok_or_else(|| corrupt_error("could not allocate libde265 HEVC decoder"))?;
         let context = Context(ctx);
@@ -63,9 +62,7 @@ impl HevcDecoder {
                 check_status(ffi::de265_start_worker_threads(context.0.as_ptr(), threads))?;
             }
         }
-        for nalu in parameter_sets {
-            push_nal(&context, nalu)?;
-        }
+        let nal_length_size = parse_hvcc(&track.config, |nalu| push_nal(&context, nalu))?;
         Ok(Box::new(Self { context, nal_length_size, has_more: true, color: track.color }))
     }
 }
@@ -139,7 +136,7 @@ fn push_nal(context: &Context, nalu: &[u8]) -> PyResult<()> {
     check_status(err)
 }
 
-fn parse_hvcc(config: &[u8]) -> PyResult<(u8, Vec<&[u8]>)> {
+fn parse_hvcc(config: &[u8], mut push: impl FnMut(&[u8]) -> PyResult<()>) -> PyResult<u8> {
     if config.len() < 23 {
         return Err(corrupt_error("truncated HEVC decoder configuration record"));
     }
@@ -149,7 +146,6 @@ fn parse_hvcc(config: &[u8]) -> PyResult<(u8, Vec<&[u8]>)> {
     }
     let num_arrays = usize::from(config[22]);
     let mut pos = 23_usize;
-    let mut nalus = Vec::new();
     for _ in 0..num_arrays {
         if pos + 3 > config.len() {
             return Err(corrupt_error("truncated HEVC parameter array"));
@@ -162,10 +158,10 @@ fn parse_hvcc(config: &[u8]) -> PyResult<(u8, Vec<&[u8]>)> {
             pos += 2;
             let nalu = config.get(pos..pos + len).ok_or_else(|| corrupt_error("truncated HEVC parameter NAL unit"))?;
             pos += len;
-            nalus.push(nalu);
+            push(nalu)?;
         }
     }
-    Ok((nal_length_size, nalus))
+    Ok(nal_length_size)
 }
 
 unsafe fn convert_de265_image(img: *const ffi::de265_image, container_color: Option<ColorInfo>) -> PyResult<Image> {

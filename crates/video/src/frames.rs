@@ -4,7 +4,7 @@ use std::sync::mpsc;
 
 use blanket_core::{Image, PixelMode};
 use blanket_image_ops::convert::convert;
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::PyUntypedBuffer;
 use pyo3::exceptions::{PyAttributeError, PyMemoryError, PyOSError, PyTypeError, PyValueError};
 use pyo3::marker::Ungil;
 use pyo3::prelude::*;
@@ -51,48 +51,118 @@ pub enum FrameFormat {
     Rgb16(u8),
 }
 
+#[derive(Clone, Copy)]
+struct FrameLayout {
+    width: u32,
+    height: u32,
+    mode: PixelMode,
+    depth: u8,
+    len: usize,
+    row_stride: isize,
+    pixel_stride: isize,
+}
+
+impl FrameLayout {
+    fn array(buffer: &PyUntypedBuffer, leading: usize) -> Option<Self> {
+        if buffer.suboffsets().is_some() {
+            return None;
+        }
+        let depth = match (buffer.item_size(), buffer.format().to_bytes()) {
+            (1, b"B" | b"@B" | b"=B" | b"<B" | b">B") => 8,
+            (2, b"<H") => 16,
+            (2, b"H" | b"=H" | b"@H") if cfg!(target_endian = "little") => 16,
+            _ => return None,
+        };
+        let shape = buffer.shape().get(leading..)?;
+        let strides = buffer.strides().get(leading..)?;
+        let mode = match shape {
+            [_, _] if depth == 8 => PixelMode::L,
+            [_, _] => PixelMode::I16,
+            [_, _, 2] if depth == 8 => PixelMode::La,
+            [_, _, 3] => PixelMode::Rgb,
+            [_, _, 4] => PixelMode::Rgba,
+            _ => return None,
+        };
+        if shape.len() == 3 && strides[2] != buffer.item_size() as isize {
+            return None;
+        }
+        let height = u32::try_from(shape[0]).ok()?;
+        let width = u32::try_from(shape[1]).ok()?;
+        let len = shape[0].checked_mul(shape[1])?.checked_mul(mode.channels())?.checked_mul(buffer.item_size())?;
+        let count = if leading == 0 { 1 } else { buffer.shape()[0] };
+        if len == 0 || len.checked_mul(count)? != buffer.len_bytes() {
+            return None;
+        }
+        Some(Self { width, height, mode, depth, len, row_stride: strides[0], pixel_stride: strides[1] })
+    }
+
+    fn contiguous(self) -> bool {
+        self.pixel_stride == (self.mode.channels() * usize::from(self.depth / 8)) as isize
+            && self.row_stride == (self.len / self.height as usize) as isize
+    }
+
+    fn snapshot(self, owner: &Bound<'_, PyAny>, buffer: &PyUntypedBuffer, index: usize, scratch: &mut Vec<u8>) -> PyResult<ResolvedFrame> {
+        let len = self.len;
+        scratch.try_reserve(len.saturating_sub(scratch.len())).map_err(|_| PyMemoryError::new_err("cannot allocate video frame"))?;
+        with_critical_section(owner, || {
+            let offset = if index == 0 { 0 } else { (index as isize).wrapping_mul(buffer.strides()[0]) };
+            let src = buffer.buf_ptr().cast::<u8>().wrapping_offset(offset);
+            let dst = scratch.as_mut_ptr();
+            // SAFETY: The live export covers every indexed pixel, including negative
+            // strides. Channels are contiguous and scratch has len disjoint bytes.
+            unsafe {
+                if self.contiguous() {
+                    std::ptr::copy_nonoverlapping(src, dst, len);
+                } else {
+                    let row_bytes = len / self.height as usize;
+                    let pixel_bytes = row_bytes / self.width as usize;
+                    for y in 0..self.height as usize {
+                        let row = src.wrapping_offset((y as isize).wrapping_mul(self.row_stride));
+                        let out = dst.add(y * row_bytes);
+                        if self.pixel_stride == pixel_bytes as isize {
+                            std::ptr::copy_nonoverlapping(row, out, row_bytes);
+                        } else {
+                            for x in 0..self.width as usize {
+                                let pixel = row.wrapping_offset((x as isize).wrapping_mul(self.pixel_stride));
+                                std::ptr::copy_nonoverlapping(pixel, out.add(x * pixel_bytes), pixel_bytes);
+                            }
+                        }
+                    }
+                }
+                scratch.set_len(len);
+            }
+        });
+        Ok(ResolvedFrame::Scratch(self))
+    }
+
+    fn resolve(self, owner: &Bound<'_, PyAny>, buffer: PyUntypedBuffer, scratch: &mut Vec<u8>) -> PyResult<ResolvedFrame> {
+        let exporter = if owner.cast_exact::<PyMemoryView>().is_ok() { owner.getattr("obj")? } else { owner.clone() };
+        if self.contiguous() && buffer.readonly() && exporter.cast_exact::<PyBytes>().is_ok() {
+            return Ok(ResolvedFrame::ImmutableBuffer(buffer, self));
+        }
+        self.snapshot(&exporter, &buffer, 0, scratch)
+    }
+}
+
 enum ResolvedFrame {
     Image(Image),
-    ImmutableBuffer { lease: PyBuffer<u8>, len: usize, width: u32, height: u32, mode: PixelMode, depth: u8 },
-    Scratch { len: usize, width: u32, height: u32, mode: PixelMode, depth: u8 },
+    ImmutableBuffer(PyUntypedBuffer, FrameLayout),
+    Scratch(FrameLayout),
 }
 
 impl ResolvedFrame {
     fn size(&self) -> (u32, u32) {
         match self {
             Self::Image(image) => (image.width(), image.height()),
-            Self::ImmutableBuffer { width, height, .. } | Self::Scratch { width, height, .. } => (*width, *height),
+            Self::ImmutableBuffer(_, layout) | Self::Scratch(layout) => (layout.width, layout.height),
         }
     }
 }
 
 enum FrameSource<'py> {
     Video(Decoder),
-    StackedU8 {
-        owner: Bound<'py, PyAny>,
-        buffer: PyBuffer<u8>,
-        count: usize,
-        index: usize,
-        width: u32,
-        height: u32,
-        mode: PixelMode,
-        frame_bytes: usize,
-    },
-    StackedU16 {
-        owner: Bound<'py, PyAny>,
-        buffer: PyBuffer<u16>,
-        count: usize,
-        index: usize,
-        width: u32,
-        height: u32,
-        mode: PixelMode,
-        frame_bytes: usize,
-    },
-    Iter {
-        iter: Bound<'py, PyIterator>,
-        image_type: Py<PyType>,
-        fromarray_fn: Py<PyAny>,
-    },
+    Stacked { owner: Bound<'py, PyAny>, buffer: PyUntypedBuffer, layout: FrameLayout, index: usize },
+    Iter { iter: Bound<'py, PyIterator>, image_type: Py<PyType>, fromarray_fn: Py<PyAny> },
 }
 
 impl<'py> FrameSource<'py> {
@@ -108,21 +178,10 @@ impl<'py> FrameSource<'py> {
                 })
                 .as_ref()
                 .is_some_and(|ty| frames.get_type().is(ty.bind(py)))
+            && let Ok(buffer) = PyUntypedBuffer::get(frames)
+            && let Some(layout) = FrameLayout::array(&buffer, 1)
         {
-            if let Ok(buffer) = PyBuffer::<u8>::get(frames)
-                && let Some((count, height, width, mode, frame_bytes)) =
-                    stacked_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), true, 1)
-            {
-                return Ok(Self::StackedU8 { owner: frames.clone(), buffer, count, index: 0, width, height, mode, frame_bytes });
-            }
-            if cfg!(target_endian = "little")
-                && let Ok(buffer) = PyBuffer::<u16>::get(frames)
-                && matches!(buffer.format().to_str(), Ok("H" | "<H" | "=H"))
-                && let Some((count, height, width, mode, frame_bytes)) =
-                    stacked_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), false, 2)
-            {
-                return Ok(Self::StackedU16 { owner: frames.clone(), buffer, count, index: 0, width, height, mode, frame_bytes });
-            }
+            return Ok(Self::Stacked { owner: frames.clone(), buffer, layout, index: 0 });
         }
         let image_type = IMAGE_TYPE
             .get_or_try_init(py, || Ok::<_, PyErr>(py.import("blanket.Image")?.getattr("Image")?.cast_into::<PyType>()?.unbind()))?
@@ -132,97 +191,29 @@ impl<'py> FrameSource<'py> {
         Ok(Self::Iter { iter: frames.try_iter()?, image_type, fromarray_fn })
     }
 
-    fn next_frame(&mut self, py: Python<'py>, scratch: &mut Vec<u8>) -> PyResult<Option<ResolvedFrame>> {
+    fn next_frame(&mut self, py: Python<'py>, format: FrameFormat, scratch: &mut Vec<u8>) -> PyResult<Option<ResolvedFrame>> {
         match self {
             Self::Video(decoder) => py.detach(|| decoder.next_frame()).map(|frame| frame.map(ResolvedFrame::Image)),
-            Self::StackedU8 { owner, buffer, count, index, width, height, mode, frame_bytes } => {
-                if *index >= *count {
+            Self::Stacked { owner, buffer, layout, index } => {
+                if *index >= buffer.shape()[0] {
                     return Ok(None);
                 }
-                let offset = *index * *frame_bytes;
+                let frame = layout.snapshot(owner, buffer, *index, scratch)?;
                 *index += 1;
-                copy_contiguous_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch)?;
-                Ok(Some(ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 8 }))
-            }
-            Self::StackedU16 { owner, buffer, count, index, width, height, mode, frame_bytes } => {
-                if *index >= *count {
-                    return Ok(None);
-                }
-                let offset = *index * *frame_bytes;
-                *index += 1;
-                copy_contiguous_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch)?;
-                Ok(Some(ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 16 }))
+                Ok(Some(frame))
             }
             Self::Iter { iter, image_type, fromarray_fn } => {
                 let Some(item) = iter.next() else { return Ok(None) };
                 let item = item?;
-                resolve_item(py, &item, image_type.bind(py), fromarray_fn.bind(py), scratch).map(Some)
+                resolve_item(py, &item, image_type.bind(py), fromarray_fn.bind(py), format, scratch).map(Some)
             }
         }
     }
 }
 
-fn buffer_exporter<'py>(owner: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    if owner.cast_exact::<PyMemoryView>().is_ok() { owner.getattr("obj") } else { Ok(owner.clone()) }
-}
-
-fn copy_contiguous_slice(owner: &Bound<'_, PyAny>, src_addr: usize, len: usize, scratch: &mut Vec<u8>) -> PyResult<()> {
-    scratch.try_reserve(len.saturating_sub(scratch.len())).map_err(|_| PyMemoryError::new_err("cannot allocate video frame"))?;
-    let exporter = buffer_exporter(owner)?;
-    with_critical_section(&exporter, || {
-        // SAFETY: The caller holds a contiguous buffer export covering `src_addr..src_addr + len`.
-        // The scratch allocation has capacity for `len` bytes and is disjoint from the export.
-        unsafe { std::ptr::copy_nonoverlapping(src_addr as *const u8, scratch.as_mut_ptr(), len) };
-        // SAFETY: The copy initialized all `len` bytes.
-        unsafe { scratch.set_len(len) };
-    });
-    Ok(())
-}
-
-fn stacked_layout(
-    shape: &[usize], c_contiguous: bool, has_suboffsets: bool, is_u8: bool, itemsize: usize,
-) -> Option<(usize, u32, u32, PixelMode, usize)> {
-    if !c_contiguous || has_suboffsets {
-        return None;
-    }
-    let (count, height, width, mode, channels) = match *shape {
-        [n, h, w] => (n, h, w, if is_u8 { PixelMode::L } else { PixelMode::I16 }, 1_usize),
-        [n, h, w, 2] if is_u8 => (n, h, w, PixelMode::La, 2),
-        [n, h, w, 3] => (n, h, w, PixelMode::Rgb, 3),
-        [n, h, w, 4] => (n, h, w, PixelMode::Rgba, 4),
-        _ => return None,
-    };
-    if count > 0 && (height == 0 || width == 0) {
-        return None;
-    }
-    let width32 = u32::try_from(width).ok()?;
-    let height32 = u32::try_from(height).ok()?;
-    let frame_bytes = height.checked_mul(width)?.checked_mul(channels)?.checked_mul(itemsize)?;
-    Some((count, height32, width32, mode, frame_bytes))
-}
-
-fn frame_layout(shape: &[usize], c_contiguous: bool, has_suboffsets: bool, is_u8: bool, itemsize: usize) -> Option<(u32, u32, PixelMode, usize)> {
-    if !c_contiguous || has_suboffsets {
-        return None;
-    }
-    let (height, width, mode, channels) = match *shape {
-        [h, w] => (h, w, if is_u8 { PixelMode::L } else { PixelMode::I16 }, 1_usize),
-        [h, w, 2] if is_u8 => (h, w, PixelMode::La, 2),
-        [h, w, 3] => (h, w, PixelMode::Rgb, 3),
-        [h, w, 4] => (h, w, PixelMode::Rgba, 4),
-        _ => return None,
-    };
-    if height == 0 || width == 0 {
-        return None;
-    }
-    let width32 = u32::try_from(width).ok()?;
-    let height32 = u32::try_from(height).ok()?;
-    let frame_bytes = height.checked_mul(width)?.checked_mul(channels)?.checked_mul(itemsize)?;
-    Some((height32, width32, mode, frame_bytes))
-}
-
 fn resolve_item(
-    py: Python<'_>, item: &Bound<'_, PyAny>, image_type: &Bound<'_, PyType>, fromarray_fn: &Bound<'_, PyAny>, scratch: &mut Vec<u8>,
+    py: Python<'_>, item: &Bound<'_, PyAny>, image_type: &Bound<'_, PyType>, fromarray_fn: &Bound<'_, PyAny>, format: FrameFormat,
+    scratch: &mut Vec<u8>,
 ) -> PyResult<ResolvedFrame> {
     if let Ok(image) = item.cast::<Image>() {
         return Ok(ResolvedFrame::Image(image.borrow().clone()));
@@ -236,30 +227,26 @@ fn resolve_item(
                 && orientation == 1
                 && let Ok(mode_str) = mapping.getattr("mode")?.extract::<String>()
                 && let Ok(mode) = PixelMode::parse(&mode_str)
-                && matches!(mode, PixelMode::L | PixelMode::La | PixelMode::Rgb | PixelMode::Rgba | PixelMode::Rgbx | PixelMode::YCbCr)
                 && let Ok((width, height)) = mapping.getattr("size")?.extract::<(u32, u32)>()
                 && width > 0
                 && height > 0
                 && let Ok(stride) = mapping.getattr("stride")?.extract::<usize>()
                 && let Ok(depth) = mapping.getattr("bit_depth")?.extract::<u8>()
                 && matches!(depth, 8 | 16)
-                && let Some(expected_len) = usize::try_from(width)
-                    .ok()
-                    .and_then(|w| w.checked_mul(mode.channels()))
-                    .and_then(|s| s.checked_mul(if depth == 8 { 1 } else { 2 }))
-                    .filter(|&row| stride == row)
-                    .and_then(|row| row.checked_mul(usize::try_from(height).ok()?))
+                && direct_pixels(&[], mode, depth, format).is_some()
+                && let Some(row) = (width as usize).checked_mul(mode.channels() * usize::from(depth / 8))
+                && stride >= row
+                && let Some(len) = row.checked_mul(height as usize)
                 && let Ok(data) = mapping.getattr("data")
-                && let Ok(buffer) = PyBuffer::<u8>::get(&data)
+                && let Ok(buffer) = PyUntypedBuffer::get(&data)
+                && buffer.item_size() == 1
                 && buffer.is_c_contiguous()
                 && buffer.suboffsets().is_none()
-                && buffer.len_bytes() >= expected_len
+                && stride.checked_mul(height as usize).is_some_and(|size| size <= buffer.len_bytes())
             {
-                if buffer.readonly() && buffer_exporter(&data)?.cast_exact::<PyBytes>().is_ok() {
-                    return Ok(ResolvedFrame::ImmutableBuffer { lease: buffer, len: expected_len, width, height, mode, depth });
-                }
-                copy_contiguous_slice(&data, buffer.buf_ptr() as usize, expected_len, scratch)?;
-                return Ok(ResolvedFrame::Scratch { len: expected_len, width, height, mode, depth });
+                let layout =
+                    FrameLayout { width, height, mode, depth, len, row_stride: stride as isize, pixel_stride: (row / width as usize) as isize };
+                return layout.resolve(&data, buffer, scratch);
             }
             let native = item.getattr("_native")?.cast_into::<Image>()?;
             return Ok(ResolvedFrame::Image(native.borrow().clone()));
@@ -274,25 +261,10 @@ fn resolve_item(
         return Ok(ResolvedFrame::Image(native.borrow().clone()));
     }
 
-    if let Ok(buffer) = PyBuffer::<u8>::get(item)
-        && let Some((height, width, mode, frame_bytes)) =
-            frame_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), true, 1)
+    if let Ok(buffer) = PyUntypedBuffer::get(item)
+        && let Some(layout) = FrameLayout::array(&buffer, 0)
     {
-        if buffer.readonly() && buffer_exporter(item)?.cast_exact::<PyBytes>().is_ok() {
-            return Ok(ResolvedFrame::ImmutableBuffer { lease: buffer, len: frame_bytes, width, height, mode, depth: 8 });
-        }
-        copy_contiguous_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch)?;
-        return Ok(ResolvedFrame::Scratch { len: frame_bytes, width, height, mode, depth: 8 });
-    }
-
-    if cfg!(target_endian = "little")
-        && let Ok(buffer) = PyBuffer::<u16>::get(item)
-        && matches!(buffer.format().to_str(), Ok("H" | "<H" | "=H"))
-        && let Some((height, width, mode, frame_bytes)) =
-            frame_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), false, 2)
-    {
-        copy_contiguous_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch)?;
-        return Ok(ResolvedFrame::Scratch { len: frame_bytes, width, height, mode, depth: 16 });
+        return layout.resolve(item, buffer, scratch);
     }
 
     let image = match fromarray_fn.call1((item,)) {
@@ -327,74 +299,59 @@ fn pack_resolved<E: FrameEncoder>(
     match resolved {
         ResolvedFrame::Image(image) => {
             let converted;
-            let frame_pixels = match (format, image.pixel_mode(), image.bit_depth()) {
-                (FrameFormat::Ycbcr8, PixelMode::YCbCr, 8) => FramePixels::Ycbcr8(image.raw_data()?),
-                (FrameFormat::Ycbcr8, PixelMode::Rgb, 8) => FramePixels::Rgb8(image.raw_data()?),
-                (FrameFormat::Ycbcr8, PixelMode::Rgba | PixelMode::Rgbx, 8) => FramePixels::Rgba8(image.raw_data()?),
-                (FrameFormat::Ycbcr8, PixelMode::L, 8) => FramePixels::Gray8(image.raw_data()?),
-                (FrameFormat::Ycbcr8, PixelMode::La, 8) => FramePixels::La8(image.raw_data()?),
-                (FrameFormat::Ycbcr8, PixelMode::I16 | PixelMode::I16L | PixelMode::I16N, 16) if cfg!(target_endian = "little") => {
-                    FramePixels::Integer16(image.raw_data()?)
-                }
-                (FrameFormat::Ycbcr8, PixelMode::L, depth @ (10 | 12 | 16)) => FramePixels::Gray16 { pixels: image.raw_data()?, depth },
-                (FrameFormat::Ycbcr8, PixelMode::La, depth @ (10 | 12 | 16)) => FramePixels::La16 { pixels: image.raw_data()?, depth },
-                (FrameFormat::Ycbcr8, PixelMode::Rgb, depth @ (10 | 12 | 16)) => FramePixels::Rgb16 { pixels: image.raw_data()?, depth },
-                (FrameFormat::Ycbcr8, PixelMode::Rgba | PixelMode::Rgbx, depth @ (10 | 12 | 16)) => {
-                    FramePixels::Rgba16 { pixels: image.raw_data()?, depth }
-                }
-                (FrameFormat::Ycbcr8, _, _) => {
-                    converted = convert(py, image, "YCbCr", Some(8))?;
-                    FramePixels::Ycbcr8(converted.raw_data()?)
-                }
-                (FrameFormat::Rgb16(_), PixelMode::Rgb, d @ (10 | 12 | 16)) => FramePixels::Rgb16 { pixels: image.raw_data()?, depth: d },
-                (FrameFormat::Rgb16(_), PixelMode::Rgba | PixelMode::Rgbx, d @ (10 | 12 | 16)) => {
-                    FramePixels::Rgba16 { pixels: image.raw_data()?, depth: d }
-                }
-                (FrameFormat::Rgb16(_), PixelMode::L, d @ (10 | 12 | 16)) => FramePixels::Gray16 { pixels: image.raw_data()?, depth: d },
-                (FrameFormat::Rgb16(_), PixelMode::La, d @ (10 | 12 | 16)) => FramePixels::La16 { pixels: image.raw_data()?, depth: d },
-                (FrameFormat::Rgb16(_), PixelMode::I16 | PixelMode::I16L | PixelMode::I16N, 16) if cfg!(target_endian = "little") => {
-                    FramePixels::Gray16 { pixels: image.raw_data()?, depth: 16 }
-                }
-                (FrameFormat::Rgb16(_), PixelMode::Rgb, 8) => FramePixels::Rgb8(image.raw_data()?),
-                (FrameFormat::Rgb16(_), PixelMode::Rgba | PixelMode::Rgbx, 8) => FramePixels::Rgba8(image.raw_data()?),
-                (FrameFormat::Rgb16(_), PixelMode::L, 8) => FramePixels::Gray8(image.raw_data()?),
-                (FrameFormat::Rgb16(_), PixelMode::La, 8) => FramePixels::La8(image.raw_data()?),
-                (FrameFormat::Rgb16(depth), _, _) => {
-                    converted = convert_rgb16(py, image, depth)?;
-                    FramePixels::Rgb16 { pixels: converted.raw_data()?, depth }
-                }
+            let frame_pixels = match direct_pixels(image.raw_data()?, image.pixel_mode(), image.bit_depth(), format) {
+                Some(pixels) => pixels,
+                None => match format {
+                    FrameFormat::Ycbcr8 => {
+                        converted = convert(py, image, "YCbCr", Some(8))?;
+                        FramePixels::Ycbcr8(converted.raw_data()?)
+                    }
+                    FrameFormat::Rgb16(depth) if matches!(image.pixel_mode(), PixelMode::RgbF | PixelMode::RgbaF) => {
+                        converted = convert(py, image, "RGB", Some(depth))?;
+                        FramePixels::Rgb16 { pixels: converted.raw_data()?, depth }
+                    }
+                    FrameFormat::Rgb16(_) if image.pixel_mode().is_integer() && image.bit_depth() == 16 => {
+                        converted = convert(py, image, "L", Some(16))?;
+                        FramePixels::Gray16 { pixels: converted.raw_data()?, depth: 16 }
+                    }
+                    FrameFormat::Rgb16(_) => {
+                        converted = convert(py, image, "RGB", Some(8))?;
+                        FramePixels::Rgb8(converted.raw_data()?)
+                    }
+                },
             };
             py.detach(|| E::pack(frame_pixels, buffer, format))
         }
-        ResolvedFrame::ImmutableBuffer { lease, len, mode, depth, .. } => {
-            // SAFETY: The lease keeps an immutable bytes export alive across `py.detach`.
-            let pixels = unsafe { slice::from_raw_parts(lease.buf_ptr().cast::<u8>(), *len) };
-            let frame_pixels = buffer_frame_pixels(pixels, *mode, *depth, format);
-            py.detach(|| E::pack(frame_pixels, buffer, format))
-        }
-        ResolvedFrame::Scratch { len, mode, depth, .. } => {
-            let pixels = &scratch[..*len];
-            let frame_pixels = buffer_frame_pixels(pixels, *mode, *depth, format);
-            py.detach(|| E::pack(frame_pixels, buffer, format))
+        ResolvedFrame::ImmutableBuffer(_, layout) | ResolvedFrame::Scratch(layout) => {
+            let pixels = if let ResolvedFrame::ImmutableBuffer(lease, _) = resolved {
+                // SAFETY: The lease keeps an immutable bytes export alive across py.detach.
+                unsafe { slice::from_raw_parts(lease.buf_ptr().cast::<u8>(), layout.len) }
+            } else {
+                scratch
+            };
+            let frame = direct_pixels(pixels, layout.mode, layout.depth, format).expect("validated buffer layout");
+            py.detach(|| E::pack(frame, buffer, format))
         }
     }
 }
 
-fn buffer_frame_pixels<'a>(pixels: &'a [u8], mode: PixelMode, depth: u8, format: FrameFormat) -> FramePixels<'a> {
-    match (format, mode, depth) {
-        (_, PixelMode::YCbCr, 8) => FramePixels::Ycbcr8(pixels),
-        (_, PixelMode::Rgb, 8) => FramePixels::Rgb8(pixels),
-        (_, PixelMode::Rgba | PixelMode::Rgbx, 8) => FramePixels::Rgba8(pixels),
-        (_, PixelMode::L, 8) => FramePixels::Gray8(pixels),
-        (_, PixelMode::La, 8) => FramePixels::La8(pixels),
-        (FrameFormat::Ycbcr8, PixelMode::I16, 16) => FramePixels::Integer16(pixels),
-        (FrameFormat::Rgb16(_), PixelMode::I16, 16) => FramePixels::Gray16 { pixels, depth: 16 },
-        (_, PixelMode::L, d) => FramePixels::Gray16 { pixels, depth: d },
-        (_, PixelMode::La, d) => FramePixels::La16 { pixels, depth: d },
-        (_, PixelMode::Rgb, d) => FramePixels::Rgb16 { pixels, depth: d },
-        (_, PixelMode::Rgba | PixelMode::Rgbx, d) => FramePixels::Rgba16 { pixels, depth: d },
-        _ => unreachable!("validated buffer mode"),
-    }
+fn direct_pixels(pixels: &[u8], mode: PixelMode, depth: u8, format: FrameFormat) -> Option<FramePixels<'_>> {
+    Some(match (mode, depth) {
+        (PixelMode::YCbCr, 8) if format == FrameFormat::Ycbcr8 => FramePixels::Ycbcr8(pixels),
+        (PixelMode::Rgb, 8) => FramePixels::Rgb8(pixels),
+        (PixelMode::Rgba | PixelMode::Rgbx, 8) => FramePixels::Rgba8(pixels),
+        (PixelMode::L, 8) => FramePixels::Gray8(pixels),
+        (PixelMode::La, 8) => FramePixels::La8(pixels),
+        (PixelMode::I16 | PixelMode::I16L | PixelMode::I16N, 16) if !mode.is_big_endian() => match format {
+            FrameFormat::Ycbcr8 => FramePixels::Integer16(pixels),
+            FrameFormat::Rgb16(_) => FramePixels::Gray16 { pixels, depth },
+        },
+        (PixelMode::L, 10 | 12 | 16) => FramePixels::Gray16 { pixels, depth },
+        (PixelMode::La, 10 | 12 | 16) => FramePixels::La16 { pixels, depth },
+        (PixelMode::Rgb, 10 | 12 | 16) => FramePixels::Rgb16 { pixels, depth },
+        (PixelMode::Rgba | PixelMode::Rgbx, 10 | 12 | 16) => FramePixels::Rgba16 { pixels, depth },
+        _ => return None,
+    })
 }
 
 /// Consume a Python frame iterable and feed one packed raster at a time to the encoder.
@@ -423,7 +380,7 @@ pub fn encode_frames<E: FrameEncoder>(
     };
     let mut scratch = Vec::new();
     let mut source = FrameSource::new(py, frames)?;
-    let first = source.next_frame(py, &mut scratch).map_err(|err| frame_type_error(0, err, py))?.ok_or_else(|| {
+    let first = source.next_frame(py, format, &mut scratch).map_err(|err| frame_type_error(0, err, py))?.ok_or_else(|| {
         if matches!(source, FrameSource::Video(_)) {
             PyOSError::new_err("video contains no frames")
         } else {
@@ -490,7 +447,7 @@ pub fn encode_frames<E: FrameEncoder>(
 
         let mut index = 1_usize;
         let mut free_buf = None;
-        while let Some(frame) = source.next_frame(py, &mut scratch).map_err(|err| frame_type_error(index, err, py))? {
+        while let Some(frame) = source.next_frame(py, format, &mut scratch).map_err(|err| frame_type_error(index, err, py))? {
             if frame.size() != (width, height) {
                 return Err(PyValueError::new_err(format!(
                     "frame {index} has size {}x{}; expected {width}x{height}",
@@ -521,22 +478,6 @@ pub fn encode_frames<E: FrameEncoder>(
     })?;
 
     result.publish(py, &progress)
-}
-
-fn convert_rgb16(py: Python<'_>, image: &Image, depth: u8) -> PyResult<Image> {
-    let intermediate;
-    let source = match image.pixel_mode() {
-        PixelMode::L | PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF => image,
-        mode if mode.is_integer() && image.bit_depth() == 16 => {
-            intermediate = convert(py, image, "L", Some(16))?;
-            &intermediate
-        }
-        _ => {
-            intermediate = convert(py, image, "RGB", Some(8))?;
-            &intermediate
-        }
-    };
-    convert(py, source, "RGB", Some(depth))
 }
 
 /// Reusable planar 4:2:0 storage with tightly packed Y, Cb, and Cr planes.

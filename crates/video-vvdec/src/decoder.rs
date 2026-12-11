@@ -35,7 +35,6 @@ impl Drop for FrameGuard<'_> {
 pub(super) struct VvcDecoder {
     handle: Handle,
     nal_length_size: u8,
-    pending_headers: Vec<u8>,
     au_buf: Vec<u8>,
     ready: Option<Image>,
     flushing: bool,
@@ -56,25 +55,13 @@ impl VvcDecoder {
         // SAFETY: `params` is initialized and valid for `vvdec_decoder_open`.
         let handle =
             NonNull::new(unsafe { ffi::vvdec_decoder_open(&raw mut params) }).ok_or_else(|| corrupt_error("could not open the VVdeC decoder"))?;
-        Ok(Box::new(Self {
-            handle: Handle(handle),
-            nal_length_size,
-            pending_headers,
-            au_buf: Vec::new(),
-            ready: None,
-            flushing: false,
-            color: track.color,
-        }))
+        Ok(Box::new(Self { handle: Handle(handle), nal_length_size, au_buf: pending_headers, ready: None, flushing: false, color: track.color }))
     }
 }
 
 impl CodecDecoder for VvcDecoder {
     fn decode_sample(&mut self, data: &[u8]) -> PyResult<()> {
-        self.au_buf.clear();
-        if !self.pending_headers.is_empty() {
-            self.au_buf.extend_from_slice(&self.pending_headers);
-            self.pending_headers.clear();
-        }
+        self.au_buf.reserve(data.len());
         for nalu in iter_length_prefixed_nals(data, self.nal_length_size) {
             let nalu = nalu?;
             self.au_buf.extend_from_slice(&[0, 0, 0, 1]);
@@ -95,6 +82,7 @@ impl CodecDecoder for VvcDecoder {
         let mut frame: *mut ffi::vvdecFrame = null_mut();
         // SAFETY: The decoder handle, access unit, and output frame pointer are live.
         let ret = unsafe { ffi::vvdec_decode(self.handle.0.as_ptr(), &raw mut au, &raw mut frame) };
+        self.au_buf.clear();
         match ret {
             ffi::VVDEC_OK => {
                 if !frame.is_null() {

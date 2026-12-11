@@ -22,21 +22,22 @@ fn nal_units(data: &[u8]) -> PyResult<impl Iterator<Item = PyResult<(u8, &[u8])>
     }))
 }
 
-pub(super) fn pack_sample(payload: &[u8], sample: &mut Vec<u8>) -> PyResult<()> {
-    sample.clear();
+pub(super) fn write_sample(payload: &[u8], sample: &mut dyn std::io::Write) -> PyResult<usize> {
+    let mut len = 0;
     for nal in nal_units(payload)? {
         let (kind, data) = nal?;
         if matches!(kind, OPI..=PPS) {
             continue;
         }
         let size = u32::try_from(data.len()).map_err(|_| PyOSError::new_err("VVC NAL unit is too large"))?;
-        sample.extend_from_slice(&size.to_be_bytes());
-        sample.extend_from_slice(data);
+        sample.write_all(&size.to_be_bytes())?;
+        sample.write_all(data)?;
+        len += 4 + data.len();
     }
-    if sample.is_empty() {
+    if len == 0 {
         return Err(PyOSError::new_err("VVenC returned an empty video sample"));
     }
-    Ok(())
+    Ok(len)
 }
 
 pub(super) fn decoder_config(headers: &[u8], width: u16, height: u16) -> PyResult<Vec<u8>> {

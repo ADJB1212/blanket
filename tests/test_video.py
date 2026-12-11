@@ -321,6 +321,19 @@ def test_encode_vvc_dimensions_and_quality_bounds() -> None:
         Video.encode([image], codec=Video.Codec.VVC, crf=64)
 
 
+@pytest.mark.parametrize("dtype", ["uint8", "uint16"])
+def test_strided_video_frames_and_repeated_exports(dtype: str) -> None:
+    storage = bytearray(1 + 2 * 66 * 132 * 3 * np.dtype(dtype).itemsize)
+    pixels = np.ndarray((2, 66, 132, 3), dtype=dtype, buffer=storage, offset=1)
+    pixels[:] = np.random.default_rng(5).integers(0, 1 << (8 * pixels.itemsize), pixels.shape, dtype=dtype)
+    frames = pixels[::-1, 64:0:-1, ::-2]
+    video = Video.encode(frames)
+    data = bytes(video)
+    assert video.tobytes() is data
+    assert data == bytes(Video.encode(list(frames))) == bytes(Video.encode(frames.copy()))
+    assert len(video.frames) == 2
+
+
 def test_write_to_binary_streams() -> None:
     image = Image.new("RGB", (64, 64))
     with BytesIO() as stream:

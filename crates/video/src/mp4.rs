@@ -99,6 +99,14 @@ impl Mp4Writer {
     /// Append a sample in decode order using its presentation time in frame ticks.
     pub fn push(&mut self, sample: VideoSample<'_>) -> PyResult<()> {
         let VideoSample { data, pts, is_sync } = sample;
+        self.push_with(pts, is_sync, |sink| {
+            sink.write_all(data)?;
+            Ok(data.len())
+        })
+    }
+
+    /// Write a multipart sample directly to the container and report its byte count.
+    pub fn push_with(&mut self, pts: i64, is_sync: bool, write: impl FnOnce(&mut dyn Write) -> PyResult<usize>) -> PyResult<()> {
         let duration = self.rate.denominator.get();
         let frame_count =
             u32::try_from(self.sizes.len()).ok().filter(|&count| count < u32::MAX).ok_or_else(|| PyValueError::new_err("too many video frames"))?;
@@ -107,11 +115,10 @@ impl Mp4Writer {
             .and_then(|offset| offset.checked_mul(i64::from(duration)))
             .and_then(|offset| i32::try_from(offset).ok())
             .ok_or_else(|| PyOSError::new_err("encoder returned an invalid presentation timestamp"))?;
-        let size = u32::try_from(data.len()).map_err(|_| PyOSError::new_err("MP4 sample size exceeds 32 bits"))?;
+        let size = u32::try_from(write(self.output.sink())?).map_err(|_| PyOSError::new_err("MP4 sample size exceeds 32 bits"))?;
         // Keep the timing and chunk tables in mp4io. A single contiguous track
         // has one chunk, so empty samples give it the same starting offset.
         self.writer.write_sample(self.track, InputSample { data: &[], duration, composition_offset, is_sync }).map_err(mp4_error)?;
-        self.output.sink().write_all(data)?;
         self.sizes.push(size);
         Ok(())
     }
@@ -171,7 +178,7 @@ impl EncodedVideo {
     pub(crate) fn publish(self, py: Python<'_>, progress: &Progress) -> PyResult<EncodedVideoParts> {
         progress.checkpoint()?;
         let mp4 = match self.output {
-            Output::Memory(buffer) => VideoData::Memory(buffer.into_inner()),
+            Output::Memory(buffer) => VideoData::Memory(crate::Mp4Bytes::Native(buffer.into_inner())),
             Output::File { file, path } => {
                 progress.checkpoint()?;
                 let file = py.detach(|| persist_file(file, &path).map_err(PyErr::from))?;
@@ -179,7 +186,7 @@ impl EncodedVideo {
             }
         };
         let timing = (self.rate.numerator.get(), u64::from(self.frame_count) * u64::from(self.rate.denominator.get()));
-        Ok((VideoSource(Arc::new(mp4)), self.codec, timing, (self.width, self.height), self.frame_count))
+        Ok((VideoSource(Arc::new(mp4).into()), self.codec, timing, (self.width, self.height), self.frame_count))
     }
 }
 

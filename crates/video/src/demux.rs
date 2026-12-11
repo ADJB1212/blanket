@@ -51,14 +51,43 @@ struct SampleLocation {
     size: u32,
 }
 
+// Keep constant sizes implicit and store offsets only at chunk boundaries.
+#[derive(Debug, Default)]
+struct SampleTable {
+    constant: u32,
+    sizes: Vec<u32>,
+    offsets: Vec<u64>,
+    ends: Vec<u32>,
+    chunk: usize,
+    index: usize,
+    offset: u64,
+}
+
+impl Iterator for SampleTable {
+    type Item = SampleLocation;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let &end = self.ends.get(self.chunk)?;
+        let size = if self.constant == 0 { self.sizes[self.index] } else { self.constant };
+        let location = SampleLocation { offset: self.offset, size };
+        self.index += 1;
+        if self.index == end as usize {
+            self.chunk += 1;
+            self.offset = self.offsets.get(self.chunk).copied().unwrap_or_default();
+        } else {
+            self.offset += u64::from(size);
+        }
+        Some(location)
+    }
+}
+
 /// Streaming reader for samples of the first visual track in an MP4 container.
 #[derive(Debug)]
 pub(crate) struct Mp4Demuxer {
     input: Arc<VideoData>,
     track: TrackInfo,
     timing: Option<VideoTiming>,
-    samples: Vec<SampleLocation>,
-    next_index: usize,
+    samples: SampleTable,
 }
 
 impl Mp4Demuxer {
@@ -67,7 +96,7 @@ impl Mp4Demuxer {
         let file_len = input.len() as u64;
         let moov = read_moov(&input, file_len)?;
         let (track, timing, samples) = parse_moov(&moov, file_len)?;
-        Ok(Self { input, track, timing, samples, next_index: 0 })
+        Ok(Self { input, track, timing, samples })
     }
 
     /// Metadata and decoder configuration for the selected visual track.
@@ -82,16 +111,15 @@ impl Mp4Demuxer {
 
     /// Borrow the next in-memory sample or read a file-backed sample into `buffer`.
     pub(crate) fn next_sample<'a>(&'a mut self, buffer: &'a mut Vec<u8>) -> PyResult<Option<&'a [u8]>> {
-        let Some(&sample) = self.samples.get(self.next_index) else {
+        let Some(sample) = self.samples.next() else {
             return Ok(None);
         };
-        self.next_index += 1;
         let size = sample.size as usize;
         if size > MAX_SAMPLE_BYTES {
             return Err(resource_error("MP4 sample size exceeds limit"));
         }
         match self.input.as_ref() {
-            VideoData::Memory(bytes) => Ok(Some(VideoData::slice(bytes, sample.offset, size)?)),
+            VideoData::Memory(bytes) => Ok(Some(VideoData::slice(bytes.as_ref(), sample.offset, size)?)),
             VideoData::File { .. } => {
                 if buffer.len() < size {
                     buffer.resize(size, 0);
@@ -159,7 +187,7 @@ fn read_moov(input: &VideoData, file_len: u64) -> PyResult<Cow<'_, [u8]>> {
     moov.ok_or_else(|| corrupt_error("MP4 container has no moov box"))
 }
 
-fn parse_moov(moov: &[u8], file_len: u64) -> PyResult<(TrackInfo, Option<VideoTiming>, Vec<SampleLocation>)> {
+fn parse_moov(moov: &[u8], file_len: u64) -> PyResult<(TrackInfo, Option<VideoTiming>, SampleTable)> {
     for (tag, payload) in BoxIter::new(moov) {
         let (tag, payload) = (tag?, payload);
         if &tag != b"trak" {
@@ -241,10 +269,10 @@ fn parse_colr(colr: &[u8]) -> Option<ColorInfo> {
     Some(ColorInfo { matrix_coefficients, full_range })
 }
 
-fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<Vec<SampleLocation>> {
-    let mut sizes = parse_stsz(stbl, file_len)?;
-    if sizes.len() == 0 {
-        return Ok(Vec::new());
+fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
+    let (constant, count, entries) = parse_stsz(stbl, file_len)?;
+    if count == 0 {
+        return Ok(SampleTable::default());
     }
     let mut chunks = parse_chunk_offsets(stbl)?;
     let stsc = find_child(stbl, *b"stsc")?.ok_or_else(|| corrupt_error("MP4 video track is missing stsc box"))?;
@@ -270,35 +298,45 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<Vec<SampleLocation
         return Err(corrupt_error("MP4 stsc table does not start at chunk 1"));
     }
 
-    let mut locations = Vec::new();
-    locations.try_reserve_exact(sizes.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 sample table"))?;
+    let memory_error = |_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 sample table");
+    let mut samples = SampleTable { constant, ..SampleTable::default() };
+    if constant == 0 {
+        samples.sizes.try_reserve_exact(count).map_err(memory_error)?;
+    }
+    let capacity = chunks.len().min(count);
+    samples.offsets.try_reserve_exact(capacity).map_err(memory_error)?;
+    samples.ends.try_reserve_exact(capacity).map_err(memory_error)?;
+    let mut index = 0;
     let mut runs = runs.iter().map(parse_run).peekable();
-    while let Some((first, count, desc)) = runs.next() {
+    while let Some((first, per_chunk, desc)) = runs.next() {
         let chunk_count = runs.peek().map_or_else(|| chunks.len(), |next| (next.0 - first) as usize);
-        for mut offset in chunks.by_ref().take(chunk_count) {
+        for offset in chunks.by_ref().take(chunk_count) {
             if desc != 1 {
                 return Err(unsupported_error("multiple MP4 sample descriptions are not supported"));
             }
-            for _ in 0..count {
-                let Some(size) = sizes.next() else {
-                    return Ok(locations);
-                };
-                let end = offset
-                    .checked_add(u64::from(size))
-                    .filter(|&end| end <= file_len)
-                    .ok_or_else(|| corrupt_error("MP4 sample extends past end of file"))?;
-                locations.push(SampleLocation { offset, size });
-                offset = end;
+            let end = index + (per_chunk as usize).min(count - index);
+            let bytes = if constant == 0 {
+                samples.sizes.extend(entries[index..end].iter().copied().map(u32::from_be_bytes));
+                samples.sizes[index..end].iter().map(|&size| u64::from(size)).sum()
+            } else {
+                u64::from(constant) * (end - index) as u64
+            };
+            if offset.checked_add(bytes).is_none_or(|end| end > file_len) {
+                return Err(corrupt_error("MP4 sample extends past end of file"));
+            }
+            samples.offsets.push(offset);
+            samples.ends.push(end as u32);
+            index = end;
+            if index == count {
+                samples.offset = samples.offsets[0];
+                return Ok(samples);
             }
         }
     }
-    if sizes.len() != 0 {
-        return Err(corrupt_error("MP4 sample-to-chunk table does not cover all samples"));
-    }
-    Ok(locations)
+    Err(corrupt_error("MP4 sample-to-chunk table does not cover all samples"))
 }
 
-fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<impl ExactSizeIterator<Item = u32> + '_> {
+fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<(u32, usize, &[[u8; 4]])> {
     let stsz = find_child(stbl, *b"stsz")?.ok_or_else(|| corrupt_error("MP4 video track is missing stsz box"))?;
     let [_, constant, count] = stsz.get(..12).ok_or_else(|| corrupt_error("truncated MP4 stsz box"))?.as_chunks::<4>().0 else { unreachable!() };
     let constant = u32::from_be_bytes(*constant);
@@ -314,7 +352,7 @@ fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<impl ExactSizeIterator<Ite
     } else if u64::from(constant) * count as u64 > file_len {
         return Err(corrupt_error("MP4 sample table exceeds file length"));
     }
-    Ok((0..count).map(move |index| if constant == 0 { u32::from_be_bytes(entries[index]) } else { constant }))
+    Ok((constant, count, entries))
 }
 
 fn parse_chunk_offsets(stbl: &[u8]) -> PyResult<impl ExactSizeIterator<Item = u64> + '_> {
@@ -494,6 +532,8 @@ mod tests {
         assert_eq!(track.codec, VideoCodec::Av1);
         assert_eq!((track.width, track.height), (64, 64));
         assert!(timing.is_none());
+        assert!(samples.sizes.is_empty());
+        let samples: Vec<_> = samples.collect();
         assert_eq!(samples.len(), 3);
         assert_eq!((samples[0].offset, samples[0].size), (100, 10));
         assert_eq!((samples[1].offset, samples[1].size), (110, 10));

@@ -468,164 +468,6 @@ fn for_each_band<T: Send>(
     }
 }
 
-const fn deinterleave3_ab(channel: usize) -> [usize; 64] {
-    let mut idx = [0; 64];
-    let mut i = 0;
-    while i < 64 {
-        let byte = i * 3 + channel;
-        idx[i] = if byte < 128 { byte } else { 0 };
-        i += 1;
-    }
-    idx
-}
-
-const fn deinterleave3_c(channel: usize) -> [usize; 64] {
-    let mut idx = [0; 64];
-    let mut i = 0;
-    while i < 64 {
-        let byte = i * 3 + channel;
-        idx[i] = if byte < 128 { i } else { 64 + (byte - 128) };
-        i += 1;
-    }
-    idx
-}
-
-const fn deinterleave4_half(channel: usize) -> [usize; 64] {
-    let mut idx = [0; 64];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = i * 4 + channel;
-        i += 1;
-    }
-    idx
-}
-
-const JOIN_HALVES: [usize; 64] = {
-    let mut idx = [0; 64];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = i;
-        idx[i + 32] = 64 + i;
-        i += 1;
-    }
-    idx
-};
-
-const JOIN_32_TO_64: [usize; 64] = {
-    let mut idx = [0; 64];
-    let mut i = 0;
-    while i < 64 {
-        idx[i] = i;
-        i += 1;
-    }
-    idx
-};
-
-const EVEN_32: [usize; 32] = {
-    let mut idx = [0; 32];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = i * 2;
-        i += 1;
-    }
-    idx
-};
-
-const ODD_32: [usize; 32] = {
-    let mut idx = [0; 32];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = i * 2 + 1;
-        i += 1;
-    }
-    idx
-};
-
-const LO_32: [usize; 32] = {
-    let mut idx = [0; 32];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = i;
-        i += 1;
-    }
-    idx
-};
-
-const HI_32: [usize; 32] = {
-    let mut idx = [0; 32];
-    let mut i = 0;
-    while i < 32 {
-        idx[i] = 32 + i;
-        i += 1;
-    }
-    idx
-};
-
-const D3_AB0: [usize; 64] = deinterleave3_ab(0);
-const D3_AB1: [usize; 64] = deinterleave3_ab(1);
-const D3_AB2: [usize; 64] = deinterleave3_ab(2);
-const D3_C0: [usize; 64] = deinterleave3_c(0);
-const D3_C1: [usize; 64] = deinterleave3_c(1);
-const D3_C2: [usize; 64] = deinterleave3_c(2);
-const D4_0: [usize; 64] = deinterleave4_half(0);
-const D4_1: [usize; 64] = deinterleave4_half(1);
-const D4_2: [usize; 64] = deinterleave4_half(2);
-
-#[inline(always)]
-fn deinterleave_3x64(chunk: &[u8; 192]) -> (Simd<u8, 64>, Simd<u8, 64>, Simd<u8, 64>) {
-    let v0 = Simd::<u8, 64>::from_slice(&chunk[0..64]);
-    let v1 = Simd::<u8, 64>::from_slice(&chunk[64..128]);
-    let v2 = Simd::<u8, 64>::from_slice(&chunk[128..192]);
-    let c0 = simd_swizzle!(simd_swizzle!(v0, v1, D3_AB0), v2, D3_C0);
-    let c1 = simd_swizzle!(simd_swizzle!(v0, v1, D3_AB1), v2, D3_C1);
-    let c2 = simd_swizzle!(simd_swizzle!(v0, v1, D3_AB2), v2, D3_C2);
-    (c0, c1, c2)
-}
-
-#[inline(always)]
-fn deinterleave_4x64(chunk: &[u8; 256]) -> (Simd<u8, 64>, Simd<u8, 64>, Simd<u8, 64>) {
-    let v0 = Simd::<u8, 64>::from_slice(&chunk[0..64]);
-    let v1 = Simd::<u8, 64>::from_slice(&chunk[64..128]);
-    let v2 = Simd::<u8, 64>::from_slice(&chunk[128..192]);
-    let v3 = Simd::<u8, 64>::from_slice(&chunk[192..256]);
-    let c0 = simd_swizzle!(simd_swizzle!(v0, v1, D4_0), simd_swizzle!(v2, v3, D4_0), JOIN_HALVES);
-    let c1 = simd_swizzle!(simd_swizzle!(v0, v1, D4_1), simd_swizzle!(v2, v3, D4_1), JOIN_HALVES);
-    let c2 = simd_swizzle!(simd_swizzle!(v0, v1, D4_2), simd_swizzle!(v2, v3, D4_2), JOIN_HALVES);
-    (c0, c1, c2)
-}
-
-#[inline(always)]
-fn deinterleave_3x16(chunk: &[u8; 48]) -> (Simd<u8, 16>, Simd<u8, 16>, Simd<u8, 16>) {
-    let mut padded = [0u8; 64];
-    padded[..48].copy_from_slice(chunk);
-    let v = Simd::<u8, 64>::from_array(padded);
-    (
-        simd_swizzle!(v, [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45]),
-        simd_swizzle!(v, [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46]),
-        simd_swizzle!(v, [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47]),
-    )
-}
-
-#[inline(always)]
-fn deinterleave_4x16(chunk: &[u8; 64]) -> (Simd<u8, 16>, Simd<u8, 16>, Simd<u8, 16>) {
-    let v = Simd::<u8, 64>::from_array(*chunk);
-    (
-        simd_swizzle!(v, [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
-        simd_swizzle!(v, [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61]),
-        simd_swizzle!(v, [2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62]),
-    )
-}
-
-#[inline(always)]
-fn average_2x2_u8_64(top: Simd<u8, 64>, bot: Simd<u8, 64>) -> [u8; 32] {
-    let t_even = simd_swizzle!(top, EVEN_32).cast::<u16>();
-    let t_odd = simd_swizzle!(top, ODD_32).cast::<u16>();
-    let b_even = simd_swizzle!(bot, EVEN_32).cast::<u16>();
-    let b_odd = simd_swizzle!(bot, ODD_32).cast::<u16>();
-    let sum = t_even + t_odd + b_even + b_odd + Simd::splat(2);
-    (sum >> Simd::splat(2)).cast::<u8>().to_array()
-}
-
 #[inline(always)]
 fn average_2x2_u8(top: Simd<u8, 16>, bot: Simd<u8, 16>) -> [u8; 8] {
     let t_even = simd_swizzle!(top, [0, 2, 4, 6, 8, 10, 12, 14]).cast::<u16>();
@@ -640,32 +482,16 @@ fn pack_ycbcr8_row_pair<T: Packed8>(source: &[u8], width: usize, luma: &mut [T],
     let (top, bottom) = source.split_at(width * 3);
     let (y_top, y_bottom) = luma.split_at_mut(width);
 
-    let (top64, top_rem) = top.as_chunks::<192>();
-    let (bot64, bot_rem) = bottom.as_chunks::<192>();
-    let (yt64, yt_rem) = y_top.as_chunks_mut::<64>();
-    let (yb64, yb_rem) = y_bottom.as_chunks_mut::<64>();
-    let (cb32, cb_rem) = cb_row.as_chunks_mut::<32>();
-    let (cr32, cr_rem) = cr_row.as_chunks_mut::<32>();
-
-    for (((((tc, bc), yt), yb), cbd), crd) in top64.iter().zip(bot64).zip(yt64).zip(yb64).zip(cb32).zip(cr32) {
-        let (ty, tcb, tcr) = deinterleave_3x64(tc);
-        let (by, bcb, bcr) = deinterleave_3x64(bc);
-        *yt = T::widen(ty.to_array());
-        *yb = T::widen(by.to_array());
-        *cbd = T::widen(average_2x2_u8_64(tcb, bcb));
-        *crd = T::widen(average_2x2_u8_64(tcr, bcr));
-    }
-
-    let (top_chunks, top_tail) = top_rem.as_chunks::<48>();
-    let (bot_chunks, bot_tail) = bot_rem.as_chunks::<48>();
-    let (yt_chunks, yt_tail) = yt_rem.as_chunks_mut::<16>();
-    let (yb_chunks, yb_tail) = yb_rem.as_chunks_mut::<16>();
-    let (cb_chunks, cb_tail) = cb_rem.as_chunks_mut::<8>();
-    let (cr_chunks, cr_tail) = cr_rem.as_chunks_mut::<8>();
+    let (top_chunks, top_tail) = top.as_chunks::<48>();
+    let (bot_chunks, bot_tail) = bottom.as_chunks::<48>();
+    let (yt_chunks, yt_tail) = y_top.as_chunks_mut::<16>();
+    let (yb_chunks, yb_tail) = y_bottom.as_chunks_mut::<16>();
+    let (cb_chunks, cb_tail) = cb_row.as_chunks_mut::<8>();
+    let (cr_chunks, cr_tail) = cr_row.as_chunks_mut::<8>();
 
     for (((((tc, bc), yt), yb), cbd), crd) in top_chunks.iter().zip(bot_chunks).zip(yt_chunks).zip(yb_chunks).zip(cb_chunks).zip(cr_chunks) {
-        let (ty, tcb, tcr) = deinterleave_3x16(tc);
-        let (by, bcb, bcr) = deinterleave_3x16(bc);
+        let [ty, tcb, tcr] = load::<3>(tc);
+        let [by, bcb, bcr] = load::<3>(bc);
         *yt = T::widen(ty.to_array());
         *yb = T::widen(by.to_array());
         *cbd = T::widen(average_2x2_u8(tcb, bcb));
@@ -689,62 +515,6 @@ fn pack_ycbcr8_row_pair<T: Packed8>(source: &[u8], width: usize, luma: &mut [T],
         *cbd = T::from_byte(((u16::from(tc[1]) + u16::from(tc[4]) + u16::from(bc[1]) + u16::from(bc[4]) + 2) / 4) as u8);
         *crd = T::from_byte(((u16::from(tc[2]) + u16::from(tc[5]) + u16::from(bc[2]) + u16::from(bc[5]) + 2) / 4) as u8);
     }
-}
-
-#[inline(always)]
-fn bt601_y_u8_32(r: Simd<u8, 32>, g: Simd<u8, 32>, b: Simd<u8, 32>) -> Simd<u8, 32> {
-    let (r, g, b) = (r.cast::<u16>(), g.cast::<u16>(), b.cast::<u16>());
-    ((r * Simd::splat(77) + g * Simd::splat(150) + b * Simd::splat(29) + Simd::splat(128)) >> Simd::splat(8)).cast::<u8>()
-}
-
-#[inline(always)]
-fn bt601_y_u8_64(r: Simd<u8, 64>, g: Simd<u8, 64>, b: Simd<u8, 64>) -> [u8; 64] {
-    let lo = bt601_y_u8_32(simd_swizzle!(r, LO_32), simd_swizzle!(g, LO_32), simd_swizzle!(b, LO_32));
-    let hi = bt601_y_u8_32(simd_swizzle!(r, HI_32), simd_swizzle!(g, HI_32), simd_swizzle!(b, HI_32));
-    simd_swizzle!(lo, hi, JOIN_32_TO_64).to_array()
-}
-
-#[inline(always)]
-fn sum_2x2_u8_to_i32_16(top: Simd<u8, 32>, bot: Simd<u8, 32>) -> Simd<i32, 16> {
-    let te = simd_swizzle!(top, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30]).cast::<u16>();
-    let to = simd_swizzle!(top, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31]).cast::<u16>();
-    let be = simd_swizzle!(bot, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30]).cast::<u16>();
-    let bo = simd_swizzle!(bot, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31]).cast::<u16>();
-    (te + to + be + bo).cast::<i32>()
-}
-
-#[inline(always)]
-fn bt601_chroma_from_sums_16(r_sum: Simd<i32, 16>, g_sum: Simd<i32, 16>, b_sum: Simd<i32, 16>) -> (Simd<u8, 16>, Simd<u8, 16>) {
-    let cb = (Simd::splat(128)
-        + ((r_sum * Simd::splat(-22) + g_sum * Simd::splat(-42) + (b_sum << Simd::splat(6)) + Simd::splat(256)) >> Simd::splat(9)))
-    .simd_clamp(Simd::splat(0), Simd::splat(255))
-    .cast::<u8>();
-    let cr = (Simd::splat(128)
-        + (((r_sum << Simd::splat(6)) + g_sum * Simd::splat(-54) + b_sum * Simd::splat(-10) + Simd::splat(256)) >> Simd::splat(9)))
-    .simd_clamp(Simd::splat(0), Simd::splat(255))
-    .cast::<u8>();
-    (cb, cr)
-}
-
-#[inline(always)]
-fn bt601_chroma_pair_u8_64(
-    tr: Simd<u8, 64>, tg: Simd<u8, 64>, tb: Simd<u8, 64>, br: Simd<u8, 64>, bg: Simd<u8, 64>, bb: Simd<u8, 64>,
-) -> ([u8; 32], [u8; 32]) {
-    let (cb_lo, cr_lo) = bt601_chroma_from_sums_16(
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tr, LO_32), simd_swizzle!(br, LO_32)),
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tg, LO_32), simd_swizzle!(bg, LO_32)),
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tb, LO_32), simd_swizzle!(bb, LO_32)),
-    );
-    let (cb_hi, cr_hi) = bt601_chroma_from_sums_16(
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tr, HI_32), simd_swizzle!(br, HI_32)),
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tg, HI_32), simd_swizzle!(bg, HI_32)),
-        sum_2x2_u8_to_i32_16(simd_swizzle!(tb, HI_32), simd_swizzle!(bb, HI_32)),
-    );
-    let join16 = |lo: Simd<u8, 16>, hi: Simd<u8, 16>| -> [u8; 32] {
-        simd_swizzle!(lo, hi, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31])
-            .to_array()
-    };
-    (join16(cb_lo, cb_hi), join16(cr_lo, cr_hi))
 }
 
 #[inline(always)]
@@ -806,52 +576,21 @@ fn bt601_chroma_pair_16(
     (cb, cr)
 }
 
-#[inline(always)]
-fn deinterleave_u8_64<const CHANNELS: usize>(chunk: &[u8]) -> (Simd<u8, 64>, Simd<u8, 64>, Simd<u8, 64>) {
-    if CHANNELS == 3 { deinterleave_3x64(chunk.try_into().unwrap()) } else { deinterleave_4x64(chunk.try_into().unwrap()) }
-}
-
-#[inline(always)]
-fn deinterleave_u8_16<const CHANNELS: usize>(chunk: &[u8]) -> (Simd<u8, 16>, Simd<u8, 16>, Simd<u8, 16>) {
-    if CHANNELS == 3 { deinterleave_3x16(chunk.try_into().unwrap()) } else { deinterleave_4x16(chunk.try_into().unwrap()) }
-}
-
 fn pack_rgb8_row_pair<const CHANNELS: usize, T: Packed8>(source: &[u8], width: usize, luma: &mut [T], cb_row: &mut [T], cr_row: &mut [T]) {
     let stride = width * CHANNELS;
     let (top, bottom) = source.split_at(stride);
     let (y_top, y_bottom) = luma.split_at_mut(width);
 
-    let simd64_count = width / 64;
-    let chunk64_bytes = CHANNELS * 64;
-    let (yt64, yt_rem) = y_top.as_chunks_mut::<64>();
-    let (yb64, yb_rem) = y_bottom.as_chunks_mut::<64>();
-    let (cb32, cb_rem) = cb_row.as_chunks_mut::<32>();
-    let (cr32, cr_rem) = cr_row.as_chunks_mut::<32>();
-
-    for (i, (((yt, yb), cbd), crd)) in yt64.iter_mut().zip(yb64).zip(cb32).zip(cr32).enumerate() {
-        let off = i * chunk64_bytes;
-        let (tr, tg, tb) = deinterleave_u8_64::<CHANNELS>(&top[off..off + chunk64_bytes]);
-        let (br, bg, bb) = deinterleave_u8_64::<CHANNELS>(&bottom[off..off + chunk64_bytes]);
-        *yt = T::widen(bt601_y_u8_64(tr, tg, tb));
-        *yb = T::widen(bt601_y_u8_64(br, bg, bb));
-        let (cb, cr) = bt601_chroma_pair_u8_64(tr, tg, tb, br, bg, bb);
-        *cbd = T::widen(cb);
-        *crd = T::widen(cr);
-    }
-
-    let rem_start = simd64_count * 64;
-    let top_rem = &top[rem_start * CHANNELS..];
-    let bot_rem = &bottom[rem_start * CHANNELS..];
-    let chunk16_bytes = CHANNELS * 16;
-    let (yt_chunks, yt_tail) = yt_rem.as_chunks_mut::<16>();
-    let (yb_chunks, yb_tail) = yb_rem.as_chunks_mut::<16>();
-    let (cb_chunks, cb_tail) = cb_rem.as_chunks_mut::<8>();
-    let (cr_chunks, cr_tail) = cr_rem.as_chunks_mut::<8>();
+    let chunk_bytes = CHANNELS * 16;
+    let (yt_chunks, yt_tail) = y_top.as_chunks_mut::<16>();
+    let (yb_chunks, yb_tail) = y_bottom.as_chunks_mut::<16>();
+    let (cb_chunks, cb_tail) = cb_row.as_chunks_mut::<8>();
+    let (cr_chunks, cr_tail) = cr_row.as_chunks_mut::<8>();
 
     for (j, (((yt, yb), cbd), crd)) in yt_chunks.iter_mut().zip(yb_chunks).zip(cb_chunks).zip(cr_chunks).enumerate() {
-        let off = j * chunk16_bytes;
-        let (tr, tg, tb) = deinterleave_u8_16::<CHANNELS>(&top_rem[off..off + chunk16_bytes]);
-        let (br, bg, bb) = deinterleave_u8_16::<CHANNELS>(&bot_rem[off..off + chunk16_bytes]);
+        let off = j * chunk_bytes;
+        let [tr, tg, tb, ..] = load::<CHANNELS>(&top[off..off + chunk_bytes])[..] else { unreachable!() };
+        let [br, bg, bb, ..] = load::<CHANNELS>(&bottom[off..off + chunk_bytes])[..] else { unreachable!() };
         *yt = T::widen(bt601_y_u8_16(tr, tg, tb).to_array());
         *yb = T::widen(bt601_y_u8_16(br, bg, bb).to_array());
         let (cb, cr) = bt601_chroma_pair_u8_16(tr, tg, tb, br, bg, bb);
@@ -859,11 +598,11 @@ fn pack_rgb8_row_pair<const CHANNELS: usize, T: Packed8>(source: &[u8], width: u
         *crd = T::widen(cr);
     }
 
-    let tail_off = yt_chunks.len() * chunk16_bytes;
+    let tail_off = yt_chunks.len() * chunk_bytes;
     let tail_px = CHANNELS * 2;
-    for ((((tc, bc), yt), yb), (cbd, crd)) in top_rem[tail_off..]
+    for ((((tc, bc), yt), yb), (cbd, crd)) in top[tail_off..]
         .chunks_exact(tail_px)
-        .zip(bot_rem[tail_off..].chunks_exact(tail_px))
+        .zip(bottom[tail_off..].chunks_exact(tail_px))
         .zip(yt_tail.as_chunks_mut::<2>().0)
         .zip(yb_tail.as_chunks_mut::<2>().0)
         .zip(cb_tail.iter_mut().zip(cr_tail))
@@ -895,13 +634,6 @@ fn pack_wide_16(
     *crd = cr.cast::<u16>().to_array();
 }
 
-#[inline(always)]
-fn split_u16_32_to_i32_16(v: Simd<u16, 32>) -> (Simd<i32, 16>, Simd<i32, 16>) {
-    let lo: Simd<u16, 16> = simd_swizzle!(v, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
-    let hi: Simd<u16, 16> = simd_swizzle!(v, [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
-    (lo.cast::<i32>(), hi.cast::<i32>())
-}
-
 fn pack_rgb8_to_wide_row_pair<const CHANNELS: usize>(
     source: &[u8], width: usize, depth: u8, luma: &mut [u16], cb_row: &mut [u16], cr_row: &mut [u16],
 ) {
@@ -911,65 +643,25 @@ fn pack_rgb8_to_wide_row_pair<const CHANNELS: usize>(
     let target_max = (1_i32 << depth) - 1;
     let center = 1_i32 << (depth - 1);
 
-    let simd64_count = width / 64;
-    let chunk64_bytes = CHANNELS * 64;
-    let (yt64, yt_rem) = y_top.as_chunks_mut::<64>();
-    let (yb64, yb_rem) = y_bottom.as_chunks_mut::<64>();
-    let (cb32, cb_rem) = cb_row.as_chunks_mut::<32>();
-    let (cr32, cr_rem) = cr_row.as_chunks_mut::<32>();
-
-    for (i, (((yt, yb), cbd), crd)) in yt64.iter_mut().zip(yb64).zip(cb32).zip(cr32).enumerate() {
-        let off = i * chunk64_bytes;
-        let (tr, tg, tb) = deinterleave_u8_64::<CHANNELS>(&top[off..off + chunk64_bytes]);
-        let (br, bg, bb) = deinterleave_u8_64::<CHANNELS>(&bottom[off..off + chunk64_bytes]);
-
-        let scale_half = |t: Simd<u8, 32>, b: Simd<u8, 32>| -> [Simd<i32, 16>; 4] {
-            let (t0, t1) = split_u16_32_to_i32_16(scale_u8_to_u16_32(t, depth));
-            let (b0, b1) = split_u16_32_to_i32_16(scale_u8_to_u16_32(b, depth));
-            [t0, t1, b0, b1]
-        };
-        let [tr0, tr1, br0, br1] = scale_half(simd_swizzle!(tr, LO_32), simd_swizzle!(br, LO_32));
-        let [tg0, tg1, bg0, bg1] = scale_half(simd_swizzle!(tg, LO_32), simd_swizzle!(bg, LO_32));
-        let [tb0, tb1, bb0, bb1] = scale_half(simd_swizzle!(tb, LO_32), simd_swizzle!(bb, LO_32));
-        let [tr2, tr3, br2, br3] = scale_half(simd_swizzle!(tr, HI_32), simd_swizzle!(br, HI_32));
-        let [tg2, tg3, bg2, bg3] = scale_half(simd_swizzle!(tg, HI_32), simd_swizzle!(bg, HI_32));
-        let [tb2, tb3, bb2, bb3] = scale_half(simd_swizzle!(tb, HI_32), simd_swizzle!(bb, HI_32));
-
-        let (yt_q, _) = yt.as_chunks_mut::<16>();
-        let (yb_q, _) = yb.as_chunks_mut::<16>();
-        let (cb_q, _) = cbd.as_chunks_mut::<8>();
-        let (cr_q, _) = crd.as_chunks_mut::<8>();
-        for (q, (r, g, b, rr, gg, bb_q)) in
-            [(tr0, tg0, tb0, br0, bg0, bb0), (tr1, tg1, tb1, br1, bg1, bb1), (tr2, tg2, tb2, br2, bg2, bb2), (tr3, tg3, tb3, br3, bg3, bb3)]
-                .into_iter()
-                .enumerate()
-        {
-            pack_wide_16(r, g, b, rr, gg, bb_q, center, target_max, &mut yt_q[q], &mut yb_q[q], &mut cb_q[q], &mut cr_q[q]);
-        }
-    }
-
-    let rem_start = simd64_count * 64;
-    let top_rem = &top[rem_start * CHANNELS..];
-    let bot_rem = &bottom[rem_start * CHANNELS..];
-    let chunk16_bytes = CHANNELS * 16;
-    let (yt_chunks, yt_tail) = yt_rem.as_chunks_mut::<16>();
-    let (yb_chunks, yb_tail) = yb_rem.as_chunks_mut::<16>();
-    let (cb_chunks, cb_tail) = cb_rem.as_chunks_mut::<8>();
-    let (cr_chunks, cr_tail) = cr_rem.as_chunks_mut::<8>();
+    let chunk_bytes = CHANNELS * 16;
+    let (yt_chunks, yt_tail) = y_top.as_chunks_mut::<16>();
+    let (yb_chunks, yb_tail) = y_bottom.as_chunks_mut::<16>();
+    let (cb_chunks, cb_tail) = cb_row.as_chunks_mut::<8>();
+    let (cr_chunks, cr_tail) = cr_row.as_chunks_mut::<8>();
     let scale = |v: Simd<u8, 16>| rescale_simd_depth(v.cast::<u16>(), 8, depth).cast::<i32>();
 
     for (j, (((yt, yb), cbd), crd)) in yt_chunks.iter_mut().zip(yb_chunks).zip(cb_chunks).zip(cr_chunks).enumerate() {
-        let off = j * chunk16_bytes;
-        let (tr, tg, tb) = deinterleave_u8_16::<CHANNELS>(&top_rem[off..off + chunk16_bytes]);
-        let (br, bg, bb) = deinterleave_u8_16::<CHANNELS>(&bot_rem[off..off + chunk16_bytes]);
+        let off = j * chunk_bytes;
+        let [tr, tg, tb, ..] = load::<CHANNELS>(&top[off..off + chunk_bytes])[..] else { unreachable!() };
+        let [br, bg, bb, ..] = load::<CHANNELS>(&bottom[off..off + chunk_bytes])[..] else { unreachable!() };
         pack_wide_16(scale(tr), scale(tg), scale(tb), scale(br), scale(bg), scale(bb), center, target_max, yt, yb, cbd, crd);
     }
 
-    let tail_off = yt_chunks.len() * chunk16_bytes;
+    let tail_off = yt_chunks.len() * chunk_bytes;
     let tail_px = CHANNELS * 2;
-    for ((((tc, bc), yt), yb), (cbd, crd)) in top_rem[tail_off..]
+    for ((((tc, bc), yt), yb), (cbd, crd)) in top[tail_off..]
         .chunks_exact(tail_px)
-        .zip(bot_rem[tail_off..].chunks_exact(tail_px))
+        .zip(bottom[tail_off..].chunks_exact(tail_px))
         .zip(yt_tail.as_chunks_mut::<2>().0)
         .zip(yb_tail.as_chunks_mut::<2>().0)
         .zip(cb_tail.iter_mut().zip(cr_tail))
