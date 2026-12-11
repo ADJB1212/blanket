@@ -486,11 +486,12 @@ def test_high_depth_fills_and_rgba_masks(depth):
 
 @pytest.mark.parametrize("mode", ["I;16", "I;16L", "I;16B"])
 def test_integer16_masked_paste_uses_whole_samples(mode):
-    image = make_image(mode, 16, (3, 1), [255, 65280, 65535])
-    source = make_image(mode, 16, (3, 1), [256, 255, 0])
-    mask = Image.frombytes("L", (3, 1), bytes([0, 128, 255]))
+    size = (21, 1)
+    image = make_image(mode, 16, size, [255, 65280, 65535] * 7)
+    source = make_image(mode, 16, size, [256, 255, 0] * 7)
+    mask = Image.frombytes("L", size, bytes([0, 128, 255]) * 7)
     image.paste(source, mask=mask)
-    assert samples(image) == [255, (65280 * 127 + 255 * 128 + 127) // 255, 0]
+    assert samples(image) == [255, (65280 * 127 + 255 * 128 + 127) // 255, 0] * 7
     assert image.mode == mode
 
 

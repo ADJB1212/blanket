@@ -2,7 +2,7 @@ use std::simd::cmp::SimdPartialEq;
 use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
-use blanket_core::pixels::{Samples, load_samples, store_sample_bytes, store_samples};
+use blanket_core::pixels::{Samples, load_sample_bytes, load_samples, store_sample_bytes};
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -68,7 +68,7 @@ pub(crate) fn paste(image: &mut Image, source: &Image, position: (i64, i64), mas
                 return Err(PyValueError::new_err("bad transparency mask"));
             }
             let values = if mask.bit_depth() == 8 { MaskSamples::Bytes(mask.pixel_data()?) } else { MaskSamples::Wide(samples::view(mask)?) };
-            Ok((values, mask.pixel_mode().channels(), (1_u64 << mask.bit_depth()) - 1))
+            Ok((values, mask.pixel_mode().channels(), (1_u32 << mask.bit_depth()) - 1))
         })
         .transpose()?;
     let channels = image.pixel_mode().channels();
@@ -77,74 +77,54 @@ pub(crate) fn paste(image: &mut Image, source: &Image, position: (i64, i64), mas
     if right <= left || bottom <= top {
         return Ok(());
     }
-    let source_values = if mask.is_some() { samples::view(source)? } else { std::borrow::Cow::Borrowed(&[][..]) };
     let big_endian = image.pixel_mode().is_big_endian();
     let width = image.width() as usize;
     image.ensure_owned()?;
     let pixels = image.pixels_mut()?;
     let count = (right - left) as usize;
-    let mut values = if mask.is_some() { vec![0_u16; count * channels] } else { Vec::new() };
+    let row_bytes = count * channels * 2;
     for y in top..bottom {
-        let src_start = ((y - position.1) as usize * source.width() as usize + (left - position.0) as usize) * channels;
+        let src_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
+        let src_start = src_pixel * channels * 2;
         let dst_start = (y as usize * width + left as usize) * channels * 2;
-        let destination = &mut pixels[dst_start..dst_start + count * channels * 2];
-        if mask.is_none() {
-            destination.copy_from_slice(&source_bytes[src_start * 2..(src_start + count * channels) * 2]);
-            continue;
-        }
-        for (value, &bytes) in values.iter_mut().zip(destination.as_chunks::<2>().0) {
-            *value = if big_endian { u16::from_be_bytes(bytes) } else { u16::from_le_bytes(bytes) };
-        }
-        let dst = &mut values;
-        let src = &source_values[src_start..src_start + count * channels];
-        let end = if let Some((mask, mc, maximum)) = &mask_values {
-            let mask = mask.slice(src_start / channels * mc);
-            match channels {
-                1 => paste_row::<1>(dst, src, &mask, *mc, *maximum as u32, fill),
-                3 => paste_row::<3>(dst, src, &mask, *mc, *maximum as u32, fill),
-                4 => paste_row::<4>(dst, src, &mask, *mc, *maximum as u32, fill),
+        let dst = &mut pixels[dst_start..dst_start + row_bytes];
+        let src = &source_bytes[src_start..src_start + row_bytes];
+        if let Some((mask, mc, maximum)) = &mask_values {
+            let mask = mask.slice(src_pixel * mc);
+            match (channels, big_endian) {
+                (1, true) => paste_row::<1, true>(dst, src, &mask, *mc, *maximum, fill),
+                (1, false) => paste_row::<1, false>(dst, src, &mask, *mc, *maximum, fill),
+                (3, false) => paste_row::<3, false>(dst, src, &mask, *mc, *maximum, fill),
+                (4, false) => paste_row::<4, false>(dst, src, &mask, *mc, *maximum, fill),
                 _ => unreachable!(),
             }
         } else {
             dst.copy_from_slice(src);
-            count
-        };
-        for x in left + end as i64..right {
-            let src = ((y - position.1) as usize * source.width() as usize + (x - position.0) as usize) * channels;
-            let dst = (x - left) as usize * channels;
-            let (alpha, maximum) = mask_values
-                .as_ref()
-                .map_or((1, 1), |(values, channels_mask, maximum)| (u64::from(values.get((src / channels + 1) * channels_mask - 1)), *maximum));
-            let replace_rgb =
-                fill && channels == 4 && mask_values.as_ref().is_some_and(|(_, channels, _)| *channels == 1) && values[dst + 3] == 0 && alpha != 0;
-            for c in 0..channels {
-                let alpha = if replace_rgb && c < 3 { maximum } else { alpha };
-                values[dst + c] =
-                    ((u64::from(values[dst + c]) * (maximum - alpha) + u64::from(source_values[src + c]) * alpha + maximum / 2) / maximum) as u16;
-            }
-        }
-        for (&value, bytes) in values.iter().zip(destination.as_chunks_mut::<2>().0) {
-            *bytes = if big_endian { value.to_be_bytes() } else { value.to_le_bytes() };
         }
     }
     Ok(())
 }
 
-fn paste_row<const C: usize>(dst: &mut [u16], src: &[u16], mask: &MaskSamples<'_>, mc: usize, maximum: u32, fill: bool) -> usize {
+fn paste_row<const C: usize, const BIG_ENDIAN: bool>(dst: &mut [u8], src: &[u8], mask: &MaskSamples<'_>, mc: usize, maximum: u32, fill: bool) {
     match maximum {
-        255 => paste_row_max::<C, 255>(dst, src, mask, mc, fill),
-        1023 => paste_row_max::<C, 1023>(dst, src, mask, mc, fill),
-        4095 => paste_row_max::<C, 4095>(dst, src, mask, mc, fill),
-        65535 => paste_row_max::<C, 65535>(dst, src, mask, mc, fill),
+        255 => paste_row_max::<C, BIG_ENDIAN, 255>(dst, src, mask, mc, fill),
+        1023 => paste_row_max::<C, BIG_ENDIAN, 1023>(dst, src, mask, mc, fill),
+        4095 => paste_row_max::<C, BIG_ENDIAN, 4095>(dst, src, mask, mc, fill),
+        65535 => paste_row_max::<C, BIG_ENDIAN, 65535>(dst, src, mask, mc, fill),
         _ => unreachable!("validated mask depth"),
     }
 }
 
-fn paste_row_max<const C: usize, const MAXIMUM: u32>(dst: &mut [u16], src: &[u16], mask: &MaskSamples<'_>, mc: usize, fill: bool) -> usize {
-    let end = dst.len() / C / 16 * 16;
+fn paste_row_max<const C: usize, const BIG_ENDIAN: bool, const MAXIMUM: u32>(
+    dst: &mut [u8], src: &[u8], mask: &MaskSamples<'_>, mc: usize, fill: bool,
+) {
+    let stride = C * 2;
+    let end = dst.len() / stride / 16 * 16;
+    let order = |value: Samples| if BIG_ENDIAN { (value << 8) | (value >> 8) } else { value };
     for i in (0..end).step_by(16) {
-        let original = load_samples::<C>(&dst[i * C..]);
-        let source = load_samples::<C>(&src[i * C..]);
+        let offset = i * stride;
+        let original = load_sample_bytes::<C>(&dst[offset..]).map(order);
+        let source = load_sample_bytes::<C>(&src[offset..]).map(order);
         let alpha = mask.load(i * mc, mc).cast::<u32>();
         let replace = if C == 4 && mc == 1 && fill {
             original[3].simd_eq(Samples::splat(0)).cast::<i32>() & alpha.simd_ne(Simd::splat(0))
@@ -156,9 +136,21 @@ fn paste_row_max<const C: usize, const MAXIMUM: u32>(dst: &mut [u16], src: &[u16
             ((original[c].cast::<u32>() * (Simd::splat(MAXIMUM) - a) + source[c].cast::<u32>() * a + Simd::splat(MAXIMUM / 2)) / Simd::splat(MAXIMUM))
                 .cast()
         });
-        store_samples(&mut dst[i * C..], result);
+        store_sample_bytes(&mut dst[offset..], result.map(order));
     }
-    end
+    let offset = end * stride;
+    for (i, (dst, src)) in dst[offset..].chunks_exact_mut(stride).zip(src[offset..].chunks_exact(stride)).enumerate() {
+        let dst = dst.as_chunks_mut::<2>().0;
+        let src = src.as_chunks::<2>().0;
+        let alpha = u32::from(mask.get((end + i + 1) * mc - 1));
+        let replace_rgb = fill && C == 4 && mc == 1 && dst[3] == [0, 0] && alpha != 0;
+        let read = |bytes| u32::from(if BIG_ENDIAN { u16::from_be_bytes(bytes) } else { u16::from_le_bytes(bytes) });
+        for (c, (dst, &src)) in dst.iter_mut().zip(src).enumerate() {
+            let alpha = if replace_rgb && c < 3 { MAXIMUM } else { alpha };
+            let value = ((read(*dst) * (MAXIMUM - alpha) + read(src) * alpha + MAXIMUM / 2) / MAXIMUM) as u16;
+            *dst = if BIG_ENDIAN { value.to_be_bytes() } else { value.to_le_bytes() };
+        }
+    }
 }
 
 pub(crate) fn composite(background: &Image, overlay: &Image) -> PyResult<Image> {
@@ -373,30 +365,31 @@ mod tests {
         }
     }
 
-    fn paste_case<const C: usize>(count: usize, maximum: u32, mc: usize, fill: bool) {
+    fn paste_case<const C: usize, const BIG_ENDIAN: bool>(count: usize, maximum: u32, mc: usize, fill: bool) {
         let source: Vec<_> = (0..count * C + 1).map(|i| ((i * 719 + 257) % 65536) as u16).collect();
         let mask: Vec<_> = (0..count * mc + 1).map(|i| ((i * 127 + i / 3) % (maximum as usize + 1)) as u16).collect();
-        let mut output = vec![173; count * C + 2];
-        for (i, dst) in output[1..count * C + 1].iter_mut().enumerate() {
-            *dst = if i % 4 == 3 { 0 } else { 65535 };
-        }
-        let original = output.clone();
+        let original: Vec<u16> = (0..count * C).map(|i| if i % 4 == 3 { 0 } else { 65535 }).collect();
+        let encode = |v: u16| if BIG_ENDIAN { v.to_be_bytes() } else { v.to_le_bytes() };
+        let mut output = vec![173];
+        output.extend(original.iter().copied().flat_map(encode));
+        output.push(173);
+        let source_bytes: Vec<_> = std::iter::once(173).chain(source[1..].iter().copied().flat_map(encode)).collect();
         let byte_mask: Vec<u8> = mask.iter().map(|&v| v as u8).collect();
         let samples = if maximum == 255 { MaskSamples::Bytes(&byte_mask[1..]) } else { MaskSamples::Wide(std::borrow::Cow::Borrowed(&mask[1..])) };
-        let end = paste_row::<C>(&mut output[1..count * C + 1], &source[1..], &samples, mc, maximum, fill);
-        for i in 0..end {
+        paste_row::<C, BIG_ENDIAN>(&mut output[1..count * C * 2 + 1], &source_bytes[1..], &samples, mc, maximum, fill);
+        let pixels = output[1..count * C * 2 + 1].as_chunks::<2>().0;
+        for i in 0..count {
             let a = u64::from(mask[1 + (i + 1) * mc - 1]);
-            let replace = fill && C == 4 && mc == 1 && original[1 + i * C + 3] == 0 && a != 0;
+            let replace = fill && C == 4 && mc == 1 && original[i * C + 3] == 0 && a != 0;
             for c in 0..C {
                 let a = if replace && c < 3 { u64::from(maximum) } else { a };
                 let expected =
-                    (u64::from(original[1 + i * C + c]) * (u64::from(maximum) - a) + u64::from(source[1 + i * C + c]) * a + u64::from(maximum / 2))
+                    (u64::from(original[i * C + c]) * (u64::from(maximum) - a) + u64::from(source[1 + i * C + c]) * a + u64::from(maximum / 2))
                         / u64::from(maximum);
-                assert_eq!(output[1 + i * C + c], expected as u16);
+                assert_eq!(pixels[i * C + c], encode(expected as u16));
             }
         }
-        assert_eq!(&output[1 + end * C..], &original[1 + end * C..]);
-        assert_eq!(output[0], 173);
+        assert_eq!((output[0], output[count * C * 2 + 1]), (173, 173));
     }
 
     #[test]
@@ -404,16 +397,15 @@ mod tests {
         for maximum in [255_u32, 1023, 4095, 65535] {
             let count = maximum as usize + 1;
             let mask: Vec<_> = (0..count).map(|value| value as u16).collect();
-            for (source, destination) in [(0, 65535), (65535, 0), (32767, 65535)] {
-                let source = vec![source; count];
-                let mut output = vec![destination; count];
+            for (source, destination) in [(0_u16, 65535_u16), (65535, 0), (32767, 65535)] {
+                let bytes = source.to_le_bytes().repeat(count);
+                let mut output = destination.to_le_bytes().repeat(count);
                 let samples = MaskSamples::Wide(std::borrow::Cow::Borrowed(&mask));
-                assert_eq!(paste_row::<1>(&mut output, &source, &samples, 1, maximum, false), count);
-                for (i, &value) in output.iter().enumerate() {
-                    let expected =
-                        (u64::from(destination) * (u64::from(maximum) - i as u64) + u64::from(source[i]) * i as u64 + u64::from(maximum / 2))
-                            / u64::from(maximum);
-                    assert_eq!(value, expected as u16);
+                paste_row::<1, false>(&mut output, &bytes, &samples, 1, maximum, false);
+                for (i, &value) in output.as_chunks::<2>().0.iter().enumerate() {
+                    let expected = (u64::from(destination) * (u64::from(maximum) - i as u64) + u64::from(source) * i as u64 + u64::from(maximum / 2))
+                        / u64::from(maximum);
+                    assert_eq!(u16::from_le_bytes(value), expected as u16);
                 }
             }
         }
@@ -425,9 +417,10 @@ mod tests {
             for maximum in [255, 1023, 4095, 65535] {
                 for mc in [1, 4] {
                     for fill in [false, true] {
-                        paste_case::<1>(count, maximum, mc, fill);
-                        paste_case::<3>(count, maximum, mc, fill);
-                        paste_case::<4>(count, maximum, mc, fill);
+                        paste_case::<1, false>(count, maximum, mc, fill);
+                        paste_case::<1, true>(count, maximum, mc, fill);
+                        paste_case::<3, false>(count, maximum, mc, fill);
+                        paste_case::<4, false>(count, maximum, mc, fill);
                     }
                 }
             }
