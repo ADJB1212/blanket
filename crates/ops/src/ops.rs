@@ -10,7 +10,7 @@ pub use blanket_histogram::{ops_histogram, wide_histogram};
 pub use blanket_image_ops::geometry::{ops_transpose, transpose};
 use pyo3::exceptions::{PyIndexError, PyOSError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyFloat, PyInt};
+use pyo3::types::{PyBytes, PyFloat, PyInt, PyTuple};
 use rayon::prelude::*;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -379,45 +379,47 @@ fn ops_xbm<'py>(py: Python<'py>, image: &Image, name: &str) -> PyResult<Bound<'p
 }
 
 #[pyfunction(signature = (image, values, key=None))]
-fn ops_point(py: Python<'_>, image: &Image, values: Vec<Bound<'_, PyAny>>, key: Option<Vec<u8>>) -> PyResult<(Image, Option<Vec<u8>>)> {
+fn ops_point(py: Python<'_>, image: &Image, values: &Bound<'_, PyAny>, key: Option<Vec<u8>>) -> PyResult<(Image, Option<Vec<u8>>)> {
     apply_tone_table(py, image, _point_table(values)?, key)
 }
 
 #[pyfunction]
-fn _point_table(values: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<u8>> {
-    values
-        .iter()
-        .map(|value| {
-            if value.is_exact_instance_of::<PyFloat>() {
-                let value = value.extract::<f64>()?;
-                if value.is_nan() {
-                    return Err(PyValueError::new_err("cannot convert float NaN to integer"));
-                }
-                if !value.is_finite() {
-                    return Err(PyOverflowError::new_err("cannot convert float infinity to integer"));
-                }
-                return Ok(value.round_ties_even().clamp(0.0, 255.0) as u8);
-            }
-            let rounded;
-            let value = if value.is_exact_instance_of::<PyInt>() {
-                if let Ok(number) = value.extract::<i64>() {
-                    return Ok(number.clamp(0, 255) as u8);
-                }
-                // Arbitrarily large Python integers still saturate.
-                value
-            } else {
-                rounded = value.call_method0("__round__")?;
-                &rounded
-            };
-            if value.lt(0)? {
-                Ok(0)
-            } else if value.gt(255)? {
-                Ok(255)
-            } else {
-                value.extract()
-            }
-        })
-        .collect()
+fn _point_table(values: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    if let Ok(tuple) = values.cast_exact::<PyTuple>() {
+        return tuple.iter_borrowed().map(|value| point_sample(&value)).collect();
+    }
+    values.extract::<Vec<Bound<'_, PyAny>>>()?.iter().map(point_sample).collect()
+}
+
+fn point_sample(value: &Bound<'_, PyAny>) -> PyResult<u8> {
+    if value.is_exact_instance_of::<PyFloat>() {
+        let value = value.extract::<f64>()?;
+        if value.is_nan() {
+            return Err(PyValueError::new_err("cannot convert float NaN to integer"));
+        }
+        if !value.is_finite() {
+            return Err(PyOverflowError::new_err("cannot convert float infinity to integer"));
+        }
+        return Ok(value.round_ties_even().clamp(0.0, 255.0) as u8);
+    }
+    let rounded;
+    let value = if value.is_exact_instance_of::<PyInt>() {
+        if let Ok(number) = value.extract::<i64>() {
+            return Ok(number.clamp(0, 255) as u8);
+        }
+        // Arbitrarily large Python integers still saturate.
+        value
+    } else {
+        rounded = value.call_method0("__round__")?;
+        &rounded
+    };
+    if value.lt(0)? {
+        Ok(0)
+    } else if value.gt(255)? {
+        Ok(255)
+    } else {
+        value.extract()
+    }
 }
 
 #[pyfunction]

@@ -26,6 +26,7 @@ def test_point_integer_tables_preserve_saturation_and_round_overrides():
     image = Image.frombytes("L", (8, 1), bytes(range(8)))
     table = [-(1 << 100), -1, 42, 255, 256, 1 << 100, CustomInt(117), True] * 32
     assert image.point(table).getdata() == [0, 0, 42, 255, 255, 255, 33, 1]
+    assert image.point(tuple(table)) == image.point(iter(table))
 
 
 @pytest.mark.parametrize("mode", ["RGB;F", "RGBA;F"])

@@ -2812,7 +2812,7 @@ class Image:
             values = [lut(i) for i in range(256)]
             expected = 256
         else:
-            values = bytes(lut) if type(lut) is bytes or type(lut) is bytearray else list(lut)
+            values = bytes(lut) if type(lut) is bytes or type(lut) is bytearray else tuple(lut)
             expected = 256 * len(self.getbands())
         if len(values) != expected:
             raise ValueError("wrong number of lut entries")
