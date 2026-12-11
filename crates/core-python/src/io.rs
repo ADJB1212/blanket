@@ -4,7 +4,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
-use pyo3::types::{PyByteArray, PyBytes, PyMemoryView, PySlice, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyMemoryView, PyTuple};
 use zerocopy::FromBytes;
 
 #[pyfunction(name = "image_tobytes", signature = (source_image, rawmode=None, stride=0, orientation=1))]
@@ -163,7 +163,7 @@ pub(crate) fn mapped_getpixel(
         return Err(PyValueError::new_err("invalid mapped pixel layout"));
     }
     let required = stride.checked_mul(size.1 as usize).ok_or_else(|| PyValueError::new_err("image dimensions are too large"))?;
-    if stride < size.0 as usize * pixel_bytes {
+    if (size.0 as usize).checked_mul(pixel_bytes).is_none_or(|row_bytes| stride < row_bytes) {
         return Err(PyValueError::new_err("invalid mapped pixel stride"));
     }
     data.cast::<PyMemoryView>()?;
@@ -176,9 +176,13 @@ pub(crate) fn mapped_getpixel(
     }
     let row = if orientation == 1 { y as usize } else { size.1 as usize - 1 - y as usize };
     let offset = row * stride + x as usize * pixel_bytes;
-    let view = data.get_item(PySlice::new(py, offset as isize, (offset + pixel_bytes) as isize, 1))?;
     let mut pixel = [0; 16];
-    PyBuffer::<u8>::get(&view)?.copy_to_slice(py, &mut pixel[..pixel_bytes])?;
+    let exporter = data.getattr("obj")?;
+    with_critical_section(&exporter, || {
+        // SAFETY: The checked coordinates and stride place this entire pixel
+        // inside the live contiguous export. The local array holds up to 16 bytes.
+        unsafe { copy_contiguous(py, buffer.get_ptr(&[offset]), pixel.as_mut_ptr(), pixel_bytes) }
+    })?;
     if mode.is_float() {
         let values = pixel[..pixel_bytes].as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes));
         return if mode.channels() == 1 {
@@ -191,14 +195,18 @@ pub(crate) fn mapped_getpixel(
         return Ok(integer_value(mode, &pixel[..pixel_bytes]).into_pyobject(py)?.into_any().unbind());
     }
     if sample_bytes == 2 {
-        let values: Vec<_> = pixel[..pixel_bytes].as_chunks::<2>().0.iter().map(|bytes| u16::from_le_bytes(*bytes)).collect();
-        if values.iter().any(|&value| u32::from(value) >= 1_u32 << bit_depth) {
-            return Err(PyValueError::new_err("sample outside bit_depth range"));
+        let mut values = [0_u16; 4];
+        let values = &mut values[..mode.channels()];
+        for (dst, bytes) in values.iter_mut().zip(pixel.as_chunks::<2>().0) {
+            *dst = u16::from_le_bytes(*bytes);
+            if u32::from(*dst) >= 1_u32 << bit_depth {
+                return Err(PyValueError::new_err("sample outside bit_depth range"));
+            }
         }
         return if mode.channels() == 1 {
             Ok(values[0].into_pyobject(py)?.into_any().unbind())
         } else {
-            Ok(PyTuple::new(py, values)?.into_any().unbind())
+            Ok(PyTuple::new(py, values.iter().copied())?.into_any().unbind())
         };
     }
     if mode == PixelMode::L {
@@ -263,12 +271,14 @@ fn contiguous_inner_rows(buffer: &PyBuffer<u8>) -> Option<(usize, usize)> {
     (row_bytes >= 128 && rows.checked_mul(row_bytes)? == buffer.len_bytes()).then_some((rows, row_bytes))
 }
 
-fn copy_buffer_rows(py: Python<'_>, buffer: &PyBuffer<u8>, rows: usize, row_bytes: usize) -> PyResult<Vec<u8>> {
-    let len = buffer.len_bytes();
-    let mut pixels = blanket_core::buffers::reserved::<u8>(len)?;
-    let mut extent = row_bytes as isize;
+/// # Safety
+/// The live buffer at source and disjoint writable destination must both
+/// cover length bytes, with length representable as a Python buffer size.
+unsafe fn copy_contiguous(py: Python<'_>, source: *mut std::ffi::c_void, destination: *mut u8, length: usize) -> PyResult<()> {
+    let mut extent = length as isize;
     let mut stride = 1;
-    let mut row = pyo3::ffi::Py_buffer {
+    let row = pyo3::ffi::Py_buffer {
+        buf: source,
         len: extent,
         itemsize: 1,
         ndim: 1,
@@ -277,17 +287,22 @@ fn copy_buffer_rows(py: Python<'_>, buffer: &PyBuffer<u8>, rows: usize, row_byte
         format: c"B".as_ptr().cast_mut(),
         ..pyo3::ffi::Py_buffer::new()
     };
+    // SAFETY: The caller guarantees both byte ranges and the descriptor is valid for this call.
+    let status = unsafe { pyo3::ffi::PyBuffer_ToContiguous(destination.cast(), &raw const row, row.len, b'C' as std::ffi::c_char) };
+    if status != 0 {
+        return Err(PyErr::fetch(py));
+    }
+    Ok(())
+}
+
+fn copy_buffer_rows(py: Python<'_>, buffer: &PyBuffer<u8>, rows: usize, row_bytes: usize) -> PyResult<Vec<u8>> {
+    let len = buffer.len_bytes();
+    let mut pixels = blanket_core::buffers::reserved::<u8>(len)?;
     let mut indices = vec![0; buffer.dimensions()];
     for i in 0..rows {
         indices[0] = i;
-        row.buf = buffer.get_ptr(&indices);
         // SAFETY: The parent export retains this contiguous row. Its disjoint destination is within reserved storage.
-        let status = unsafe {
-            pyo3::ffi::PyBuffer_ToContiguous(pixels.as_mut_ptr().add(i * row_bytes).cast(), &raw const row, row.len, b'C' as std::ffi::c_char)
-        };
-        if status != 0 {
-            return Err(PyErr::fetch(py));
-        }
+        unsafe { copy_contiguous(py, buffer.get_ptr(&indices), pixels.as_mut_ptr().add(i * row_bytes), row_bytes)? };
     }
     // SAFETY: Each row copy initialized all of its destination bytes.
     unsafe { pixels.set_len(len) };

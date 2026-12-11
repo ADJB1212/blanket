@@ -13,6 +13,20 @@ from blanket import Image, ImageDraw
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
 
+@pytest.mark.parametrize("dtype", ["<u2", "<f4"])
+@pytest.mark.parametrize("channels", [3, 4])
+def test_unaligned_mapped_color_reads(dtype, channels):
+    np = pytest.importorskip("numpy")
+    size = 3 * 17 * channels
+    data = bytearray(1 + size * np.dtype(dtype).itemsize)
+    array = np.frombuffer(data, dtype=dtype, offset=1).reshape(3, 17, channels)
+    image = Image.fromarray(array, copy=False)
+    pixels = image.load()
+    for y, x in [(0, 0), (1, 16), (-1, -1)]:
+        array[y, x] = np.arange(channels) + 1023
+        assert image.getpixel((x, y)) == pixels[x, y] == tuple(array[y, x])
+
+
 @pytest.mark.parametrize("mode", ["L", "RGBA", "I;16B"])
 def test_packed_export_skips_native_snapshot(monkeypatch, mode):
     from blanket._buffer import BufferMap
