@@ -23,6 +23,26 @@ if TYPE_CHECKING:
     from blanket._typing import ProgressCallback
 
 
+@pytest.mark.parametrize("file_backed", [False, True])
+def test_reencode_video_streams_uncached_frames_and_uses_cached_edits(tmp_path: Path, file_backed: bool) -> None:
+    frames = (Image.new("RGB", (66, 64), color) for color in ("red", "green", "blue"))
+    source = Video.write(frames, tmp_path / "source.mp4", codec=Video.Codec.AV1) if file_backed else Video.encode(frames, codec=Video.Codec.AV1)
+
+    streamed = Video.encode(source, codec=Video.Codec.HEVC)
+    assert source._frames is None
+    assert bytes(streamed) == bytes(Video.encode(source.frames, codec=Video.Codec.HEVC))
+
+    fresh = Video.encode(source, codec=Video.Codec.AV1)
+
+    def edit_first_frame(checkpoint: int) -> None:
+        if checkpoint == 0:
+            fresh.frames[0].paste("white", (0, 0, 66, 64))
+
+    edited = Video.encode(fresh, codec=Video.Codec.HEVC, progress=edit_first_frame)
+    assert bytes(edited) == bytes(Video.encode(fresh.frames, codec=Video.Codec.HEVC))
+    assert edited.frames[0].getpixel((0, 0)) == (255, 255, 255)
+
+
 @pytest.mark.parametrize("codec", list(Video.Codec))
 def test_decode_video_returns_indexable_images(tmp_path: Path, codec: Video.Codec) -> None:
     size = (70, 66)

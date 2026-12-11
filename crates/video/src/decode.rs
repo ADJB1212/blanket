@@ -115,7 +115,7 @@ impl Decoder {
         Ok(frames)
     }
 
-    fn next_frame(&mut self) -> PyResult<Option<Image>> {
+    pub(crate) fn next_frame(&mut self) -> PyResult<Option<Image>> {
         loop {
             if let Some(frame) = self.codec.next_frame()? {
                 return Ok(Some(frame));

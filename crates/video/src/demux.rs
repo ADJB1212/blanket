@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use blanket_codec_common::{CodecErrorKind, validate_dimensions};
@@ -79,8 +80,8 @@ impl Mp4Demuxer {
         self.timing
     }
 
-    /// Read the next sample in decode order into `buffer`, returning `None` at end of track.
-    pub(crate) fn next_sample<'a>(&mut self, buffer: &'a mut Vec<u8>) -> PyResult<Option<&'a [u8]>> {
+    /// Borrow the next in-memory sample or read a file-backed sample into `buffer`.
+    pub(crate) fn next_sample<'a>(&'a mut self, buffer: &'a mut Vec<u8>) -> PyResult<Option<&'a [u8]>> {
         let Some(&sample) = self.samples.get(self.next_index) else {
             return Ok(None);
         };
@@ -89,16 +90,24 @@ impl Mp4Demuxer {
         if size > MAX_SAMPLE_BYTES {
             return Err(resource_error("MP4 sample size exceeds limit"));
         }
-        buffer.resize(size, 0);
-        self.input.read_exact_at(sample.offset, buffer)?;
-        Ok(Some(buffer.as_slice()))
+        match self.input.as_ref() {
+            VideoData::Memory(bytes) => Ok(Some(VideoData::slice(bytes, sample.offset, size)?)),
+            VideoData::File { .. } => {
+                if buffer.len() < size {
+                    buffer.resize(size, 0);
+                }
+                let data = &mut buffer[..size];
+                self.input.read_exact_at(sample.offset, data)?;
+                Ok(Some(data))
+            }
+        }
     }
 }
 
-fn read_moov(input: &VideoData, file_len: u64) -> PyResult<Vec<u8>> {
+fn read_moov(input: &VideoData, file_len: u64) -> PyResult<Cow<'_, [u8]>> {
     let mut offset = 0_u64;
     let mut seen_ftyp = false;
-    let mut moov: Option<Vec<u8>> = None;
+    let mut moov = None;
 
     while offset < file_len {
         let mut header = [0_u8; 8];
@@ -137,9 +146,7 @@ fn read_moov(input: &VideoData, file_len: u64) -> PyResult<Vec<u8>> {
                 .ok()
                 .filter(|&len| len <= MAX_MOOV_BYTES)
                 .ok_or_else(|| resource_error("MP4 moov box exceeds size limit"))?;
-            let mut data = vec![0_u8; payload_len];
-            input.read_exact_at(offset + header_len, &mut data)?;
-            moov = Some(data);
+            moov = Some(input.read_range(offset + header_len, payload_len)?);
         } else if &tag == b"moof" {
             return Err(unsupported_error("fragmented MP4 streams are not supported"));
         }
@@ -235,52 +242,45 @@ fn parse_colr(colr: &[u8]) -> Option<ColorInfo> {
 }
 
 fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<Vec<SampleLocation>> {
-    let sizes = parse_stsz(stbl, file_len)?;
-    if sizes.is_empty() {
+    let mut sizes = parse_stsz(stbl, file_len)?;
+    if sizes.len() == 0 {
         return Ok(Vec::new());
     }
-    let chunks = parse_chunk_offsets(stbl)?;
+    let mut chunks = parse_chunk_offsets(stbl)?;
     let stsc = find_child(stbl, *b"stsc")?.ok_or_else(|| corrupt_error("MP4 video track is missing stsc box"))?;
     let stsc_count = stsc.get(4..8).and_then(read_u32_be).map(|n| n as usize).ok_or_else(|| corrupt_error("truncated MP4 stsc box"))?;
-    let stsc_entries = stsc.get(8..).ok_or_else(|| corrupt_error("truncated MP4 stsc entries"))?;
-    if stsc_entries.len() < stsc_count.saturating_mul(12) || stsc_count == 0 {
-        return Err(corrupt_error("invalid MP4 stsc entry count"));
-    }
-
-    let mut stsc_runs = Vec::with_capacity(stsc_count);
-    for entry in stsc_entries[..stsc_count * 12].as_chunks::<12>().0 {
-        let first_chunk = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
-        let samples_per_chunk = u32::from_be_bytes([entry[4], entry[5], entry[6], entry[7]]);
-        let sample_desc_index = u32::from_be_bytes([entry[8], entry[9], entry[10], entry[11]]);
-        if first_chunk == 0 || samples_per_chunk == 0 {
+    let stsc_entries =
+        stsc.get(8..8_usize.saturating_add(stsc_count.saturating_mul(12))).ok_or_else(|| corrupt_error("truncated MP4 stsc entries"))?;
+    let runs = stsc_entries.as_chunks::<12>().0;
+    let parse_run = |entry: &[u8; 12]| {
+        let [first, count, desc] = *entry.as_chunks::<4>().0 else { unreachable!() };
+        (u32::from_be_bytes(first), u32::from_be_bytes(count), u32::from_be_bytes(desc))
+    };
+    let mut previous = 0;
+    for (first, count, _) in runs.iter().map(parse_run) {
+        if first == 0 || count == 0 {
             return Err(corrupt_error("invalid MP4 stsc entry"));
         }
-        if let Some((prev_first, _, _)) = stsc_runs.last()
-            && first_chunk <= *prev_first
-        {
+        if first <= previous {
             return Err(corrupt_error("unsorted MP4 stsc entries"));
         }
-        stsc_runs.push((first_chunk, samples_per_chunk, sample_desc_index));
+        previous = first;
     }
-    if stsc_runs[0].0 != 1 {
+    if runs.first().map(|entry| parse_run(entry).0) != Some(1) {
         return Err(corrupt_error("MP4 stsc table does not start at chunk 1"));
     }
 
-    let mut locations = Vec::with_capacity(sizes.len());
-    let mut sample_idx = 0_usize;
-    for (run_idx, &(first_chunk, samples_per_chunk, desc_index)) in stsc_runs.iter().enumerate() {
-        let next_first = stsc_runs.get(run_idx + 1).map_or_else(|| (chunks.len() as u32).saturating_add(1), |r| r.0);
-        if first_chunk as usize > chunks.len() {
-            break;
-        }
-        let end_chunk = (next_first as usize - 1).min(chunks.len());
-        for &chunk_offset in &chunks[(first_chunk as usize - 1)..end_chunk] {
-            if desc_index != 1 {
+    let mut locations = Vec::new();
+    locations.try_reserve_exact(sizes.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 sample table"))?;
+    let mut runs = runs.iter().map(parse_run).peekable();
+    while let Some((first, count, desc)) = runs.next() {
+        let chunk_count = runs.peek().map_or_else(|| chunks.len(), |next| (next.0 - first) as usize);
+        for mut offset in chunks.by_ref().take(chunk_count) {
+            if desc != 1 {
                 return Err(unsupported_error("multiple MP4 sample descriptions are not supported"));
             }
-            let mut offset = chunk_offset;
-            for _ in 0..samples_per_chunk {
-                let Some(&size) = sizes.get(sample_idx) else {
+            for _ in 0..count {
+                let Some(size) = sizes.next() else {
                     return Ok(locations);
                 };
                 let end = offset
@@ -289,71 +289,47 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<Vec<SampleLocation
                     .ok_or_else(|| corrupt_error("MP4 sample extends past end of file"))?;
                 locations.push(SampleLocation { offset, size });
                 offset = end;
-                sample_idx += 1;
             }
         }
     }
-    if sample_idx != sizes.len() {
+    if sizes.len() != 0 {
         return Err(corrupt_error("MP4 sample-to-chunk table does not cover all samples"));
     }
     Ok(locations)
 }
 
-fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<Vec<u32>> {
-    if let Some(stsz) = find_child(stbl, *b"stsz")? {
-        if stsz.len() < 12 {
-            return Err(corrupt_error("truncated MP4 stsz box"));
-        }
-        let constant_size = read_u32_be(&stsz[4..8]).expect("4 bytes");
-        let count = read_u32_be(&stsz[8..12]).expect("4 bytes") as usize;
-        if count > MAX_SAMPLE_COUNT {
-            return Err(resource_error("MP4 sample count exceeds limit"));
-        }
-        if constant_size != 0 {
-            if u64::from(constant_size).saturating_mul(count as u64) > file_len {
-                return Err(corrupt_error("MP4 sample table exceeds file length"));
-            }
-            return Ok(vec![constant_size; count]);
-        }
-        let entries = &stsz[12..];
-        if entries.len() < count.saturating_mul(4) {
+fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<impl ExactSizeIterator<Item = u32> + '_> {
+    let stsz = find_child(stbl, *b"stsz")?.ok_or_else(|| corrupt_error("MP4 video track is missing stsz box"))?;
+    let [_, constant, count] = stsz.get(..12).ok_or_else(|| corrupt_error("truncated MP4 stsz box"))?.as_chunks::<4>().0 else { unreachable!() };
+    let constant = u32::from_be_bytes(*constant);
+    let count = u32::from_be_bytes(*count) as usize;
+    if count > MAX_SAMPLE_COUNT {
+        return Err(resource_error("MP4 sample count exceeds limit"));
+    }
+    let entries = stsz[12..].as_chunks::<4>().0;
+    if constant == 0 {
+        if entries.len() < count {
             return Err(corrupt_error("truncated MP4 stsz sample sizes"));
         }
-        let mut sizes = Vec::with_capacity(count);
-        for chunk in entries[..count * 4].as_chunks::<4>().0 {
-            sizes.push(u32::from_be_bytes(*chunk));
-        }
-        return Ok(sizes);
+    } else if u64::from(constant) * count as u64 > file_len {
+        return Err(corrupt_error("MP4 sample table exceeds file length"));
     }
-    Err(corrupt_error("MP4 video track is missing stsz box"))
+    Ok((0..count).map(move |index| if constant == 0 { u32::from_be_bytes(entries[index]) } else { constant }))
 }
 
-fn parse_chunk_offsets(stbl: &[u8]) -> PyResult<Vec<u64>> {
-    if let Some(stco) = find_child(stbl, *b"stco")? {
-        let count = stco.get(4..8).and_then(read_u32_be).map(|n| n as usize).ok_or_else(|| corrupt_error("truncated MP4 stco box"))?;
-        let entries = stco.get(8..).ok_or_else(|| corrupt_error("truncated MP4 stco entries"))?;
-        if entries.len() < count.saturating_mul(4) {
-            return Err(corrupt_error("truncated MP4 stco offsets"));
-        }
-        let mut offsets = Vec::with_capacity(count);
-        for chunk in entries[..count * 4].as_chunks::<4>().0 {
-            offsets.push(u64::from(u32::from_be_bytes(*chunk)));
-        }
-        return Ok(offsets);
-    }
-    if let Some(co64) = find_child(stbl, *b"co64")? {
-        let count = co64.get(4..8).and_then(read_u32_be).map(|n| n as usize).ok_or_else(|| corrupt_error("truncated MP4 co64 box"))?;
-        let entries = co64.get(8..).ok_or_else(|| corrupt_error("truncated MP4 co64 entries"))?;
-        if entries.len() < count.saturating_mul(8) {
-            return Err(corrupt_error("truncated MP4 co64 offsets"));
-        }
-        let mut offsets = Vec::with_capacity(count);
-        for chunk in entries[..count * 8].as_chunks::<8>().0 {
-            offsets.push(u64::from_be_bytes(*chunk));
-        }
-        return Ok(offsets);
-    }
-    Err(corrupt_error("MP4 video track is missing chunk offset box"))
+fn parse_chunk_offsets(stbl: &[u8]) -> PyResult<impl ExactSizeIterator<Item = u64> + '_> {
+    let (table, size) = if let Some(stco) = find_child(stbl, *b"stco")? {
+        (stco, 4)
+    } else if let Some(co64) = find_child(stbl, *b"co64")? {
+        (co64, 8)
+    } else {
+        return Err(corrupt_error("MP4 video track is missing chunk offset box"));
+    };
+    let count = table.get(4..8).and_then(read_u32_be).map(|n| n as usize).ok_or_else(|| corrupt_error("truncated MP4 chunk offset box"))?;
+    let entries = table.get(8..8_usize.saturating_add(count.saturating_mul(size))).ok_or_else(|| corrupt_error("truncated MP4 chunk offsets"))?;
+    Ok(entries.chunks_exact(size).map(move |entry| {
+        if size == 4 { u64::from(u32::from_be_bytes(*entry.first_chunk().unwrap())) } else { u64::from_be_bytes(*entry.first_chunk().unwrap()) }
+    }))
 }
 
 struct BoxIter<'a> {

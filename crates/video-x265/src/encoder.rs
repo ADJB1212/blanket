@@ -68,7 +68,6 @@ pub(super) struct Encoder {
     reconstructed: Picture,
     encode_frame: Encode,
     writer: Mp4Writer,
-    sample: Vec<u8>,
 }
 
 impl Encoder {
@@ -164,7 +163,7 @@ impl Encoder {
         // SAFETY: The successful call returned count NALs owned by the live encoder.
         let headers = unsafe { decoder_config(slice::from_raw_parts(nals, count as usize), depth) }?;
         let writer = Mp4Writer::new(width, height, rate, DecoderConfig::Hevc(headers), path)?;
-        Ok(Self { handle, picture, reconstructed, encode_frame, writer, sample: Vec::new() })
+        Ok(Self { handle, picture, reconstructed, encode_frame, writer })
     }
 }
 
@@ -213,7 +212,7 @@ impl Encoder {
         if status == 0 {
             return Ok(false);
         }
-        if count == 0 {
+        if count == 0 || nals.is_null() {
             return Err(PyOSError::new_err("x265 returned an empty video frame"));
         }
 
@@ -221,21 +220,20 @@ impl Encoder {
         // valid until the next call or encoder close.
         let nals = unsafe { slice::from_raw_parts(nals, count as usize) };
         let pts = unsafe { (*reconstructed).pts };
-        if let [single] = nals {
-            let is_sync = matches!(single.type_, 16..=21);
-            // SAFETY: The single NAL payload is live until the next encoder call.
-            let data = unsafe { slice::from_raw_parts(single.payload, single.sizeBytes as usize) };
-            self.writer.push(VideoSample { data, pts, is_sync })?;
-        } else {
-            self.sample.clear();
-            let mut is_sync = false;
-            for nal in nals {
-                is_sync |= matches!(nal.type_, 16..=21);
-                // SAFETY: Each NAL payload is live until the next encoder call.
-                self.sample.extend_from_slice(unsafe { slice::from_raw_parts(nal.payload, nal.sizeBytes as usize) });
-            }
-            self.writer.push(VideoSample { data: &self.sample, pts, is_sync })?;
+        let mut len = 0_usize;
+        let mut is_sync = false;
+        for nal in nals {
+            len = len.checked_add(nal.sizeBytes as usize).ok_or_else(|| PyOSError::new_err("HEVC sample is too large"))?;
+            is_sync |= matches!(nal.type_, 16..=21);
         }
+        let start = nals[0].payload;
+        if start.is_null() || len == 0 || len > isize::MAX as usize {
+            return Err(PyOSError::new_err("x265 returned an invalid video frame"));
+        }
+        // SAFETY: x265_encoder_encode returns all payloads in one contiguous buffer
+        // starting at the first NAL and valid until the next encoder call.
+        let data = unsafe { slice::from_raw_parts(start, len) };
+        self.writer.push(VideoSample { data, pts, is_sync })?;
         Ok(true)
     }
 }

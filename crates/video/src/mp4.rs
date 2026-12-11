@@ -1,6 +1,6 @@
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use mp4io::{Codec, FourCC, InputSample, TrackId, TrackParams, Writer, WriterConfig};
 use pyo3::exceptions::{PyOSError, PyValueError};
@@ -175,7 +175,7 @@ impl EncodedVideo {
             Output::File { file, path } => {
                 progress.checkpoint()?;
                 let file = py.detach(|| persist_file(file, &path).map_err(PyErr::from))?;
-                VideoData::File { file: Mutex::new(file), len: self.len }
+                VideoData::from_file(file, self.len)
             }
         };
         let timing = (self.rate.numerator.get(), u64::from(self.frame_count) * u64::from(self.rate.denominator.get()));

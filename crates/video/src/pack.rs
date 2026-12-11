@@ -8,23 +8,64 @@ use rayon::prelude::*;
 
 const BAND_ROW_PAIRS: usize = 16;
 
+// VVenC accepts 10-bit samples, but uses the same rounded 8-bit conversion
+// as AV1 and 8-bit HEVC. Widen only when storing the finished samples.
+pub(crate) trait Packed8: Copy + Send {
+    fn from_byte(value: u8) -> Self;
+    fn luma(src: &[u8], dst: &mut [Self]);
+
+    #[inline]
+    fn widen<const N: usize>(values: [u8; N]) -> [Self; N] {
+        values.map(Self::from_byte)
+    }
+}
+
+impl Packed8 for u8 {
+    #[inline]
+    fn from_byte(value: u8) -> Self {
+        value
+    }
+
+    fn luma(src: &[u8], dst: &mut [Self]) {
+        dst.copy_from_slice(src);
+    }
+}
+
+impl Packed8 for i16 {
+    #[inline]
+    fn from_byte(value: u8) -> Self {
+        i16::from(value) << 2
+    }
+
+    fn luma(src: &[u8], dst: &mut [Self]) {
+        let (src, tail) = src.as_chunks::<32>();
+        let (dst, rest) = dst.as_chunks_mut::<32>();
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = (Simd::from_array(*src).cast::<i16>() << 2).to_array();
+        }
+        for (&src, dst) in tail.iter().zip(rest) {
+            *dst = Self::from_byte(src);
+        }
+    }
+}
+
 /// Copy 8-bit grayscale pixels into 4:2:0 planes with neutral chroma.
-pub(crate) fn pack_gray8(pixels: &[u8], y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
-    y.copy_from_slice(pixels);
-    cb.fill(128);
-    cr.fill(128);
+pub(crate) fn pack_gray8<T: Packed8>(pixels: &[u8], y: &mut [T], cb: &mut [T], cr: &mut [T]) {
+    T::luma(pixels, y);
+    cb.fill(T::from_byte(128));
+    cr.fill(T::from_byte(128));
 }
 
 /// Extract 8-bit luma+alpha pixels into 4:2:0 planes with neutral chroma.
-pub(crate) fn pack_la8(pixels: &[u8], y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
-    let pack_chunk = |src: &[u8], dst: &mut [u8]| {
+pub(crate) fn pack_la8<T: Packed8>(pixels: &[u8], y: &mut [T], cb: &mut [T], cr: &mut [T]) {
+    let pack_chunk = |src: &[u8], dst: &mut [T]| {
         let (src_chunks, src_tail) = src.as_chunks::<32>();
         let (dst_chunks, dst_tail) = dst.as_chunks_mut::<16>();
         for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
-            *d = load::<2>(s)[0].to_array();
+            *d = T::widen(load::<2>(s)[0].to_array());
         }
         for (s, d) in src_tail.as_chunks::<2>().0.iter().zip(dst_tail.iter_mut()) {
-            *d = s[0];
+            *d = T::from_byte(s[0]);
         }
     };
     if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
@@ -33,8 +74,8 @@ pub(crate) fn pack_la8(pixels: &[u8], y: &mut [u8], cb: &mut [u8], cr: &mut [u8]
     } else {
         pack_chunk(pixels, y);
     }
-    cb.fill(128);
-    cr.fill(128);
+    cb.fill(T::from_byte(128));
+    cr.fill(T::from_byte(128));
 }
 
 /// Extract 8-bit luma+alpha pixels into `depth`-bit 4:2:0 planes with neutral chroma.
@@ -168,17 +209,17 @@ pub(crate) fn pack_gray16_to_wide(pixels: &[u8], source_depth: u8, depth: u8, y:
 }
 
 /// Clip little-endian unsigned 16-bit integer pixels (`I;16`) to 8-bit 4:2:0 planes.
-pub(crate) fn pack_integer16_to_8(pixels: &[u8], y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
-    let convert_slice = |src: &[u8], dst: &mut [u8]| {
+pub(crate) fn pack_integer16_to_8<T: Packed8>(pixels: &[u8], y: &mut [T], cb: &mut [T], cr: &mut [T]) {
+    let convert_slice = |src: &[u8], dst: &mut [T]| {
         let (src_chunks, src_tail) = src.as_chunks::<32>();
         let (dst_chunks, dst_tail) = dst.as_chunks_mut::<16>();
         let max = Simd::splat(255_u16);
         for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
             let v = load_sample_bytes::<1>(s)[0];
-            *d = v.simd_min(max).cast::<u8>().to_array();
+            *d = T::widen(v.simd_min(max).cast::<u8>().to_array());
         }
         for (s, d) in src_tail.as_chunks::<2>().0.iter().zip(dst_tail.iter_mut()) {
-            *d = u16::from_le_bytes(*s).min(255) as u8;
+            *d = T::from_byte(u16::from_le_bytes(*s).min(255) as u8);
         }
     };
     if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
@@ -187,22 +228,22 @@ pub(crate) fn pack_integer16_to_8(pixels: &[u8], y: &mut [u8], cb: &mut [u8], cr
     } else {
         convert_slice(pixels, y);
     }
-    cb.fill(128);
-    cr.fill(128);
+    cb.fill(T::from_byte(128));
+    cr.fill(T::from_byte(128));
 }
 
 /// Convert little-endian `source_depth`-bit grayscale pixels to 8-bit 4:2:0 planes.
-pub(crate) fn pack_gray16_to_8(pixels: &[u8], source_depth: u8, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
-    fn convert<const SOURCE_MAX: u32>(pixels: &[u8], y: &mut [u8]) {
-        let convert_slice = |src: &[u8], dst: &mut [u8]| {
+pub(crate) fn pack_gray16_to_8<T: Packed8>(pixels: &[u8], source_depth: u8, y: &mut [T], cb: &mut [T], cr: &mut [T]) {
+    fn convert<const SOURCE_MAX: u32, T: Packed8>(pixels: &[u8], y: &mut [T]) {
+        let convert_slice = |src: &[u8], dst: &mut [T]| {
             let (src_chunks, src_tail) = src.as_chunks::<32>();
             let (dst_chunks, dst_tail) = dst.as_chunks_mut::<16>();
             for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
                 let v = load_sample_bytes::<1>(s)[0];
-                *d = rescale_u16_to_u32_16::<SOURCE_MAX, 255>(v).cast::<u8>().to_array();
+                *d = T::widen(rescale_u16_to_u32_16::<SOURCE_MAX, 255>(v).cast::<u8>().to_array());
             }
             for (s, d) in src_tail.as_chunks::<2>().0.iter().zip(dst_tail.iter_mut()) {
-                *d = ((u32::from(u16::from_le_bytes(*s)) * 255 + SOURCE_MAX / 2) / SOURCE_MAX) as u8;
+                *d = T::from_byte(((u32::from(u16::from_le_bytes(*s)) * 255 + SOURCE_MAX / 2) / SOURCE_MAX) as u8);
             }
         };
         if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
@@ -213,13 +254,13 @@ pub(crate) fn pack_gray16_to_8(pixels: &[u8], source_depth: u8, y: &mut [u8], cb
         }
     }
     match source_depth {
-        10 => convert::<1023>(pixels, y),
-        12 => convert::<4095>(pixels, y),
-        16 => convert::<65535>(pixels, y),
+        10 => convert::<1023, T>(pixels, y),
+        12 => convert::<4095, T>(pixels, y),
+        16 => convert::<65535, T>(pixels, y),
         _ => unreachable!("validated sample depth"),
     }
-    cb.fill(128);
-    cr.fill(128);
+    cb.fill(T::from_byte(128));
+    cr.fill(T::from_byte(128));
 }
 
 /// Extract little-endian `source_depth`-bit luma+alpha pixels to `depth`-bit 4:2:0 planes.
@@ -248,17 +289,17 @@ pub(crate) fn pack_la16_to_wide(pixels: &[u8], source_depth: u8, depth: u8, y: &
 }
 
 /// Extract little-endian `source_depth`-bit luma+alpha pixels to 8-bit 4:2:0 planes.
-pub(crate) fn pack_la16_to_8(pixels: &[u8], source_depth: u8, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
-    let convert_slice = |src: &[u8], dst: &mut [u8]| {
+pub(crate) fn pack_la16_to_8<T: Packed8>(pixels: &[u8], source_depth: u8, y: &mut [T], cb: &mut [T], cr: &mut [T]) {
+    let convert_slice = |src: &[u8], dst: &mut [T]| {
         let (src_chunks, src_tail) = src.as_chunks::<64>();
         let (dst_chunks, dst_tail) = dst.as_chunks_mut::<16>();
         for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
             let luma = load_sample_bytes::<2>(s)[0];
-            *d = rescale_simd_depth(luma, source_depth, 8).cast::<u8>().to_array();
+            *d = T::widen(rescale_simd_depth(luma, source_depth, 8).cast::<u8>().to_array());
         }
         for (s, d) in src_tail.as_chunks::<4>().0.iter().zip(dst_tail.iter_mut()) {
             let sample = u16::from_le_bytes([s[0], s[1]]);
-            *d = rescale_scalar(sample, source_depth, 8) as u8;
+            *d = T::from_byte(rescale_scalar(sample, source_depth, 8) as u8);
         }
     };
     if should_parallel(pixels.len(), 64 * 1024 * 4, MIN_PARALLEL_BYTES) {
@@ -267,8 +308,8 @@ pub(crate) fn pack_la16_to_8(pixels: &[u8], source_depth: u8, y: &mut [u8], cb: 
     } else {
         convert_slice(pixels, y);
     }
-    cb.fill(128);
-    cr.fill(128);
+    cb.fill(T::from_byte(128));
+    cr.fill(T::from_byte(128));
 }
 
 fn dispatch_rescale_u16(pixels: &[u8], source_depth: u8, depth: u8, y: &mut [u16]) {
@@ -325,7 +366,7 @@ fn rescale_simd_depth(v: Simd<u16, 16>, source_depth: u8, target_depth: u8) -> S
 }
 
 /// Pack interleaved 8-bit YCbCr pixels into planar 4:2:0 storage.
-pub(crate) fn pack_ycbcr8(pixels: &[u8], width: usize, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
+pub(crate) fn pack_ycbcr8<T: Packed8>(pixels: &[u8], width: usize, y: &mut [T], cb: &mut [T], cr: &mut [T]) {
     for_each_band(pixels, width * 6, width, y, cb, cr, |src, y_band, cb_band, cr_band| {
         for (((source, luma), cb_row), cr_row) in src
             .chunks_exact(width * 6)
@@ -339,7 +380,7 @@ pub(crate) fn pack_ycbcr8(pixels: &[u8], width: usize, y: &mut [u8], cb: &mut [u
 }
 
 /// Convert interleaved 8-bit RGB (`CHANNELS = 3`) or RGBA (`CHANNELS = 4`) to full-range BT.601 4:2:0.
-pub(crate) fn pack_rgb8<const CHANNELS: usize>(pixels: &[u8], width: usize, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
+pub(crate) fn pack_rgb8<const CHANNELS: usize, T: Packed8>(pixels: &[u8], width: usize, y: &mut [T], cb: &mut [T], cr: &mut [T]) {
     let row_pair_bytes = width * CHANNELS * 2;
     for_each_band(pixels, row_pair_bytes, width, y, cb, cr, |src, y_band, cb_band, cr_band| {
         for (((source, luma), cb_row), cr_row) in src
@@ -348,7 +389,7 @@ pub(crate) fn pack_rgb8<const CHANNELS: usize>(pixels: &[u8], width: usize, y: &
             .zip(cb_band.chunks_exact_mut(width / 2))
             .zip(cr_band.chunks_exact_mut(width / 2))
         {
-            pack_rgb8_row_pair::<CHANNELS>(source, width, luma, cb_row, cr_row);
+            pack_rgb8_row_pair::<CHANNELS, T>(source, width, luma, cb_row, cr_row);
         }
     });
 }
@@ -392,7 +433,9 @@ pub(crate) fn pack_rgb16<const CHANNELS: usize>(
 
 /// Convert interleaved little-endian `source_depth`-bit RGB (`CHANNELS = 3`) or RGBA (`CHANNELS = 4`)
 /// samples to 8-bit full-range BT.601 4:2:0.
-pub(crate) fn pack_rgb16_to_8<const CHANNELS: usize>(pixels: &[u8], width: usize, source_depth: u8, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
+pub(crate) fn pack_rgb16_to_8<const CHANNELS: usize, T: Packed8>(
+    pixels: &[u8], width: usize, source_depth: u8, y: &mut [T], cb: &mut [T], cr: &mut [T],
+) {
     let row_pair_bytes = width * CHANNELS * 4;
     for_each_band(pixels, row_pair_bytes, width, y, cb, cr, |src, y_band, cb_band, cr_band| {
         for (((source, luma), cb_row), cr_row) in src
@@ -401,7 +444,7 @@ pub(crate) fn pack_rgb16_to_8<const CHANNELS: usize>(pixels: &[u8], width: usize
             .zip(cb_band.chunks_exact_mut(width / 2))
             .zip(cr_band.chunks_exact_mut(width / 2))
         {
-            pack_rgb16_to_8_row_pair::<CHANNELS>(source, width, source_depth, luma, cb_row, cr_row);
+            pack_rgb16_to_8_row_pair::<CHANNELS, T>(source, width, source_depth, luma, cb_row, cr_row);
         }
     });
 }
@@ -593,7 +636,7 @@ fn average_2x2_u8(top: Simd<u8, 16>, bot: Simd<u8, 16>) -> [u8; 8] {
     (sum >> Simd::splat(2)).cast::<u8>().to_array()
 }
 
-fn pack_ycbcr8_row_pair(source: &[u8], width: usize, luma: &mut [u8], cb_row: &mut [u8], cr_row: &mut [u8]) {
+fn pack_ycbcr8_row_pair<T: Packed8>(source: &[u8], width: usize, luma: &mut [T], cb_row: &mut [T], cr_row: &mut [T]) {
     let (top, bottom) = source.split_at(width * 3);
     let (y_top, y_bottom) = luma.split_at_mut(width);
 
@@ -607,10 +650,10 @@ fn pack_ycbcr8_row_pair(source: &[u8], width: usize, luma: &mut [u8], cb_row: &m
     for (((((tc, bc), yt), yb), cbd), crd) in top64.iter().zip(bot64).zip(yt64).zip(yb64).zip(cb32).zip(cr32) {
         let (ty, tcb, tcr) = deinterleave_3x64(tc);
         let (by, bcb, bcr) = deinterleave_3x64(bc);
-        *yt = ty.to_array();
-        *yb = by.to_array();
-        *cbd = average_2x2_u8_64(tcb, bcb);
-        *crd = average_2x2_u8_64(tcr, bcr);
+        *yt = T::widen(ty.to_array());
+        *yb = T::widen(by.to_array());
+        *cbd = T::widen(average_2x2_u8_64(tcb, bcb));
+        *crd = T::widen(average_2x2_u8_64(tcr, bcr));
     }
 
     let (top_chunks, top_tail) = top_rem.as_chunks::<48>();
@@ -623,10 +666,10 @@ fn pack_ycbcr8_row_pair(source: &[u8], width: usize, luma: &mut [u8], cb_row: &m
     for (((((tc, bc), yt), yb), cbd), crd) in top_chunks.iter().zip(bot_chunks).zip(yt_chunks).zip(yb_chunks).zip(cb_chunks).zip(cr_chunks) {
         let (ty, tcb, tcr) = deinterleave_3x16(tc);
         let (by, bcb, bcr) = deinterleave_3x16(bc);
-        *yt = ty.to_array();
-        *yb = by.to_array();
-        *cbd = average_2x2_u8(tcb, bcb);
-        *crd = average_2x2_u8(tcr, bcr);
+        *yt = T::widen(ty.to_array());
+        *yb = T::widen(by.to_array());
+        *cbd = T::widen(average_2x2_u8(tcb, bcb));
+        *crd = T::widen(average_2x2_u8(tcr, bcr));
     }
 
     for (((((tc, bc), yt), yb), cbd), crd) in top_tail
@@ -639,12 +682,12 @@ fn pack_ycbcr8_row_pair(source: &[u8], width: usize, luma: &mut [u8], cb_row: &m
         .zip(cb_tail)
         .zip(cr_tail)
     {
-        yt[0] = tc[0];
-        yt[1] = tc[3];
-        yb[0] = bc[0];
-        yb[1] = bc[3];
-        *cbd = ((u16::from(tc[1]) + u16::from(tc[4]) + u16::from(bc[1]) + u16::from(bc[4]) + 2) / 4) as u8;
-        *crd = ((u16::from(tc[2]) + u16::from(tc[5]) + u16::from(bc[2]) + u16::from(bc[5]) + 2) / 4) as u8;
+        yt[0] = T::from_byte(tc[0]);
+        yt[1] = T::from_byte(tc[3]);
+        yb[0] = T::from_byte(bc[0]);
+        yb[1] = T::from_byte(bc[3]);
+        *cbd = T::from_byte(((u16::from(tc[1]) + u16::from(tc[4]) + u16::from(bc[1]) + u16::from(bc[4]) + 2) / 4) as u8);
+        *crd = T::from_byte(((u16::from(tc[2]) + u16::from(tc[5]) + u16::from(bc[2]) + u16::from(bc[5]) + 2) / 4) as u8);
     }
 }
 
@@ -773,7 +816,7 @@ fn deinterleave_u8_16<const CHANNELS: usize>(chunk: &[u8]) -> (Simd<u8, 16>, Sim
     if CHANNELS == 3 { deinterleave_3x16(chunk.try_into().unwrap()) } else { deinterleave_4x16(chunk.try_into().unwrap()) }
 }
 
-fn pack_rgb8_row_pair<const CHANNELS: usize>(source: &[u8], width: usize, luma: &mut [u8], cb_row: &mut [u8], cr_row: &mut [u8]) {
+fn pack_rgb8_row_pair<const CHANNELS: usize, T: Packed8>(source: &[u8], width: usize, luma: &mut [T], cb_row: &mut [T], cr_row: &mut [T]) {
     let stride = width * CHANNELS;
     let (top, bottom) = source.split_at(stride);
     let (y_top, y_bottom) = luma.split_at_mut(width);
@@ -789,9 +832,11 @@ fn pack_rgb8_row_pair<const CHANNELS: usize>(source: &[u8], width: usize, luma: 
         let off = i * chunk64_bytes;
         let (tr, tg, tb) = deinterleave_u8_64::<CHANNELS>(&top[off..off + chunk64_bytes]);
         let (br, bg, bb) = deinterleave_u8_64::<CHANNELS>(&bottom[off..off + chunk64_bytes]);
-        *yt = bt601_y_u8_64(tr, tg, tb);
-        *yb = bt601_y_u8_64(br, bg, bb);
-        (*cbd, *crd) = bt601_chroma_pair_u8_64(tr, tg, tb, br, bg, bb);
+        *yt = T::widen(bt601_y_u8_64(tr, tg, tb));
+        *yb = T::widen(bt601_y_u8_64(br, bg, bb));
+        let (cb, cr) = bt601_chroma_pair_u8_64(tr, tg, tb, br, bg, bb);
+        *cbd = T::widen(cb);
+        *crd = T::widen(cr);
     }
 
     let rem_start = simd64_count * 64;
@@ -807,9 +852,11 @@ fn pack_rgb8_row_pair<const CHANNELS: usize>(source: &[u8], width: usize, luma: 
         let off = j * chunk16_bytes;
         let (tr, tg, tb) = deinterleave_u8_16::<CHANNELS>(&top_rem[off..off + chunk16_bytes]);
         let (br, bg, bb) = deinterleave_u8_16::<CHANNELS>(&bot_rem[off..off + chunk16_bytes]);
-        *yt = bt601_y_u8_16(tr, tg, tb).to_array();
-        *yb = bt601_y_u8_16(br, bg, bb).to_array();
-        (*cbd, *crd) = bt601_chroma_pair_u8_16(tr, tg, tb, br, bg, bb);
+        *yt = T::widen(bt601_y_u8_16(tr, tg, tb).to_array());
+        *yb = T::widen(bt601_y_u8_16(br, bg, bb).to_array());
+        let (cb, cr) = bt601_chroma_pair_u8_16(tr, tg, tb, br, bg, bb);
+        *cbd = T::widen(cb);
+        *crd = T::widen(cr);
     }
 
     let tail_off = yt_chunks.len() * chunk16_bytes;
@@ -826,13 +873,13 @@ fn pack_rgb8_row_pair<const CHANNELS: usize>(source: &[u8], width: usize, luma: 
         for (row, y_dst) in [(tc, yt.as_mut_slice()), (bc, yb.as_mut_slice())] {
             for (px, luma_out) in row.as_chunks::<CHANNELS>().0.iter().zip(y_dst) {
                 let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
-                *luma_out = ((77 * r + 150 * g + 29 * b + 128) >> 8) as u8;
+                *luma_out = T::from_byte(((77 * r + 150 * g + 29 * b + 128) >> 8) as u8);
                 cb_sum += -22 * r - 42 * g + 64 * b;
                 cr_sum += 64 * r - 54 * g - 10 * b;
             }
         }
-        *cbd = (128 + ((cb_sum + 256) >> 9)).clamp(0, 255) as u8;
-        *crd = (128 + ((cr_sum + 256) >> 9)).clamp(0, 255) as u8;
+        *cbd = T::from_byte((128 + ((cb_sum + 256) >> 9)).clamp(0, 255) as u8);
+        *crd = T::from_byte((128 + ((cr_sum + 256) >> 9)).clamp(0, 255) as u8);
     }
 }
 
@@ -1020,8 +1067,8 @@ fn pack_rgb16_row_pair_i64<const CHANNELS: usize>(
     }
 }
 
-fn pack_rgb16_to_8_row_pair<const CHANNELS: usize>(
-    source: &[u8], width: usize, source_depth: u8, luma: &mut [u8], cb_row: &mut [u8], cr_row: &mut [u8],
+fn pack_rgb16_to_8_row_pair<const CHANNELS: usize, T: Packed8>(
+    source: &[u8], width: usize, source_depth: u8, luma: &mut [T], cb_row: &mut [T], cr_row: &mut [T],
 ) {
     let row_bytes = width * CHANNELS * 2;
     let (top, bottom) = source.split_at(row_bytes);
@@ -1040,9 +1087,11 @@ fn pack_rgb16_to_8_row_pair<const CHANNELS: usize>(
         let to_u8 = |v: Simd<u16, 16>| rescale_simd_depth(v, source_depth, 8).cast::<u8>();
         let (tr, tg, tb) = (to_u8(t[0]), to_u8(t[1]), to_u8(t[2]));
         let (br, bg, bb) = (to_u8(b[0]), to_u8(b[1]), to_u8(b[2]));
-        *yt = bt601_y_u8_16(tr, tg, tb).to_array();
-        *yb = bt601_y_u8_16(br, bg, bb).to_array();
-        (*cbd, *crd) = bt601_chroma_pair_u8_16(tr, tg, tb, br, bg, bb);
+        *yt = T::widen(bt601_y_u8_16(tr, tg, tb).to_array());
+        *yb = T::widen(bt601_y_u8_16(br, bg, bb).to_array());
+        let (cb, cr) = bt601_chroma_pair_u8_16(tr, tg, tb, br, bg, bb);
+        *cbd = T::widen(cb);
+        *crd = T::widen(cr);
     }
 
     let tail_off = yt_chunks.len() * chunk_bytes;
@@ -1062,20 +1111,49 @@ fn pack_rgb16_to_8_row_pair<const CHANNELS: usize>(
                 let r = i32::from(rescale_scalar(u16::from_le_bytes([px[0], px[1]]), source_depth, 8));
                 let g = i32::from(rescale_scalar(u16::from_le_bytes([px[2], px[3]]), source_depth, 8));
                 let b = i32::from(rescale_scalar(u16::from_le_bytes([px[4], px[5]]), source_depth, 8));
-                *luma_out = ((77 * r + 150 * g + 29 * b + 128) >> 8) as u8;
+                *luma_out = T::from_byte(((77 * r + 150 * g + 29 * b + 128) >> 8) as u8);
                 cb_sum += -22 * r - 42 * g + 64 * b;
                 cr_sum += 64 * r - 54 * g - 10 * b;
             }
         }
-        *cbd = (128 + ((cb_sum + 256) >> 9)).clamp(0, 255) as u8;
-        *crd = (128 + ((cr_sum + 256) >> 9)).clamp(0, 255) as u8;
+        *cbd = T::from_byte((128 + ((cb_sum + 256) >> 9)).clamp(0, 255) as u8);
+        *crd = T::from_byte((128 + ((cr_sum + 256) >> 9)).clamp(0, 255) as u8);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Yuv420;
+    use crate::{FramePixels, Yuv420};
+
+    #[test]
+    fn shifted_planes_match_8bit_packing_for_all_layouts() {
+        for width in [2_u16, 16, 18, 64, 82] {
+            let count = usize::from(width) * 4;
+            let bytes: Vec<_> = (0..count * 4).map(|i| (i * 37 + i / 11) as u8).collect();
+            let words: Vec<_> = (0..count * 4).flat_map(|i| ((i * 457 + i / 3) as u16).to_le_bytes()).collect();
+            let mut planar = Yuv420::<u8>::new(width, 4).unwrap();
+            let mut shifted = Yuv420::<i16>::new(width, 4).unwrap();
+            for frame in [
+                FramePixels::Gray8(&bytes[..count]),
+                FramePixels::La8(&bytes[..count * 2]),
+                FramePixels::Ycbcr8(&bytes[..count * 3]),
+                FramePixels::Rgb8(&bytes[..count * 3]),
+                FramePixels::Rgba8(&bytes),
+                FramePixels::Integer16(&words[..count * 2]),
+                FramePixels::Gray16 { pixels: &words[..count * 2], depth: 16 },
+                FramePixels::La16 { pixels: &words[..count * 4], depth: 16 },
+                FramePixels::Rgb16 { pixels: &words[..count * 6], depth: 16 },
+                FramePixels::Rgba16 { pixels: &words, depth: 16 },
+            ] {
+                planar.pack_frame(frame).unwrap();
+                shifted.pack_shifted_8bit_frame(frame).unwrap();
+                for (old, new) in planar.planes_mut().into_iter().zip(shifted.planes_mut()) {
+                    assert!(old.iter().zip(new).all(|(&a, &mut b)| i16::from(a) << 2 == b), "{width} {frame:?}");
+                }
+            }
+        }
+    }
 
     fn scalar_ycbcr8(pixels: &[u8], width: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let height = pixels.len() / (width * 3);

@@ -5,16 +5,17 @@ use std::sync::mpsc;
 use blanket_core::{Image, PixelMode};
 use blanket_image_ops::convert::convert;
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyAttributeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyMemoryError, PyOSError, PyTypeError, PyValueError};
 use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::sync::critical_section::with_critical_section;
-use pyo3::types::{PyIterator, PyType};
+use pyo3::types::{PyBytes, PyIterator, PyMemoryView, PyType};
 
-use crate::{EncodedVideo, EncodedVideoParts, FrameRate, Progress, pack};
+use crate::{Decoder, EncodedVideo, EncodedVideoParts, FrameRate, Progress, VideoSource, pack};
 
 static IMAGE_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+static VIDEO_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 static FROMARRAY_FN: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static NDARRAY_TYPE: PyOnceLock<Option<Py<PyType>>> = PyOnceLock::new();
 
@@ -50,15 +51,9 @@ pub enum FrameFormat {
     Rgb16(u8),
 }
 
-enum BufferLease {
-    U8(#[expect(dead_code, reason = "keeps the PyBuffer export alive for the borrowed slice")] PyBuffer<u8>),
-    U16(#[expect(dead_code, reason = "keeps the PyBuffer export alive for the borrowed slice")] PyBuffer<u16>),
-    Stacked,
-}
-
 enum ResolvedFrame {
     Image(Image),
-    ReadonlyBuffer { _lease: BufferLease, ptr: usize, len: usize, width: u32, height: u32, mode: PixelMode, depth: u8 },
+    ImmutableBuffer { lease: PyBuffer<u8>, len: usize, width: u32, height: u32, mode: PixelMode, depth: u8 },
     Scratch { len: usize, width: u32, height: u32, mode: PixelMode, depth: u8 },
 }
 
@@ -66,12 +61,13 @@ impl ResolvedFrame {
     fn size(&self) -> (u32, u32) {
         match self {
             Self::Image(image) => (image.width(), image.height()),
-            Self::ReadonlyBuffer { width, height, .. } | Self::Scratch { width, height, .. } => (*width, *height),
+            Self::ImmutableBuffer { width, height, .. } | Self::Scratch { width, height, .. } => (*width, *height),
         }
     }
 }
 
 enum FrameSource<'py> {
+    Video(Decoder),
     StackedU8 {
         owner: Bound<'py, PyAny>,
         buffer: PyBuffer<u8>,
@@ -101,10 +97,18 @@ enum FrameSource<'py> {
 
 impl<'py> FrameSource<'py> {
     fn new(py: Python<'py>, frames: &Bound<'py, PyAny>) -> PyResult<Self> {
-        let ndarray_type = NDARRAY_TYPE.get_or_init(py, || {
-            py.import("numpy").ok().and_then(|np| np.getattr("ndarray").ok()).and_then(|t| t.cast_into::<PyType>().ok()).map(Bound::unbind)
-        });
-        if ndarray_type.as_ref().is_some_and(|ty| frames.get_type().is(ty.bind(py))) {
+        if let Ok(source) = frames.cast::<VideoSource>() {
+            let source = source.get();
+            return py.detach(|| source.decoder()).map(Self::Video);
+        }
+        if frames.get_type().fully_qualified_name().is_ok_and(|name| name.to_str().is_ok_and(|name| name == "numpy.ndarray"))
+            && NDARRAY_TYPE
+                .get_or_init(py, || {
+                    py.import("numpy").ok().and_then(|np| np.getattr("ndarray").ok()).and_then(|t| t.cast_into::<PyType>().ok()).map(Bound::unbind)
+                })
+                .as_ref()
+                .is_some_and(|ty| frames.get_type().is(ty.bind(py)))
+        {
             if let Ok(buffer) = PyBuffer::<u8>::get(frames)
                 && let Some((count, height, width, mode, frame_bytes)) =
                     stacked_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), true, 1)
@@ -130,27 +134,15 @@ impl<'py> FrameSource<'py> {
 
     fn next_frame(&mut self, py: Python<'py>, scratch: &mut Vec<u8>) -> PyResult<Option<ResolvedFrame>> {
         match self {
+            Self::Video(decoder) => py.detach(|| decoder.next_frame()).map(|frame| frame.map(ResolvedFrame::Image)),
             Self::StackedU8 { owner, buffer, count, index, width, height, mode, frame_bytes } => {
                 if *index >= *count {
                     return Ok(None);
                 }
                 let offset = *index * *frame_bytes;
                 *index += 1;
-                let resolved = if buffer.readonly() {
-                    ResolvedFrame::ReadonlyBuffer {
-                        _lease: BufferLease::Stacked,
-                        ptr: buffer.buf_ptr() as usize + offset,
-                        len: *frame_bytes,
-                        width: *width,
-                        height: *height,
-                        mode: *mode,
-                        depth: 8,
-                    }
-                } else {
-                    copy_strided_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch);
-                    ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 8 }
-                };
-                Ok(Some(resolved))
+                copy_contiguous_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch)?;
+                Ok(Some(ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 8 }))
             }
             Self::StackedU16 { owner, buffer, count, index, width, height, mode, frame_bytes } => {
                 if *index >= *count {
@@ -158,21 +150,8 @@ impl<'py> FrameSource<'py> {
                 }
                 let offset = *index * *frame_bytes;
                 *index += 1;
-                let resolved = if buffer.readonly() {
-                    ResolvedFrame::ReadonlyBuffer {
-                        _lease: BufferLease::Stacked,
-                        ptr: buffer.buf_ptr() as usize + offset,
-                        len: *frame_bytes,
-                        width: *width,
-                        height: *height,
-                        mode: *mode,
-                        depth: 16,
-                    }
-                } else {
-                    copy_strided_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch);
-                    ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 16 }
-                };
-                Ok(Some(resolved))
+                copy_contiguous_slice(owner, buffer.buf_ptr() as usize + offset, *frame_bytes, scratch)?;
+                Ok(Some(ResolvedFrame::Scratch { len: *frame_bytes, width: *width, height: *height, mode: *mode, depth: 16 }))
             }
             Self::Iter { iter, image_type, fromarray_fn } => {
                 let Some(item) = iter.next() else { return Ok(None) };
@@ -183,13 +162,21 @@ impl<'py> FrameSource<'py> {
     }
 }
 
-fn copy_strided_slice(owner: &Bound<'_, PyAny>, src_addr: usize, len: usize, scratch: &mut Vec<u8>) {
-    scratch.resize(len, 0);
-    with_critical_section(owner, || {
-        // SAFETY: The caller holds a valid C-contiguous PyBuffer for at least `len` bytes
-        // starting at `src_addr` and `scratch` is uniquely owned with `len` bytes.
+fn buffer_exporter<'py>(owner: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if owner.cast_exact::<PyMemoryView>().is_ok() { owner.getattr("obj") } else { Ok(owner.clone()) }
+}
+
+fn copy_contiguous_slice(owner: &Bound<'_, PyAny>, src_addr: usize, len: usize, scratch: &mut Vec<u8>) -> PyResult<()> {
+    scratch.try_reserve(len.saturating_sub(scratch.len())).map_err(|_| PyMemoryError::new_err("cannot allocate video frame"))?;
+    let exporter = buffer_exporter(owner)?;
+    with_critical_section(&exporter, || {
+        // SAFETY: The caller holds a contiguous buffer export covering `src_addr..src_addr + len`.
+        // The scratch allocation has capacity for `len` bytes and is disjoint from the export.
         unsafe { std::ptr::copy_nonoverlapping(src_addr as *const u8, scratch.as_mut_ptr(), len) };
+        // SAFETY: The copy initialized all `len` bytes.
+        unsafe { scratch.set_len(len) };
     });
+    Ok(())
 }
 
 fn stacked_layout(
@@ -268,18 +255,10 @@ fn resolve_item(
                 && buffer.suboffsets().is_none()
                 && buffer.len_bytes() >= expected_len
             {
-                if buffer.readonly() {
-                    return Ok(ResolvedFrame::ReadonlyBuffer {
-                        ptr: buffer.buf_ptr() as usize,
-                        _lease: BufferLease::U8(buffer),
-                        len: expected_len,
-                        width,
-                        height,
-                        mode,
-                        depth,
-                    });
+                if buffer.readonly() && buffer_exporter(&data)?.cast_exact::<PyBytes>().is_ok() {
+                    return Ok(ResolvedFrame::ImmutableBuffer { lease: buffer, len: expected_len, width, height, mode, depth });
                 }
-                copy_strided_slice(&data, buffer.buf_ptr() as usize, expected_len, scratch);
+                copy_contiguous_slice(&data, buffer.buf_ptr() as usize, expected_len, scratch)?;
                 return Ok(ResolvedFrame::Scratch { len: expected_len, width, height, mode, depth });
             }
             let native = item.getattr("_native")?.cast_into::<Image>()?;
@@ -299,18 +278,10 @@ fn resolve_item(
         && let Some((height, width, mode, frame_bytes)) =
             frame_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), true, 1)
     {
-        if buffer.readonly() {
-            return Ok(ResolvedFrame::ReadonlyBuffer {
-                ptr: buffer.buf_ptr() as usize,
-                _lease: BufferLease::U8(buffer),
-                len: frame_bytes,
-                width,
-                height,
-                mode,
-                depth: 8,
-            });
+        if buffer.readonly() && buffer_exporter(item)?.cast_exact::<PyBytes>().is_ok() {
+            return Ok(ResolvedFrame::ImmutableBuffer { lease: buffer, len: frame_bytes, width, height, mode, depth: 8 });
         }
-        copy_strided_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch);
+        copy_contiguous_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch)?;
         return Ok(ResolvedFrame::Scratch { len: frame_bytes, width, height, mode, depth: 8 });
     }
 
@@ -320,18 +291,7 @@ fn resolve_item(
         && let Some((height, width, mode, frame_bytes)) =
             frame_layout(buffer.shape(), buffer.is_c_contiguous(), buffer.suboffsets().is_some(), false, 2)
     {
-        if buffer.readonly() {
-            return Ok(ResolvedFrame::ReadonlyBuffer {
-                ptr: buffer.buf_ptr() as usize,
-                _lease: BufferLease::U16(buffer),
-                len: frame_bytes,
-                width,
-                height,
-                mode,
-                depth: 16,
-            });
-        }
-        copy_strided_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch);
+        copy_contiguous_slice(item, buffer.buf_ptr() as usize, frame_bytes, scratch)?;
         return Ok(ResolvedFrame::Scratch { len: frame_bytes, width, height, mode, depth: 16 });
     }
 
@@ -406,9 +366,9 @@ fn pack_resolved<E: FrameEncoder>(
             };
             py.detach(|| E::pack(frame_pixels, buffer, format))
         }
-        ResolvedFrame::ReadonlyBuffer { _lease: _, ptr, len, mode, depth, .. } => {
-            // SAFETY: The readonly PyBuffer owner stays alive in `resolved` across `py.detach`.
-            let pixels = unsafe { slice::from_raw_parts(*ptr as *const u8, *len) };
+        ResolvedFrame::ImmutableBuffer { lease, len, mode, depth, .. } => {
+            // SAFETY: The lease keeps an immutable bytes export alive across `py.detach`.
+            let pixels = unsafe { slice::from_raw_parts(lease.buf_ptr().cast::<u8>(), *len) };
             let frame_pixels = buffer_frame_pixels(pixels, *mode, *depth, format);
             py.detach(|| E::pack(frame_pixels, buffer, format))
         }
@@ -452,12 +412,24 @@ pub fn encode_frames<E: FrameEncoder>(
     let progress = Progress::new(py, progress)?;
     progress.checkpoint()?;
 
+    let video_type =
+        VIDEO_TYPE.get_or_try_init(py, || Ok::<_, PyErr>(py.import("blanket.Video")?.getattr("Video")?.cast_into::<PyType>()?.unbind()))?;
+    let video_frames;
+    let frames = if frames.is_instance(video_type.bind(py))? {
+        video_frames = frames.call_method0("_encoding_source")?;
+        &video_frames
+    } else {
+        frames
+    };
     let mut scratch = Vec::new();
     let mut source = FrameSource::new(py, frames)?;
-    let first = source
-        .next_frame(py, &mut scratch)
-        .map_err(|err| frame_type_error(0, err, py))?
-        .ok_or_else(|| PyValueError::new_err("at least one video frame is required"))?;
+    let first = source.next_frame(py, &mut scratch).map_err(|err| frame_type_error(0, err, py))?.ok_or_else(|| {
+        if matches!(source, FrameSource::Video(_)) {
+            PyOSError::new_err("video contains no frames")
+        } else {
+            PyValueError::new_err("at least one video frame is required")
+        }
+    })?;
     let (width, height) = first.size();
 
     let result = std::thread::scope(|scope| -> PyResult<EncodedVideo> {
@@ -497,13 +469,12 @@ pub fn encode_frames<E: FrameEncoder>(
 
         let valid_dims =
             u16::try_from(width).ok().zip(u16::try_from(height).ok()).filter(|&(w, h)| w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2));
-        let (active_buf, mut free_buf) = if let Some((w, h)) = valid_dims {
+        let (active_buf, w, h) = if let Some((w, h)) = valid_dims {
             let mut buf_a = E::alloc_buffer(w, h, format)?;
-            let buf_b = E::alloc_buffer(w, h, format)?;
             let pack_res = pack_resolved::<E>(py, &first, &scratch, format, &mut buf_a);
             py.detach(|| rx_init.recv()).map_err(|_| PyValueError::new_err("encoder thread exited"))??;
             pack_res?;
-            (buf_a, buf_b)
+            (buf_a, w, h)
         } else {
             py.detach(|| rx_init.recv()).map_err(|_| PyValueError::new_err("encoder thread exited"))??;
             let w = u16::try_from(width).map_err(|_| PyValueError::new_err(format!("video dimensions are too large: {width}x{height}")))?;
@@ -518,6 +489,7 @@ pub fn encode_frames<E: FrameEncoder>(
         progress.checkpoint()?;
 
         let mut index = 1_usize;
+        let mut free_buf = None;
         while let Some(frame) = source.next_frame(py, &mut scratch).map_err(|err| frame_type_error(index, err, py))? {
             if frame.size() != (width, height) {
                 return Err(PyValueError::new_err(format!(
@@ -526,12 +498,16 @@ pub fn encode_frames<E: FrameEncoder>(
                     frame.size().1
                 )));
             }
-            pack_resolved::<E>(py, &frame, &scratch, format, &mut free_buf)?;
+            let mut buffer = match free_buf.take() {
+                Some(buffer) => buffer,
+                None => E::alloc_buffer(w, h, format)?,
+            };
+            pack_resolved::<E>(py, &frame, &scratch, format, &mut buffer)?;
             drop(frame);
             let (res, returned) = py.detach(|| rx_done.recv()).map_err(|_| PyValueError::new_err("encoder thread exited"))?;
             res?;
-            let to_send = std::mem::replace(&mut free_buf, returned);
-            tx_work.send(Some((to_send, index as i64))).map_err(|_| PyValueError::new_err("encoder thread exited"))?;
+            free_buf = Some(returned);
+            tx_work.send(Some((buffer, index as i64))).map_err(|_| PyValueError::new_err("encoder thread exited"))?;
             progress.checkpoint()?;
             index += 1;
         }
@@ -596,93 +572,44 @@ impl Yuv420<u8> {
 
     /// Pack a supported raster directly into 8-bit planar 4:2:0 storage.
     pub fn pack_frame(&mut self, frame: FramePixels<'_>) -> PyResult<()> {
-        match frame {
-            FramePixels::Ycbcr8(pixels) => self.pack(pixels),
-            FramePixels::Rgb8(pixels) => self.pack_rgb8::<3>(pixels),
-            FramePixels::Rgba8(pixels) => self.pack_rgb8::<4>(pixels),
-            FramePixels::Gray8(pixels) => self.pack_gray8(pixels),
-            FramePixels::La8(pixels) => self.pack_la8(pixels),
-            FramePixels::Integer16(pixels) => self.pack_integer16(pixels),
-            FramePixels::Gray16 { pixels, depth } => self.pack_gray16(pixels, depth),
-            FramePixels::La16 { pixels, depth } => self.pack_la16(pixels, depth),
-            FramePixels::Rgb16 { pixels, depth } => self.pack_rgb16::<3>(pixels, depth),
-            FramePixels::Rgba16 { pixels, depth } => self.pack_rgb16::<4>(pixels, depth),
-        }
+        self.pack_8bit_frame(frame)
     }
 
     /// Copy luma and average chroma over each 2x2 block.
     pub fn pack(&mut self, pixels: &[u8]) -> PyResult<()> {
-        if pixels.len() != self.luma_len * 3 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
+        self.pack_8bit_frame(FramePixels::Ycbcr8(pixels))
+    }
+}
+
+impl Yuv420<i16> {
+    /// Pack 8-bit 4:2:0 values in the upper eight bits of 10-bit samples.
+    pub fn pack_shifted_8bit_frame(&mut self, frame: FramePixels<'_>) -> PyResult<()> {
+        self.pack_8bit_frame(frame)
+    }
+}
+
+impl<T: Copy + Default> Yuv420<T> {
+    fn pack_8bit_frame(&mut self, frame: FramePixels<'_>) -> PyResult<()>
+    where T: pack::Packed8 {
+        fn validate(pixels: &[u8], expected: usize) -> PyResult<&[u8]> {
+            if pixels.len() == expected { Ok(pixels) } else { Err(PyValueError::new_err("wrong number of pixels for video frame")) }
         }
+
         let width = self.width;
+        let len = self.luma_len;
         let [y, cb, cr] = self.planes_mut();
-        pack::pack_ycbcr8(pixels, width, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_gray8(&mut self, pixels: &[u8]) -> PyResult<()> {
-        if pixels.len() != self.luma_len {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
+        match frame {
+            FramePixels::Ycbcr8(pixels) => pack::pack_ycbcr8(validate(pixels, len * 3)?, width, y, cb, cr),
+            FramePixels::Rgb8(pixels) => pack::pack_rgb8::<3, T>(validate(pixels, len * 3)?, width, y, cb, cr),
+            FramePixels::Rgba8(pixels) => pack::pack_rgb8::<4, T>(validate(pixels, len * 4)?, width, y, cb, cr),
+            FramePixels::Gray8(pixels) => pack::pack_gray8(validate(pixels, len)?, y, cb, cr),
+            FramePixels::La8(pixels) => pack::pack_la8(validate(pixels, len * 2)?, y, cb, cr),
+            FramePixels::Integer16(pixels) => pack::pack_integer16_to_8(validate(pixels, len * 2)?, y, cb, cr),
+            FramePixels::Gray16 { pixels, depth } => pack::pack_gray16_to_8(validate(pixels, len * 2)?, depth, y, cb, cr),
+            FramePixels::La16 { pixels, depth } => pack::pack_la16_to_8(validate(pixels, len * 4)?, depth, y, cb, cr),
+            FramePixels::Rgb16 { pixels, depth } => pack::pack_rgb16_to_8::<3, T>(validate(pixels, len * 6)?, width, depth, y, cb, cr),
+            FramePixels::Rgba16 { pixels, depth } => pack::pack_rgb16_to_8::<4, T>(validate(pixels, len * 8)?, width, depth, y, cb, cr),
         }
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_gray8(pixels, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_la8(&mut self, pixels: &[u8]) -> PyResult<()> {
-        if pixels.len() != self.luma_len * 2 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_la8(pixels, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_integer16(&mut self, pixels: &[u8]) -> PyResult<()> {
-        if pixels.len() != self.luma_len * 2 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_integer16_to_8(pixels, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_gray16(&mut self, pixels: &[u8], source_depth: u8) -> PyResult<()> {
-        if pixels.len() != self.luma_len * 2 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_gray16_to_8(pixels, source_depth, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_la16(&mut self, pixels: &[u8], source_depth: u8) -> PyResult<()> {
-        if pixels.len() != self.luma_len * 4 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_la16_to_8(pixels, source_depth, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_rgb8<const CHANNELS: usize>(&mut self, pixels: &[u8]) -> PyResult<()> {
-        if pixels.len() != self.luma_len * CHANNELS {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let width = self.width;
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_rgb8::<CHANNELS>(pixels, width, y, cb, cr);
-        Ok(())
-    }
-
-    fn pack_rgb16<const CHANNELS: usize>(&mut self, pixels: &[u8], source_depth: u8) -> PyResult<()> {
-        if pixels.len() != self.luma_len * CHANNELS * 2 {
-            return Err(PyValueError::new_err("wrong number of pixels for video frame"));
-        }
-        let width = self.width;
-        let [y, cb, cr] = self.planes_mut();
-        pack::pack_rgb16_to_8::<CHANNELS>(pixels, width, source_depth, y, cb, cr);
         Ok(())
     }
 }

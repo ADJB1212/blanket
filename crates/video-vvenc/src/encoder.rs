@@ -1,8 +1,6 @@
 use std::ffi::CStr;
 use std::path::PathBuf;
 use std::ptr::{NonNull, null_mut};
-use std::simd::Simd;
-use std::simd::num::SimdUint;
 
 use blanket_video::{DecoderConfig, EncodedVideo, FrameEncoder, FrameFormat, FramePixels, FrameRate, Mp4Writer, Progress, VideoSample, Yuv420};
 use pyo3::exceptions::{PyMemoryError, PyOSError, PyValueError};
@@ -32,11 +30,6 @@ impl Drop for Handle {
         // SAFETY: The handle is uniquely owned and has not been closed.
         unsafe { ffi::vvenc_encoder_close(self.0.as_ptr()) };
     }
-}
-
-pub(super) struct FrameBuffer {
-    planes: Yuv420,
-    samples: Vec<i16>,
 }
 
 pub(super) struct Encoder {
@@ -139,33 +132,20 @@ impl Encoder {
 }
 
 impl FrameEncoder for Encoder {
-    type FrameBuffer = FrameBuffer;
+    type FrameBuffer = Yuv420<i16>;
 
     fn alloc_buffer(width: u16, height: u16, _format: FrameFormat) -> PyResult<Self::FrameBuffer> {
-        let planes = Yuv420::new(width, height)?;
-        let samples = vec![0; usize::from(width) * usize::from(height) * 3 / 2];
-        Ok(FrameBuffer { planes, samples })
+        Yuv420::new(width, height)
     }
 
     fn pack(frame: FramePixels<'_>, buffer: &mut Self::FrameBuffer, _format: FrameFormat) -> PyResult<()> {
-        buffer.planes.pack_frame(frame)?;
-        let (src_chunks, src_tail) = buffer.planes.as_mut_bytes().as_chunks::<64>();
-        let (dst_chunks, dst_tail) = buffer.samples.as_chunks_mut::<64>();
-        let shift = Simd::<i16, 64>::splat(2);
-        for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
-            *dst = (Simd::<u8, 64>::from_array(*src).cast::<i16>() << shift).to_array();
-        }
-        for (dst, src) in dst_tail.iter_mut().zip(src_tail.iter()) {
-            *dst = i16::from(*src) << 2;
-        }
-        Ok(())
+        buffer.pack_shifted_8bit_frame(frame)
     }
 
     fn push_packed(&mut self, buffer: &mut Self::FrameBuffer, pts: i64) -> PyResult<()> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
-        let (y, chroma) = buffer.samples.split_at_mut((width * height) as usize);
-        let (cb, cr) = chroma.split_at_mut(chroma.len() / 2);
+        let [y, cb, cr] = buffer.planes_mut();
         let plane = |samples: &mut [i16], width, height| ffi::vvencYUVPlane { ptr: samples.as_mut_ptr(), width, height, stride: width };
         let mut picture = ffi::vvencYUVBuffer {
             planes: [plane(y, width, height), plane(cb, width / 2, height / 2), plane(cr, width / 2, height / 2)],

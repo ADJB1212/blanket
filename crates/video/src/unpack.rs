@@ -1,12 +1,13 @@
-use std::simd::Simd;
+use std::mem::MaybeUninit;
 use std::simd::cmp::SimdOrd;
 use std::simd::num::{SimdInt, SimdUint};
+use std::simd::{Simd, ToBytes, simd_swizzle};
 
 use blanket_codec_common::{CodecErrorKind, validate_dimensions};
 use blanket_core::{Image, PixelMode};
-use blanket_kernels::parallel::{MIN_PARALLEL_BYTES, should_parallel};
+use blanket_kernels::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_kernels::pixels::interleave_rgb;
 use pyo3::prelude::*;
-use rayon::prelude::*;
 
 /// Chroma sampling layout of a decoded YCbCr/monochrome frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,14 +95,27 @@ pub fn yuv_to_rgb_image(frame: &YuvFrame<'_>) -> PyResult<Image> {
         validate_plane(frame.planes[2], frame.strides[2], cw, ch, sample_bytes)?;
     }
 
+    let channels = sample_bytes * 3;
+    let mut rgb = blanket_core::buffers::reserved_buffer((width, height), channels)?;
+    let len = w * h * channels;
+    let output = &mut rgb.spare_capacity_mut()[..len];
+    let identity = frame.chroma == ChromaFormat::Yuv444 && frame.matrix == ColorMatrix::Identity;
+    let subsampled = matches!(frame.chroma, ChromaFormat::Yuv420 | ChromaFormat::Yuv422);
+    if frame.bit_depth == 8 {
+        let coeffs = CoeffsI32::new(frame.matrix, frame.full_range);
+        let convert = if subsampled { convert_8::<true> } else { convert_8::<false> };
+        process_rows(frame, output, sample_bytes, |rows, dst| convert(coeffs, identity, rows, dst));
+    } else {
+        let coeffs = CoeffsI64::new(frame.matrix, frame.full_range, frame.bit_depth);
+        let convert = if subsampled { convert_wide::<true> } else { convert_wide::<false> };
+        process_rows(frame, output, sample_bytes, |rows, dst| convert(coeffs, identity, rows, dst));
+    }
+    // SAFETY: Conversion writes all three channels of every pixel, including row tails.
+    unsafe { rgb.set_len(len) };
     let format = Some("MP4".into());
     if frame.bit_depth == 8 {
-        let mut rgb = blanket_core::buffers::buffer((width, height), 3)?;
-        convert_8(frame, &mut rgb);
         Image::from_pixels(width, height, PixelMode::Rgb, rgb, format)
     } else {
-        let mut rgb = blanket_core::buffers::buffer((width, height), 6)?;
-        convert_wide(frame, &mut rgb);
         Image::from_sample_bytes(width, height, PixelMode::Rgb, rgb, 16, format)
     }
 }
@@ -218,220 +232,167 @@ impl CoeffsI64 {
     }
 }
 
-fn convert_8(frame: &YuvFrame<'_>, rgb: &mut [u8]) {
-    let w = frame.width as usize;
-    let h = frame.height as usize;
-    let row_bytes = w * 3;
-    let y_plane = frame.planes[0];
-    let cb_plane = frame.planes[1];
-    let cr_plane = frame.planes[2];
-    let [y_stride, cb_stride, cr_stride] = frame.strides;
-    let coeffs = CoeffsI32::new(frame.matrix, frame.full_range);
-
-    let process_row = |row_idx: usize, dst: &mut [u8]| {
-        let y_row = &y_plane[row_idx * y_stride..row_idx * y_stride + w];
-        match frame.chroma {
-            ChromaFormat::Mono => {
-                for (&y, out) in y_row.iter().zip(dst.as_chunks_mut::<3>().0) {
-                    let v = ((coeffs.cy * (i32::from(y) - coeffs.y_offset) + CoeffsI32::HALF) >> CoeffsI32::SHIFT).clamp(0, 255) as u8;
-                    *out = [v, v, v];
-                }
-            }
-            ChromaFormat::Yuv444 if frame.matrix == ColorMatrix::Identity => {
-                let b_row = &cb_plane[row_idx * cb_stride..row_idx * cb_stride + w];
-                let r_row = &cr_plane[row_idx * cr_stride..row_idx * cr_stride + w];
-                for (((&g, &b), &r), out) in y_row.iter().zip(b_row).zip(r_row).zip(dst.as_chunks_mut::<3>().0) {
-                    let scale = |v: u8| {
-                        if frame.full_range {
-                            v
-                        } else {
-                            ((coeffs.cy * (i32::from(v) - coeffs.y_offset) + CoeffsI32::HALF) >> CoeffsI32::SHIFT).clamp(0, 255) as u8
-                        }
-                    };
-                    *out = [scale(r), scale(g), scale(b)];
-                }
-            }
-            ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => {
-                let c_row = if frame.chroma == ChromaFormat::Yuv420 { row_idx / 2 } else { row_idx };
-                let cw = w.div_ceil(2);
-                let cb_row = &cb_plane[c_row * cb_stride..c_row * cb_stride + cw];
-                let cr_row = &cr_plane[c_row * cr_stride..c_row * cr_stride + cw];
-                convert_420_row_8(&coeffs, y_row, cb_row, cr_row, dst);
-            }
-            ChromaFormat::Yuv444 => {
-                let cb_row = &cb_plane[row_idx * cb_stride..row_idx * cb_stride + w];
-                let cr_row = &cr_plane[row_idx * cr_stride..row_idx * cr_stride + w];
-                convert_444_row_8(&coeffs, y_row, cb_row, cr_row, dst);
-            }
-        }
+fn process_rows(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], sample_bytes: usize, convert: impl Fn([&[u8]; 3], &mut [MaybeUninit<u8>]) + Sync) {
+    const ROWS_PER_BAND: usize = 16;
+    let width = frame.width as usize;
+    let row_bytes = width * 3 * sample_bytes;
+    let chroma_width = match frame.chroma {
+        ChromaFormat::Mono => 0,
+        ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => width.div_ceil(2),
+        ChromaFormat::Yuv444 => width,
     };
-
-    if should_parallel(rgb.len(), row_bytes * 16, MIN_PARALLEL_BYTES) {
-        rgb.par_chunks_exact_mut(row_bytes).enumerate().for_each(|(row_idx, dst)| process_row(row_idx, dst));
-    } else {
-        for (row_idx, dst) in rgb.chunks_exact_mut(row_bytes).enumerate().take(h) {
-            process_row(row_idx, dst);
+    let row = |plane: usize, index: usize, samples: usize| {
+        let start = index * frame.strides[plane];
+        &frame.planes[plane][start..start + samples * sample_bytes]
+    };
+    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
+        for (index, dst) in dst.chunks_exact_mut(row_bytes).enumerate() {
+            let y = band * ROWS_PER_BAND + index;
+            let c = if frame.chroma == ChromaFormat::Yuv420 { y / 2 } else { y };
+            let [cb, cr] = if chroma_width == 0 { [&[][..]; 2] } else { [row(1, c, chroma_width), row(2, c, chroma_width)] };
+            convert([row(0, y, width), cb, cr], dst);
         }
+    });
+}
+
+type Lanes = Simd<i32, 16>;
+
+#[inline(always)]
+fn duplicate<T: std::simd::SimdElement>(values: Simd<T, 8>) -> Simd<T, 16> {
+    simd_swizzle!(values, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7])
+}
+
+fn convert_8<const SUBSAMPLED: bool>(coeffs: CoeffsI32, identity: bool, [y, cb, cr]: [&[u8]; 3], dst: &mut [MaybeUninit<u8>]) {
+    let scale = |v| Lanes::splat(coeffs.cy) * (v - Lanes::splat(coeffs.y_offset)) + Lanes::splat(CoeffsI32::HALF);
+    let narrow = |v: Lanes| (v >> CoeffsI32::SHIFT as i32).simd_clamp(Lanes::splat(0), Lanes::splat(255)).cast::<u8>();
+    let load_chroma = |plane: &[u8], x| {
+        if SUBSAMPLED { duplicate(Simd::<u8, 8>::from_slice(&plane[x / 2..])).cast() } else { Simd::<u8, 16>::from_slice(&plane[x..]).cast() }
+    };
+    let (blocks, tail) = dst.as_chunks_mut::<48>();
+    let done = blocks.len() * 16;
+    for (i, out) in blocks.iter_mut().enumerate() {
+        let x = i * 16;
+        let yy = scale(Simd::<u8, 16>::from_slice(&y[x..]).cast());
+        let rgb = if cb.is_empty() {
+            [narrow(yy); 3]
+        } else {
+            let u = load_chroma(cb, x);
+            let v = load_chroma(cr, x);
+            if identity {
+                [narrow(scale(v)), narrow(yy), narrow(scale(u))]
+            } else {
+                let u = u - Lanes::splat(coeffs.c_offset);
+                let v = v - Lanes::splat(coeffs.c_offset);
+                [
+                    narrow(yy + Lanes::splat(coeffs.cr_r) * v),
+                    narrow(yy + Lanes::splat(coeffs.cb_g) * u + Lanes::splat(coeffs.cr_g) * v),
+                    narrow(yy + Lanes::splat(coeffs.cb_b) * u),
+                ]
+            }
+        };
+        for (dst, samples) in out.as_chunks_mut::<16>().0.iter_mut().zip(interleave_rgb(rgb)) {
+            dst.write_copy_of_slice(&samples.to_array());
+        }
+    }
+    let single = |v| ((coeffs.cy * (i32::from(v) - coeffs.y_offset) + CoeffsI32::HALF) >> CoeffsI32::SHIFT).clamp(0, 255) as u8;
+    for (x, (&y, out)) in y[done..].iter().zip(tail.as_chunks_mut::<3>().0).enumerate() {
+        let cx = (done + x) >> usize::from(SUBSAMPLED);
+        let rgb = if cb.is_empty() {
+            [single(y); 3]
+        } else if identity {
+            [single(cr[cx]), single(y), single(cb[cx])]
+        } else {
+            coeffs.rgb(i32::from(y), i32::from(cb[cx]), i32::from(cr[cx]))
+        };
+        out.write_copy_of_slice(&rgb);
     }
 }
 
-fn convert_420_row_8(coeffs: &CoeffsI32, y_row: &[u8], cb_row: &[u8], cr_row: &[u8], dst: &mut [u8]) {
-    let pairs = y_row.len() / 2;
-    let simd_pairs = pairs / 8;
-    let cy = Simd::<i32, 16>::splat(coeffs.cy);
-    let y_off = Simd::<i32, 16>::splat(coeffs.y_offset);
-    let c_off = Simd::<i32, 16>::splat(coeffs.c_offset);
-    let half = Simd::<i32, 16>::splat(CoeffsI32::HALF);
-    let cr_r = Simd::<i32, 16>::splat(coeffs.cr_r);
-    let cb_g = Simd::<i32, 16>::splat(coeffs.cb_g);
-    let cr_g = Simd::<i32, 16>::splat(coeffs.cr_g);
-    let cb_b = Simd::<i32, 16>::splat(coeffs.cb_b);
-    let zero = Simd::<i32, 16>::splat(0);
-    let max = Simd::<i32, 16>::splat(255);
-    let shift = Simd::<i32, 16>::splat(CoeffsI32::SHIFT as i32);
+// Split the fixed-point weights so the products fit in i32 SIMD lanes.
+// Even a 16-bit luma and both centered chroma samples contribute at most
+// (65535 + 32768 + 32768) * (2^14 - 1) to the low accumulator.
+const WEIGHT_SPLIT: u32 = 14;
 
-    let (y_chunks, _) = y_row.as_chunks::<16>();
-    let (cb_chunks, _) = cb_row.as_chunks::<8>();
-    let (cr_chunks, _) = cr_row.as_chunks::<8>();
-    let (dst_chunks, _) = dst.as_chunks_mut::<48>();
+#[derive(Clone, Copy)]
+struct WideWeight {
+    hi: Lanes,
+    lo: Lanes,
+}
 
-    for (((y_chunk, cb_chunk), cr_chunk), out_chunk) in y_chunks.iter().zip(cb_chunks).zip(cr_chunks).zip(dst_chunks).take(simd_pairs) {
-        let yv = Simd::<u8, 16>::from_array(*y_chunk).cast::<i32>();
-        let cb8 = Simd::<u8, 8>::from_array(*cb_chunk);
-        let cr8 = Simd::<u8, 8>::from_array(*cr_chunk);
-        let cbv = std::simd::simd_swizzle!(cb8, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]).cast::<i32>() - c_off;
-        let crv = std::simd::simd_swizzle!(cr8, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]).cast::<i32>() - c_off;
-
-        let yy = cy * (yv - y_off) + half;
-        let r = ((yy + cr_r * crv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        let g = ((yy + cb_g * cbv + cr_g * crv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        let b = ((yy + cb_b * cbv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        for (i, out) in out_chunk.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-            *out = [r[i], g[i], b[i]];
-        }
+impl WideWeight {
+    fn new(weight: i64) -> Self {
+        Self { hi: Lanes::splat((weight >> WEIGHT_SPLIT) as i32), lo: Lanes::splat((weight & ((1 << WEIGHT_SPLIT) - 1)) as i32) }
     }
 
-    let done = simd_pairs * 16;
-    for (x, (&y, out)) in y_row[done..].iter().zip(dst[done * 3..].as_chunks_mut::<3>().0).enumerate() {
-        let cx = (done + x) / 2;
-        *out = coeffs.rgb(i32::from(y), i32::from(cb_row[cx]), i32::from(cr_row[cx]));
+    #[inline(always)]
+    fn mul(self, samples: Lanes) -> Self {
+        Self { hi: self.hi * samples, lo: self.lo * samples }
+    }
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self { hi: self.hi + rhs.hi, lo: self.lo + rhs.lo }
+    }
+
+    #[inline(always)]
+    fn rounded(self) -> Simd<u16, 16> {
+        let hi = self.hi + (self.lo >> WEIGHT_SPLIT as i32) + Lanes::splat((CoeffsI64::HALF >> WEIGHT_SPLIT) as i32);
+        (hi >> (CoeffsI64::SHIFT - WEIGHT_SPLIT) as i32).simd_clamp(Lanes::splat(0), Lanes::splat(65535)).cast()
     }
 }
 
-fn convert_444_row_8(coeffs: &CoeffsI32, y_row: &[u8], cb_row: &[u8], cr_row: &[u8], dst: &mut [u8]) {
-    let simd_chunks = y_row.len() / 16;
-    let cy = Simd::<i32, 16>::splat(coeffs.cy);
-    let y_off = Simd::<i32, 16>::splat(coeffs.y_offset);
-    let c_off = Simd::<i32, 16>::splat(coeffs.c_offset);
-    let half = Simd::<i32, 16>::splat(CoeffsI32::HALF);
-    let cr_r = Simd::<i32, 16>::splat(coeffs.cr_r);
-    let cb_g = Simd::<i32, 16>::splat(coeffs.cb_g);
-    let cr_g = Simd::<i32, 16>::splat(coeffs.cr_g);
-    let cb_b = Simd::<i32, 16>::splat(coeffs.cb_b);
-    let zero = Simd::<i32, 16>::splat(0);
-    let max = Simd::<i32, 16>::splat(255);
-    let shift = Simd::<i32, 16>::splat(CoeffsI32::SHIFT as i32);
-
-    for (((y_chunk, cb_chunk), cr_chunk), out_chunk) in y_row
-        .as_chunks::<16>()
-        .0
-        .iter()
-        .zip(cb_row.as_chunks::<16>().0)
-        .zip(cr_row.as_chunks::<16>().0)
-        .zip(dst.as_chunks_mut::<48>().0)
-        .take(simd_chunks)
-    {
-        let yv = Simd::<u8, 16>::from_array(*y_chunk).cast::<i32>();
-        let cbv = Simd::<u8, 16>::from_array(*cb_chunk).cast::<i32>() - c_off;
-        let crv = Simd::<u8, 16>::from_array(*cr_chunk).cast::<i32>() - c_off;
-        let yy = cy * (yv - y_off) + half;
-        let r = ((yy + cr_r * crv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        let g = ((yy + cb_g * cbv + cr_g * crv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        let b = ((yy + cb_b * cbv) >> shift).simd_clamp(zero, max).cast::<u8>().to_array();
-        for (i, out) in out_chunk.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-            *out = [r[i], g[i], b[i]];
+fn convert_wide<const SUBSAMPLED: bool>(coeffs: CoeffsI64, identity: bool, [y, cb, cr]: [&[u8]; 3], dst: &mut [MaybeUninit<u8>]) {
+    let cy = WideWeight::new(coeffs.cy);
+    let cr_r = WideWeight::new(coeffs.cr_r);
+    let cb_g = WideWeight::new(coeffs.cb_g);
+    let cr_g = WideWeight::new(coeffs.cr_g);
+    let cb_b = WideWeight::new(coeffs.cb_b);
+    let max = Lanes::splat(coeffs.max_in as i32);
+    let scale = |v: Lanes| cy.mul(v.simd_min(max) - Lanes::splat(coeffs.y_offset as i32));
+    let center = |v: Lanes| v.simd_min(max) - Lanes::splat(coeffs.c_offset as i32);
+    let load = |plane: &[u8], x| Simd::<u16, 16>::from_ne_bytes(Simd::<u8, 32>::from_slice(&plane[x * 2..])).cast::<i32>();
+    let load_chroma = |plane: &[u8], x| {
+        if SUBSAMPLED { duplicate(Simd::<u16, 8>::from_ne_bytes(Simd::<u8, 16>::from_slice(&plane[x..]))).cast() } else { load(plane, x) }
+    };
+    let (blocks, tail) = dst.as_chunks_mut::<96>();
+    let done = blocks.len() * 16;
+    for (i, out) in blocks.iter_mut().enumerate() {
+        let x = i * 16;
+        let yy = scale(load(y, x));
+        let rgb = if cb.is_empty() {
+            [yy.rounded(); 3]
+        } else {
+            let u = load_chroma(cb, x);
+            let v = load_chroma(cr, x);
+            if identity {
+                [scale(v).rounded(), yy.rounded(), scale(u).rounded()]
+            } else {
+                let (u, v) = (center(u), center(v));
+                [yy.add(cr_r.mul(v)).rounded(), yy.add(cb_g.mul(u)).add(cr_g.mul(v)).rounded(), yy.add(cb_b.mul(u)).rounded()]
+            }
+        };
+        for (dst, samples) in out.as_chunks_mut::<32>().0.iter_mut().zip(interleave_rgb(rgb)) {
+            dst.write_copy_of_slice(&samples.to_le_bytes().to_array());
         }
     }
-
-    let done = simd_chunks * 16;
-    for (((&y, &cb), &cr), out) in y_row[done..].iter().zip(&cb_row[done..]).zip(&cr_row[done..]).zip(dst[done * 3..].as_chunks_mut::<3>().0) {
-        *out = coeffs.rgb(i32::from(y), i32::from(cb), i32::from(cr));
-    }
-}
-
-fn convert_wide(frame: &YuvFrame<'_>, rgb: &mut [u8]) {
-    let w = frame.width as usize;
-    let h = frame.height as usize;
-    let row_bytes = w * 6;
-    let y_plane = frame.planes[0];
-    let cb_plane = frame.planes[1];
-    let cr_plane = frame.planes[2];
-    let [y_stride, cb_stride, cr_stride] = frame.strides;
-    let coeffs = CoeffsI64::new(frame.matrix, frame.full_range, frame.bit_depth);
-
-    let read_u16 = |row: &[u8], idx: usize| -> u16 {
-        let base = idx * 2;
-        u16::from_ne_bytes([row[base], row[base + 1]])
+    let single = |v| {
+        let v = i64::from(v).min(coeffs.max_in);
+        ((coeffs.cy * (v - coeffs.y_offset) + CoeffsI64::HALF) >> CoeffsI64::SHIFT).clamp(0, 65535) as u16
     };
-
-    let process_row = |row_idx: usize, dst: &mut [u8]| {
-        let y_row = &y_plane[row_idx * y_stride..row_idx * y_stride + w * 2];
-        match frame.chroma {
-            ChromaFormat::Mono => {
-                for (x, out) in dst.as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                    let y = i64::from(read_u16(y_row, x)).min(coeffs.max_in);
-                    let v = ((coeffs.cy * (y - coeffs.y_offset) + CoeffsI64::HALF) >> CoeffsI64::SHIFT).clamp(0, 65535) as u16;
-                    let bytes = v.to_le_bytes();
-                    out[0..2].copy_from_slice(&bytes);
-                    out[2..4].copy_from_slice(&bytes);
-                    out[4..6].copy_from_slice(&bytes);
-                }
-            }
-            ChromaFormat::Yuv444 if frame.matrix == ColorMatrix::Identity => {
-                let b_row = &cb_plane[row_idx * cb_stride..row_idx * cb_stride + w * 2];
-                let r_row = &cr_plane[row_idx * cr_stride..row_idx * cr_stride + w * 2];
-                let scale = |sample: u16| -> [u8; 2] {
-                    let v = i64::from(sample).min(coeffs.max_in);
-                    let scaled = ((coeffs.cy * (v - coeffs.y_offset) + CoeffsI64::HALF) >> CoeffsI64::SHIFT).clamp(0, 65535) as u16;
-                    scaled.to_le_bytes()
-                };
-                for (x, out) in dst.as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                    out[0..2].copy_from_slice(&scale(read_u16(r_row, x)));
-                    out[2..4].copy_from_slice(&scale(read_u16(y_row, x)));
-                    out[4..6].copy_from_slice(&scale(read_u16(b_row, x)));
-                }
-            }
-            ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => {
-                let c_row = if frame.chroma == ChromaFormat::Yuv420 { row_idx / 2 } else { row_idx };
-                let cw = w.div_ceil(2);
-                let cb_row = &cb_plane[c_row * cb_stride..c_row * cb_stride + cw * 2];
-                let cr_row = &cr_plane[c_row * cr_stride..c_row * cr_stride + cw * 2];
-                for (x, out) in dst.as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                    let cx = x / 2;
-                    let [r, g, b] = coeffs.rgb(read_u16(y_row, x), read_u16(cb_row, cx), read_u16(cr_row, cx));
-                    out[0..2].copy_from_slice(&r.to_le_bytes());
-                    out[2..4].copy_from_slice(&g.to_le_bytes());
-                    out[4..6].copy_from_slice(&b.to_le_bytes());
-                }
-            }
-            ChromaFormat::Yuv444 => {
-                let cb_row = &cb_plane[row_idx * cb_stride..row_idx * cb_stride + w * 2];
-                let cr_row = &cr_plane[row_idx * cr_stride..row_idx * cr_stride + w * 2];
-                for (x, out) in dst.as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                    let [r, g, b] = coeffs.rgb(read_u16(y_row, x), read_u16(cb_row, x), read_u16(cr_row, x));
-                    out[0..2].copy_from_slice(&r.to_le_bytes());
-                    out[2..4].copy_from_slice(&g.to_le_bytes());
-                    out[4..6].copy_from_slice(&b.to_le_bytes());
-                }
-            }
-        }
-    };
-
-    if should_parallel(rgb.len(), row_bytes * 16, MIN_PARALLEL_BYTES) {
-        rgb.par_chunks_exact_mut(row_bytes).enumerate().for_each(|(row_idx, dst)| process_row(row_idx, dst));
-    } else {
-        for (row_idx, dst) in rgb.chunks_exact_mut(row_bytes).enumerate().take(h) {
-            process_row(row_idx, dst);
+    let read = |plane: &[u8], x| u16::from_ne_bytes(plane.as_chunks::<2>().0[x]);
+    for (x, out) in tail.as_chunks_mut::<6>().0.iter_mut().enumerate() {
+        let x = x + done;
+        let cx = x >> usize::from(SUBSAMPLED);
+        let y = read(y, x);
+        let rgb = if cb.is_empty() {
+            [single(y); 3]
+        } else if identity {
+            [single(read(cr, cx)), single(y), single(read(cb, cx))]
+        } else {
+            coeffs.rgb(y, read(cb, cx), read(cr, cx))
+        };
+        for (dst, sample) in out.as_chunks_mut::<2>().0.iter_mut().zip(rgb) {
+            dst.write_copy_of_slice(&sample.to_le_bytes());
         }
     }
 }
@@ -443,6 +404,107 @@ fn corrupt_error(message: &str) -> PyErr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planar_simd_matches_scalar_with_padding_and_odd_sizes() {
+        Python::initialize();
+        for depth in [8, 10, 12, 16] {
+            let bytes = if depth == 8 { 1 } else { 2 };
+            let max = (1_u32 << depth) - 1;
+            for width in [15_usize, 16, 17, 33, 139] {
+                for (chroma, matrix) in [
+                    (ChromaFormat::Mono, ColorMatrix::Bt601),
+                    (ChromaFormat::Yuv420, ColorMatrix::Bt709),
+                    (ChromaFormat::Yuv422, ColorMatrix::Bt2020),
+                    (ChromaFormat::Yuv444, ColorMatrix::Bt601),
+                    (ChromaFormat::Yuv444, ColorMatrix::Identity),
+                ] {
+                    let height = 5_usize;
+                    let sx = if matches!(chroma, ChromaFormat::Yuv420 | ChromaFormat::Yuv422) { 2 } else { 1 };
+                    let sy = if chroma == ChromaFormat::Yuv420 { 2 } else { 1 };
+                    let sizes = [(width, height), (width.div_ceil(sx), height.div_ceil(sy)), (width.div_ceil(sx), height.div_ceil(sy))];
+                    let strides = sizes.map(|(w, _)| w * bytes + 3);
+                    let planes = std::array::from_fn::<_, 3, _>(|plane| {
+                        let (w, h) = sizes[plane];
+                        let mut data = vec![0xdd; 1 + (h - 1) * strides[plane] + w * bytes];
+                        for y in 0..h {
+                            for x in 0..w {
+                                let v = match (x + y + plane) % 5 {
+                                    0 => 0,
+                                    1 => max,
+                                    2 if bytes == 2 => u32::from(u16::MAX),
+                                    _ => (x as u32 * 613 + y as u32 * 1091 + plane as u32 * 877) & max,
+                                };
+                                let offset = 1 + y * strides[plane] + x * bytes;
+                                if bytes == 1 {
+                                    data[offset] = v as u8;
+                                } else {
+                                    data[offset..offset + 2].copy_from_slice(&(v as u16).to_ne_bytes());
+                                }
+                            }
+                        }
+                        data
+                    });
+                    let sample = |plane: usize, x: usize, y: usize| {
+                        let offset = 1 + y * strides[plane] + x * bytes;
+                        if bytes == 1 {
+                            u16::from(planes[plane][offset])
+                        } else {
+                            u16::from_ne_bytes([planes[plane][offset], planes[plane][offset + 1]])
+                        }
+                    };
+                    for full_range in [false, true] {
+                        let image = yuv_to_rgb_image(&YuvFrame {
+                            width: width as u32,
+                            height: height as u32,
+                            bit_depth: depth,
+                            chroma,
+                            full_range,
+                            matrix,
+                            planes: [&planes[0][1..], &planes[1][1..], &planes[2][1..]],
+                            strides,
+                        })
+                        .unwrap();
+                        let data = image.raw_data().unwrap();
+                        for (i, out) in data.chunks_exact(bytes * 3).enumerate() {
+                            let (x, y) = (i % width, i / width);
+                            let luma = sample(0, x, y);
+                            let cb = sample(1, x / sx, y / sy);
+                            let cr = sample(2, x / sx, y / sy);
+                            let expected = if depth == 8 {
+                                let c = CoeffsI32::new(matrix, full_range);
+                                let gray = |v| ((c.cy * (i32::from(v) - c.y_offset) + CoeffsI32::HALF) >> CoeffsI32::SHIFT).clamp(0, 255) as u8;
+                                match chroma {
+                                    ChromaFormat::Mono => [gray(luma); 3],
+                                    _ if matrix == ColorMatrix::Identity => [gray(cr), gray(luma), gray(cb)],
+                                    _ => c.rgb(i32::from(luma), i32::from(cb), i32::from(cr)),
+                                }
+                                .map(u16::from)
+                            } else {
+                                let c = CoeffsI64::new(matrix, full_range, depth);
+                                let gray = |v| {
+                                    let v = i64::from(v).min(c.max_in);
+                                    ((c.cy * (v - c.y_offset) + CoeffsI64::HALF) >> CoeffsI64::SHIFT).clamp(0, 65535) as u16
+                                };
+                                match chroma {
+                                    ChromaFormat::Mono => [gray(luma); 3],
+                                    _ if matrix == ColorMatrix::Identity => [gray(cr), gray(luma), gray(cb)],
+                                    _ => c.rgb(luma, cb, cr),
+                                }
+                            };
+                            for (channel, value) in out.chunks_exact(bytes).zip(expected) {
+                                assert_eq!(
+                                    channel,
+                                    &value.to_le_bytes()[..bytes],
+                                    "{depth}-bit {chroma:?} {matrix:?} full={full_range} at ({x}, {y})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn unpack_8bit_420_matches_packed_bt601_and_handles_odd_widths() {

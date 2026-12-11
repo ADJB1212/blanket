@@ -880,8 +880,9 @@ fn store_rgb<T: std::simd::SimdElement>(output: &mut [T], values: [Simd<T, 16>; 
     }
 }
 
+/// Pack three channel vectors into consecutive blocks of interleaved RGB samples.
 #[inline]
-fn interleave_rgb<T: std::simd::SimdElement>(values: [Simd<T, 16>; 3]) -> [Simd<T, 16>; 3] {
+pub fn interleave_rgb<T: std::simd::SimdElement>(values: [Simd<T, 16>; 3]) -> [Simd<T, 16>; 3] {
     let [a, b, c] = values;
     let t = simd_swizzle!(a, b, [0, 16, 0, 1, 17, 0, 2, 18, 0, 3, 19, 0, 4, 20, 0, 5]);
     let first = simd_swizzle!(t, c, [0, 1, 16, 3, 4, 17, 6, 7, 18, 9, 10, 19, 12, 13, 20, 15]);
@@ -918,6 +919,10 @@ pub fn load_sample_bytes<const C: usize>(source: &[u8]) -> [Samples; C] {
     let mut result = [Samples::splat(0); C];
     match C {
         1 => result[0] = load_u16::<false>(source),
+        2 => {
+            let channels = load_u16::<false>(source).deinterleave(load_u16::<false>(&source[32..]));
+            result.copy_from_slice(&<[Samples; 2]>::from(channels));
+        }
         3 => result.copy_from_slice(&deinterleave_rgb(load_u16::<false>(source), load_u16::<false>(&source[32..]), load_u16::<false>(&source[64..]))),
         4 => {
             let (a, b) = load_u16::<false>(source).deinterleave(load_u16::<false>(&source[32..]));
@@ -926,7 +931,7 @@ pub fn load_sample_bytes<const C: usize>(source: &[u8]) -> [Samples; C] {
             let (g, alpha) = b.deinterleave(d);
             result.copy_from_slice(&[r, g, blue, alpha]);
         }
-        _ => unreachable!("sample channels must be 1, 3, or 4"),
+        _ => unreachable!("sample channels must be 1 through 4"),
     }
     result
 }

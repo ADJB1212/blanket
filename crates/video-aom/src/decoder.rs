@@ -24,7 +24,6 @@ pub(super) struct Av1Decoder {
     context: Context,
     iter: ffi::aom_codec_iter_t,
     pending_config: Vec<u8>,
-    scratch: Vec<u8>,
     color: Option<ColorInfo>,
 }
 
@@ -55,7 +54,7 @@ impl Av1Decoder {
             ))?;
         }
         let pending_config = track.config[4..].to_vec();
-        Ok(Box::new(Self { context, iter: null(), pending_config, scratch: Vec::new(), color: track.color }))
+        Ok(Box::new(Self { context, iter: null(), pending_config, color: track.color }))
     }
 }
 
@@ -64,18 +63,10 @@ impl CodecDecoder for Av1Decoder {
         if data.is_empty() {
             return Err(corrupt_error("empty AV1 video sample"));
         }
-        let sample = if !self.pending_config.is_empty() {
-            let has_seq_header = contains_sequence_header(data);
-            if has_seq_header {
-                self.pending_config.clear();
-                data
-            } else {
-                self.scratch.clear();
-                self.scratch.extend_from_slice(&self.pending_config);
-                self.scratch.extend_from_slice(data);
-                self.pending_config.clear();
-                &self.scratch
-            }
+        let mut config = std::mem::take(&mut self.pending_config);
+        let sample = if !config.is_empty() && !contains_sequence_header(data) {
+            config.extend_from_slice(data);
+            &config
         } else {
             data
         };

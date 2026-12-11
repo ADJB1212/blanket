@@ -7,11 +7,18 @@ mod mp4;
 mod pack;
 mod unpack;
 
+use std::borrow::Cow;
 use std::fs::File;
-use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
+#[cfg(not(unix))]
+use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(unix))]
+use std::sync::Mutex;
 
 use blanket_core::Image;
 pub use blanket_core::progress::Progress;
@@ -53,7 +60,13 @@ type DecodedVideoParts = (VideoSource, &'static str, Option<(u32, u64)>, Vec<Ima
 #[derive(Debug)]
 enum VideoData {
     Memory(Vec<u8>),
-    File { file: Mutex<File>, len: usize },
+    File {
+        #[cfg(unix)]
+        file: File,
+        #[cfg(not(unix))]
+        file: Mutex<File>,
+        len: usize,
+    },
 }
 
 impl VideoData {
@@ -64,7 +77,13 @@ impl VideoData {
             return Err(PyOSError::new_err("video input must be a regular file"));
         }
         let len = usize::try_from(metadata.len()).map_err(|_| PyOSError::new_err("MP4 is too large for this platform"))?;
-        Ok(Self::File { file: Mutex::new(file), len })
+        Ok(Self::from_file(file, len))
+    }
+
+    fn from_file(file: File, len: usize) -> Self {
+        #[cfg(not(unix))]
+        let file = Mutex::new(file);
+        Self::File { file, len }
     }
 
     fn len(&self) -> usize {
@@ -74,19 +93,42 @@ impl VideoData {
         }
     }
 
-    fn read_exact_at(&self, offset: u64, data: &mut [u8]) -> std::io::Result<()> {
+    fn slice(bytes: &[u8], offset: u64, len: usize) -> io::Result<&[u8]> {
+        usize::try_from(offset).ok().and_then(|start| bytes.get(start..)?.get(..len)).ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
+    }
+
+    fn read_range(&self, offset: u64, len: usize) -> io::Result<Cow<'_, [u8]>> {
+        match self {
+            Self::Memory(bytes) => Ok(Cow::Borrowed(Self::slice(bytes, offset, len)?)),
+            Self::File { .. } => {
+                let mut data = vec![0; len];
+                self.read_exact_at(offset, &mut data)?;
+                Ok(Cow::Owned(data))
+            }
+        }
+    }
+
+    fn read_exact_at(&self, offset: u64, data: &mut [u8]) -> io::Result<()> {
         match self {
             Self::Memory(bytes) => {
-                let mut input = Cursor::new(bytes);
-                input.set_position(offset);
-                input.read_exact(data)
+                data.copy_from_slice(Self::slice(bytes, offset, data.len())?);
+                Ok(())
             }
+            #[cfg(unix)]
+            Self::File { file, .. } => file.read_exact_at(data, offset),
+            #[cfg(not(unix))]
             Self::File { file, .. } => {
                 let mut file = file.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 file.seek(SeekFrom::Start(offset))?;
                 file.read_exact(data)
             }
         }
+    }
+}
+
+impl VideoSource {
+    fn decoder(&self) -> PyResult<Decoder> {
+        Decoder::new(Mp4Demuxer::new(Arc::clone(&self.0))?)
     }
 }
 
@@ -115,7 +157,7 @@ impl VideoSource {
     }
 
     fn decode_frames(&self, py: Python<'_>) -> PyResult<Vec<Image>> {
-        py.detach(|| Decoder::new(Mp4Demuxer::new(Arc::clone(&self.0))?)?.into_frames())
+        py.detach(|| self.decoder()?.into_frames())
     }
 
     /// The size of the complete MP4 in bytes.
@@ -131,14 +173,7 @@ impl VideoSource {
     fn tobytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         match self.0.as_ref() {
             VideoData::Memory(data) => Ok(PyBytes::new(py, data)),
-            VideoData::File { len, .. } => {
-                let data = py.detach(|| {
-                    let mut data = vec![0; *len];
-                    self.0.read_exact_at(0, &mut data)?;
-                    Ok::<_, PyErr>(data)
-                })?;
-                Ok(PyBytes::new(py, &data))
-            }
+            VideoData::File { len, .. } => PyBytes::new_with(py, *len, |data| py.detach(|| self.0.read_exact_at(0, data).map_err(PyErr::from))),
         }
     }
 
@@ -148,10 +183,23 @@ impl VideoSource {
         progress.checkpoint()?;
         if path.hasattr("write")? {
             let write_all = py.import("blanket._io")?.getattr("write_all")?;
-            self.write_chunks(&progress, |chunk| {
-                write_all.call1((path, PyBytes::new(py, chunk)))?;
-                Ok(())
-            })?;
+            match self.0.as_ref() {
+                VideoData::Memory(_) => self.write_chunks(&progress, |chunk| {
+                    write_all.call1((path, PyBytes::new(py, chunk)))?;
+                    Ok(())
+                })?,
+                VideoData::File { len, .. } => {
+                    for offset in (0..*len).step_by(WRITE_CHUNK_SIZE) {
+                        if offset > 0 {
+                            progress.checkpoint()?;
+                        }
+                        let chunk = PyBytes::new_with(py, (*len - offset).min(WRITE_CHUNK_SIZE), |chunk| {
+                            py.detach(|| self.0.read_exact_at(offset as u64, chunk).map_err(PyErr::from))
+                        })?;
+                        write_all.call1((path, chunk))?;
+                    }
+                }
+            }
             return Ok(());
         }
         let path = path.extract::<PathBuf>()?;

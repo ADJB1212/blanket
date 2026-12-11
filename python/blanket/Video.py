@@ -94,6 +94,12 @@ class Video:
                     self._frames = tuple(Image(frame) for frame in self._source.decode_frames())
         return self._frames
 
+    def _encoding_source(self) -> _VideoSource | tuple[Image, ...]:
+        if type(self) is not Video:
+            return self.frames
+        frames = self._frames
+        return self._source if frames is None else frames
+
     @property
     def codec(self) -> str:
         """Return the encoded codec, ``"hevc"``, ``"av1"``, or ``"vvc"``."""
@@ -268,8 +274,8 @@ def encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction = 30, crf: 
 
     Args:
         frames: A ``Video`` or a nonempty iterable of Blanket images or pixel
-            arrays in display order. A ``Video`` supplies its frames, and
-            the output uses the encoding options passed here. A stacked
+            arrays in display order. A ``Video`` supplies its cached frames
+            when available or decodes them as needed during encoding. A stacked
             pixel array has shape ``(frames, height, width)``
             or ``(frames, height, width, channels)``. Array frames use the
             layouts and sample types supported by ``Image.fromarray()``.
@@ -337,12 +343,11 @@ def _encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction, crf: int,
     if not all(1 <= term <= 0xFFFF_FFFF for term in rate):
         raise ValueError("fps must have a positive 32-bit numerator and denominator")
     total = _frame_total(frames, show_progress=show_progress)
-    source = _video_frames(frames) if isinstance(frames, Video) else frames
     with progress_display(progress, show_progress=show_progress, description="Encoding video", total=total, unit="frame" if total is not None else "checkpoint") as callback:
         if name == Codec.HEVC:
-            parts = _encode_hevc(source, rate, crf, callback, bit_depth=depth, path=path)
+            parts = _encode_hevc(frames, rate, crf, callback, bit_depth=depth, path=path)
         else:
-            parts = encoders[Codec(name)](source, rate, crf, callback, path=path)
+            parts = encoders[Codec(name)](frames, rate, crf, callback, path=path)
     return Video(*parts)
 
 
@@ -408,10 +413,6 @@ def write(
         video = encode(frames, fps=fps, crf=crf, codec=codec, bit_depth=bit_depth, progress=callback)
         video.write(destination, progress=callback)
         return video
-
-
-def _video_frames(video: Video) -> Generator[Image]:
-    yield from video.frames
 
 
 def _frame_total(frames: Video | _Frames, *, show_progress: bool) -> int | None:
