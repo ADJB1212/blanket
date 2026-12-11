@@ -518,9 +518,9 @@ with new processing semantics exposed explicitly.
 
 #### Perceptual Color Editing
 
-- [ ] **OKLab and Oklch working conversions** — chroma-aware saturation, hue
-      rotation, and blends in OKLab, with an explicit gamut map back to the
-      source mode and sample depth
+- [x] **OKLab and Oklch working conversions** — `ImageOps.adjust_oklch`
+      scales chroma and rotates hue. `ImageOps.blend_oklab` interpolates in
+      OKLab. Both reduce out-of-gamut chroma and retain the source sample depth.
 - [ ] **White balance** — temperature/tint or a sampled neutral, using a named
       chromatic adaptation transform and a defined clip into the destination gamut
 - [x] **Histogram matching and color transfer** — match per-channel or

@@ -8,6 +8,7 @@ mod frequency;
 mod geometry;
 pub mod hash;
 pub mod metrics;
+mod oklab;
 pub use blanket_math::math;
 pub mod ops;
 pub mod ops_simd;

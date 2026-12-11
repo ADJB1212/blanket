@@ -24,10 +24,12 @@ if TYPE_CHECKING:
 
 from . import Image, ImageChops
 from ._blanket import (
+    ops_adjust_oklch,
     ops_apply_tone_table,
     ops_autocontrast,
     ops_autocontrast_lut,
     ops_bit_plane,
+    ops_blend_oklab,
     ops_canvas,
     ops_color_wheels,
     ops_colorize_stops,
@@ -59,8 +61,10 @@ __all__ = [
     "Alignment",
     "Homography",
     "SupportsGetMesh",
+    "adjust_oklch",
     "autocontrast",
     "bit_plane",
+    "blend_oklab",
     "color_transfer",
     "color_wheels",
     "colorize",
@@ -493,6 +497,94 @@ def split_tone(image: Image.Image, *, shadows: tuple[float, float, float] = (0.0
     """
     source = _grading_source(image)
     return _result(source, ops_split_tone(source._native, shadows, highlights, pivot, transfer))
+
+
+def adjust_oklch(image: Image.Image, *, saturation: float = 1.0, hue: float = 0.0, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
+    """Scale chroma and rotate hue in Oklch while preserving OKLab lightness.
+
+    Convert to OKLab using sRGB primaries and a D65 white point. If the
+    adjusted color falls outside sRGB, reduce chroma at fixed lightness and
+    hue until the color fits. Encode and round once to the input sample depth.
+
+    Args:
+        image: Current frame of an unsigned RGB or RGBA image at 8, 10, 12,
+            or 16 bits per sample. An RGB color key expands to explicit alpha.
+        saturation: Finite, nonnegative chroma multiplier. Zero produces gray,
+            one keeps the original chroma, and values above one increase it.
+            Neutral pixels stay neutral for every multiplier.
+        hue: Finite rotation in degrees, wrapping every 360 degrees. Positive
+            angles rotate from red toward yellow. Zero keeps the original hue.
+        transfer: Use "srgb" for encoded samples or "linear" for linear-light
+            samples. The choice is independent of embedded color profiles.
+
+    Returns:
+        A new image with the source geometry, sample depth, and frame metadata.
+        Alpha and the original colors of fully transparent pixels are preserved.
+
+    Raises:
+        ValueError: The image is closed, the mode or transfer is unsupported,
+            or a saturation or hue value is outside its accepted range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        red = Image.new("RGB", (1, 1), "red")
+        gray = ImageOps.adjust_oklch(red, saturation=0)
+        assert gray.getpixel((0, 0)) == (136, 136, 136)
+        ```
+    """
+    source = _grading_source(image)
+    return _result(source, ops_adjust_oklch(source._native, saturation, hue, transfer))
+
+
+def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
+    """Interpolate two current frames along a straight line in OKLab.
+
+    Interpolate alpha linearly and weight each OKLab color by its alpha
+    contribution. When both pixels are transparent, intermediate blends retain
+    the first pixel's hidden color. For out-of-gamut results, reduce chroma at
+    fixed lightness and hue before encoding and rounding to the source depth.
+
+    Args:
+        image: First unsigned RGB or RGBA frame at 8, 10, 12, or 16 bits per
+            sample, with sRGB primaries and a D65 white point.
+        other: Second image. Its current frame must match the first in mode,
+            size, and sample depth and use the same primaries and transfer.
+        fraction: Contribution of the second frame in [0, 1]. Zero returns
+            the first frame's pixels, and one returns the second frame's pixels.
+        transfer: Use "srgb" for encoded samples or "linear" for linear-light
+            samples. The choice applies to both images, independently of metadata.
+
+    Returns:
+        A new image with the first frame's geometry, sample depth, and metadata.
+        A color key on either RGB input expands both inputs to RGBA.
+
+    Raises:
+        ValueError: Either image is closed, the frames are incompatible, the
+            mode or transfer is unsupported, or the fraction is outside [0, 1]
+            or nonfinite.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        red = Image.new("RGB", (1, 1), "red")
+        blue = Image.new("RGB", (1, 1), "blue")
+        midpoint = ImageOps.blend_oklab(red, blue, 0.5)
+        assert midpoint.getpixel((0, 0)) == (140, 83, 162)
+        ```
+    """
+    if image.mode != other.mode:
+        raise ValueError("blend images must have matching modes")
+    left = _grading_source(image)
+    right = _grading_source(other)
+    if left.mode != right.mode:
+        if left.mode == "RGB":
+            left = left.convert("RGBA")
+        else:
+            right = right.convert("RGBA")
+    return _result(left, ops_blend_oklab(left._native, right._native, fraction, transfer))
 
 
 def _grading_source(image: Image.Image) -> Image.Image:

@@ -55,19 +55,10 @@ fn validate_offsets(name: &str, offsets: [f64; 3]) -> PyResult<()> {
     Ok(())
 }
 
-fn grade(py: Python<'_>, image: &Image, transfer: &str, adjust: impl Fn([f64; 3]) -> [f64; 3] + Sync + Ungil) -> PyResult<Image> {
-    let srgb = match transfer {
-        "srgb" => true,
-        "linear" => false,
-        _ => return Err(PyValueError::new_err("transfer must be 'srgb' or 'linear'")),
-    };
-    if !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba) {
-        return Err(PyValueError::new_err("color grading requires unsigned RGB or RGBA images"));
-    }
+pub(super) fn grade(py: Python<'_>, image: &Image, transfer: &str, adjust: impl Fn([f64; 3]) -> [f64; 3] + Sync + Ungil) -> PyResult<Image> {
+    let encoding = GradeEncoding::new(image, transfer)?;
     let pixel_bytes = image.raw_bytes_per_pixel();
-    let sample_bytes = pixel_bytes / image.pixel_mode().channels();
-    let color_bytes = 3 * sample_bytes;
-    let maximum = f64::from(samples::maximum(image));
+    let color_bytes = 3 * encoding.sample_bytes;
     py.detach(|| {
         let mut pixels = copy(image.raw_data()?)?;
         chunks_mut(&mut pixels, CHUNK_PIXELS * pixel_bytes, |_, chunk| {
@@ -76,20 +67,54 @@ fn grade(py: Python<'_>, image: &Image, transfer: &str, adjust: impl Fn([f64; 3]
                 if !alpha.is_empty() && alpha.iter().all(|&byte| byte == 0) {
                     continue;
                 }
-                let mut rgb = [0.0; 3];
-                for (value, sample) in rgb.iter_mut().zip(color.chunks_exact(sample_bytes)) {
-                    let sample = if sample_bytes == 1 { u16::from(sample[0]) } else { u16::from_le_bytes([sample[0], sample[1]]) };
-                    let normalized = f64::from(sample) / maximum;
-                    *value = if srgb { f64::from(srgb_transfer(normalized as f32, true)) } else { normalized };
-                }
-                for (sample, value) in color.chunks_exact_mut(sample_bytes).zip(adjust(rgb)) {
-                    let clipped = value.clamp(0.0, 1.0);
-                    let encoded = if srgb { f64::from(srgb_transfer(clipped as f32, false)) } else { clipped };
-                    let mapped = (encoded * maximum).round() as u16;
-                    sample.copy_from_slice(&mapped.to_le_bytes()[..sample_bytes]);
-                }
+                encoding.write_rgb(color, adjust(encoding.read_rgb(color)));
             }
         });
         output(image, image.size(), pixels)
     })
+}
+
+pub(super) struct GradeEncoding {
+    srgb: bool,
+    pub(super) sample_bytes: usize,
+    maximum: f64,
+}
+
+impl GradeEncoding {
+    pub(super) fn new(image: &Image, transfer: &str) -> PyResult<Self> {
+        let srgb = match transfer {
+            "srgb" => true,
+            "linear" => false,
+            _ => return Err(PyValueError::new_err("transfer must be 'srgb' or 'linear'")),
+        };
+        if !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba) {
+            return Err(PyValueError::new_err("color grading requires unsigned RGB or RGBA images"));
+        }
+        Ok(Self { srgb, sample_bytes: image.raw_bytes_per_pixel() / image.pixel_mode().channels(), maximum: f64::from(samples::maximum(image)) })
+    }
+
+    pub(super) fn read_sample(&self, sample: &[u8]) -> f64 {
+        let value = if self.sample_bytes == 1 { u16::from(sample[0]) } else { u16::from_le_bytes([sample[0], sample[1]]) };
+        f64::from(value)
+    }
+
+    pub(super) fn write_sample(&self, sample: &mut [u8], value: f64) {
+        let mapped = value.round() as u16;
+        sample.copy_from_slice(&mapped.to_le_bytes()[..self.sample_bytes]);
+    }
+
+    pub(super) fn read_rgb(&self, color: &[u8]) -> [f64; 3] {
+        std::array::from_fn(|i| {
+            let value = self.read_sample(&color[i * self.sample_bytes..]) / self.maximum;
+            if self.srgb { f64::from(srgb_transfer(value as f32, true)) } else { value }
+        })
+    }
+
+    pub(super) fn write_rgb(&self, color: &mut [u8], rgb: [f64; 3]) {
+        for (sample, value) in color.chunks_exact_mut(self.sample_bytes).zip(rgb) {
+            let clipped = value.clamp(0.0, 1.0);
+            let encoded = if self.srgb { f64::from(srgb_transfer(clipped as f32, false)) } else { clipped };
+            self.write_sample(sample, encoded * self.maximum);
+        }
+    }
 }
