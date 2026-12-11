@@ -1,4 +1,4 @@
-//! Outline font shaping and coverage masks without FreeType.
+//! Font shaping and coverage masks without FreeType.
 
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
@@ -142,7 +142,7 @@ impl NativeFont {
         let (key, parsed_features, parsed_language) = ShapeKey::parse(text, direction, features, language)?;
         py.detach(|| {
             let color = foreground.map(|[r, g, b, a]| RgbaColor::new(r, g, b, a));
-            let face = color.map(|_| rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap());
+            let face = (!advance_only).then(|| rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap());
             let units_per_em = self.font.units_per_em().unwrap();
             let factor = size / units_per_em;
             let scale = PxScale::from(size * self.font.height_unscaled() / units_per_em);
@@ -171,12 +171,16 @@ impl NativeFont {
                         Ok(())
                     };
                     let id = TableGlyphId(glyph.id.0);
-                    let layers = face.as_ref().zip(color).and_then(|(face, color)| color::layers(face, id, color));
+                    let bitmap = face.as_ref().and_then(|face| Bitmap::matching(face, id, size));
+                    let layers =
+                        if bitmap.is_none() { face.as_ref().zip(color).and_then(|(face, color)| color::layers(face, id, color)) } else { None };
                     if let Some(layers) = layers {
                         for (id, color) in layers {
                             outline(Glyph { id: GlyphId(id.0), ..glyph }, Some(color))?;
                         }
-                    } else if let Some(bitmap) = face.as_ref().and_then(|face| Bitmap::from_font(face, id, size)) {
+                    } else if let Some(bitmap) =
+                        bitmap.or_else(|| face.as_ref().zip(color).and_then(|(face, _)| Bitmap::scaled_color(face, id, size)))
+                    {
                         let bounds = extend_bounds(&mut ink, bitmap.rect(glyph.position))?;
                         if render {
                             glyphs.push((bounds, Raster::Bitmap(bitmap)));
@@ -207,25 +211,30 @@ impl NativeFont {
                 for (rect, raster) in glyphs {
                     let x = (rect.0 - bounds.0) as usize;
                     let y = (rect.1 - bounds.1) as usize;
-                    let offset = |gx, gy| ((y + gy) * width + x + gx) * channels;
+                    let mut paint = |gx, gy, ink, coverage| {
+                        let i = ((y + gy) * width + x + gx) * channels;
+                        if let Some(ink) = ink {
+                            color::composite(&mut data[i..i + 4], ink, coverage);
+                        } else {
+                            let dst = &mut data[i];
+                            *dst = (u32::from(*dst) + u32::from(coverage) - (u32::from(*dst) * u32::from(coverage) + 127) / 255) as u8;
+                        }
+                    };
                     match raster {
                         Raster::Outline(glyph, color) => {
                             let raw_outline = glyph_outlines[&glyph.id].as_ref().as_ref().unwrap().clone();
                             OutlinedGlyph::new(glyph, raw_outline, scale_factor).draw(|gx, gy, coverage| {
-                                let i = offset(gx as usize, gy as usize);
                                 let value = (coverage * 255.0).round() as u8;
-                                if let Some(color) = color {
-                                    color::composite(&mut data[i..i + 4], color, value);
-                                } else {
-                                    let dst = &mut data[i];
-                                    *dst = (u32::from(*dst) + u32::from(value) - (u32::from(*dst) * u32::from(value) + 127) / 255) as u8;
-                                }
+                                paint(gx as usize, gy as usize, color, value);
                             });
                         }
                         Raster::Bitmap(bitmap) => {
-                            bitmap.draw((rect.2 - rect.0) as usize, (rect.3 - rect.1) as usize, |gx, gy, color| {
-                                let i = offset(gx, gy);
-                                color::composite(&mut data[i..i + 4], color, 255);
+                            bitmap.draw((rect.2 - rect.0) as usize, (rect.3 - rect.1) as usize, |gx, gy, ink, coverage| {
+                                if color.is_some() && ink.is_some() {
+                                    paint(gx, gy, ink, 255);
+                                } else {
+                                    paint(gx, gy, color, coverage);
+                                }
                             });
                         }
                     }

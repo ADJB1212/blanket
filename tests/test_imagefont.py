@@ -27,7 +27,7 @@ def font_data() -> bytes:
     return _font_data()
 
 
-def _font_data(color: str | None = None) -> bytes:
+def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | None = None) -> bytes:
     chars = " AVfiéΩЖאב\u0633\u0644\u0627\u0645क\u0301😀"
     mapping = {ord(char): i + 1 for i, char in enumerate(chars)}
     count = len(chars) + 2
@@ -84,9 +84,31 @@ def _font_data(color: str | None = None) -> bytes:
         glyph = struct.pack(">hh4s", 1, -2, b"png " if color == "sbix" else b"jpg ") + png.getvalue()
         start = 4 + 4 * (count + 1)
         offsets = [start + (len(glyph) if i > mapping[ord("A")] else 0) for i in range(count + 1)]
-        tables[b"sbix"] = struct.pack(">HHIIHH", 1, 1, 1, 12, 20, 96) + struct.pack(f">{count + 1}I", *offsets) + glyph
+        strike = struct.pack(f">{count + 1}I", *offsets) + glyph
+        empty_strike = _u16(16, 96) + struct.pack(f">{count + 1}I", *([start] * (count + 1)))
+        tables[b"sbix"] = struct.pack(">HHIII", 1, 1, 2, 16, 16 + len(empty_strike)) + empty_strike + _u16(20, 96) + strike
+    if bitmap is not None:
+        tables.update(_bitmap_tables(mapping[ord("A")], mapping[ord("A")], *bitmap))
+    return _sfnt(tables)
+
+
+def _bitmap_tables(first: int, last: int, depth: int, image_format: int, pixels: bytes) -> dict[bytes, bytes]:
+    metrics = struct.pack(">BBbbB", 2, 3, -1, 3, 12)
+    if image_format == 6:
+        metrics += bytes(3)
+    glyph = metrics + pixels
+    count = last - first + 1
+    subtable = struct.pack(">HHI", 1, image_format, 4) + struct.pack(f">{count + 1}I", *(len(glyph) * i for i in range(count + 1)))
+    index = struct.pack(">HHI", first, last, 8) + subtable
+    strike = struct.pack(">IIII", 56, len(index), 1, 0) + bytes(24) + struct.pack(">HHBBBB", first, last, 20, 20, depth, 1)
+    loc_tag, data_tag, version = (b"CBLC", b"CBDT", 0x30000) if depth == 32 else (b"EBLC", b"EBDT", 0x20000)
+    location = struct.pack(">II", version, 1) + strike + index
+    return {loc_tag: location, data_tag: struct.pack(">I", version) + glyph * count}
+
+
+def _sfnt(tables: dict[bytes, bytes], signature: bytes = b"\x00\x01\x00\x00") -> bytes:
     offset = 12 + 16 * len(tables)
-    directory = struct.pack(">IHHHH", 0x10000, len(tables), 0, 0, 0)
+    directory = signature + struct.pack(">HHHH", len(tables), 0, 0, 0)
     payload = b""
     for tag, data in sorted(tables.items()):
         padded = data + bytes(-len(data) % 4)
@@ -133,12 +155,50 @@ def test_color_bitmap_strike_and_unsupported_format_fallback() -> None:
     assert image.getbbox() == (4, 12, 8, 18)
     assert image.getpixel((4, 12)) == (0, 255, 0, 128)
     assert draw.textbbox((3, 16), "A", font, anchor="ls", embedded_color=True) == (3, 12, 15, 18)
+    mask, offset = font.getmask2("A", anchor="ls")
+    assert offset == (0, -4)
+    assert bytes(mask)[:6] == bytes([0, 128, 128, 128, 128, 0])
+    assert font.font_variant(size=21).getbbox("A") == ImageFont.truetype(BytesIO(_font_data()), 21).getbbox("A")
+    assert draw.textbbox((3, 16), "A", font.font_variant(size=40), anchor="ls", embedded_color=True) == (3, 8, 27, 20)
 
     unsupported = ImageFont.truetype(BytesIO(_font_data("unsupported")), 20)
     background = Image.new("RGB", (30, 25), "blue")
     ImageDraw.Draw(background).text((0, 17), "A", font=unsupported, anchor="ls", fill="red", embedded_color=True)
     assert background.getpixel((2, 5)) == (255, 0, 0)
     assert background.getpixel((20, 5)) == (0, 0, 255)
+
+
+@pytest.mark.parametrize(
+    ("depth", "image_format", "pixels", "coverage"),
+    [(1, 1, b"\xa0\x40", [255, 0, 255, 0, 255, 0]), (2, 2, b"\x1b\x90", [0, 85, 170, 255, 170, 85]), (4, 1, b"\x05\xf0\xaf\x50", [0, 85, 255, 170, 255, 85]), (8, 1, bytes([0, 40, 255, 255, 120, 1]), [0, 40, 255, 255, 120, 1])],
+)
+def test_matching_bitmap_strike(depth: int, image_format: int, pixels: bytes, coverage: list[int]) -> None:
+    font = ImageFont.truetype(BytesIO(_font_data(bitmap=(depth, image_format, pixels))), 20)
+    outline = ImageFont.truetype(BytesIO(_font_data()), 20)
+    mask, offset = font.getmask2("A", anchor="ls", start=(0.75, 0.75))
+    assert mask.size == (12, 2)
+    assert offset == (0, -2)
+    assert bytes(mask) == bytes(coverage[:3] + [0] * 9 + coverage[3:] + [0] * 9)
+    assert font.getbbox("A", anchor="ls") == (-1, -3, 12, -1)
+    assert font.getlength("AV") == outline.getlength("AV")
+    assert bytes(font.getmask("V")) == bytes(outline.getmask("V"))
+    for size in (19, 20.25, 21):
+        assert bytes(font.font_variant(size=size).getmask("A")) == bytes(outline.font_variant(size=size).getmask("A"))
+
+    for embedded_color in (False, True):
+        image = Image.new("RGBA", (20, 15))
+        ImageDraw.Draw(image).text((4, 10), "A", font=font, anchor="ls", fill="red", embedded_color=embedded_color)
+        assert list(image.getchannel("A").crop((3, 7, 6, 9)).getdata()) == coverage
+        assert image.getpixel((3 + coverage.index(255) % 3, 7 + coverage.index(255) // 3)) == (255, 0, 0, 255)
+
+
+def test_premultiplied_color_bitmap_strike() -> None:
+    pixels = bytes([0, 128, 0, 128]) * 6
+    font = ImageFont.truetype(BytesIO(_font_data(bitmap=(32, 6, pixels))), 20)
+    assert bytes(font.getmask("A"))[:3] == b"\x80" * 3
+    image = Image.new("RGBA", (20, 15))
+    ImageDraw.Draw(image).text((4, 10), "A", font=font, anchor="ls", fill="red", embedded_color=True)
+    assert image.getpixel((3, 7)) == (0, 255, 0, 128)
 
 
 @pytest.mark.parametrize("curve", ["quadratic", "cubic"])
@@ -454,19 +514,46 @@ def test_cached_outline_layout_matches_fresh_fonts(font_data: bytes) -> None:
 
 
 def test_font_collection_face_selection(font_data: bytes) -> None:
-    offset = 20
-    face = bytearray(font_data)
-    count = struct.unpack_from(">H", face, 4)[0]
-    for entry in range(count):
-        position = 12 + 16 * entry + 8
-        table_offset = struct.unpack_from(">I", face, position)[0]
-        struct.pack_into(">I", face, position, table_offset + offset)
-    collection = b"ttcf" + struct.pack(">IIII", 0x10000, 2, offset, offset) + face
+    collection = _font_collection(font_data, font_data)
     for index in (0, 1):
         font = ImageFont.truetype(BytesIO(collection), 20, index=index)
         assert font.getname() == ("Blanket Test", "Regular")
         assert any(bytes(font.getmask("AV")))
     assert_raises(OSError, lambda: ImageFont.truetype(BytesIO(collection), index=2))
+
+
+def _font_collection(*fonts: bytes) -> bytes:
+    offset = 12 + 4 * len(fonts)
+    offsets = []
+    payload = bytearray()
+    for font in fonts:
+        offsets.append(offset)
+        face = bytearray(font)
+        count = struct.unpack_from(">H", face, 4)[0]
+        for entry in range(count):
+            position = 12 + 16 * entry + 8
+            table_offset = struct.unpack_from(">I", face, position)[0]
+            struct.pack_into(">I", face, position, table_offset + offset)
+        payload.extend(face)
+        offset += len(face)
+    return b"ttcf" + struct.pack(f">II{len(fonts)}I", 0x10000, len(fonts), *offsets) + payload
+
+
+def test_bitmap_strike_in_cff_collection() -> None:
+    outline_data = PILFont.load_default(size=20).font_bytes
+    count = struct.unpack_from(">H", outline_data, 4)[0]
+    tables = {}
+    for entry in range(count):
+        tag, _, offset, length = struct.unpack_from(">4sIII", outline_data, 12 + 16 * entry)
+        tables[tag] = outline_data[offset : offset + length]
+    glyph_count = struct.unpack_from(">H", tables[b"maxp"], 4)[0]
+    tables.update(_bitmap_tables(0, glyph_count - 1, 1, 1, b"\xa0\x40"))
+    collection = _font_collection(outline_data, _sfnt(tables, b"OTTO"))
+    outline = ImageFont.truetype(BytesIO(collection), 20, index=0)
+    bitmap = outline.font_variant(index=1)
+    assert bitmap.getbbox("A", anchor="ls") == (-1, -3, ceil(outline.getlength("A")), -1)
+    assert bytes(bitmap.getmask("A"))[:3] == bytes([255, 0, 255])
+    assert bytes(bitmap.font_variant(size=21).getmask("A")) == bytes(outline.font_variant(size=21).getmask("A"))
 
 
 @pytest.mark.parametrize(("text", "direction"), [("éΩЖ😀", None), ("אב", "rtl"), ("سلام", "rtl"), ("क", None), ("AאבV", "ltr"), ("AV", "ttb")])

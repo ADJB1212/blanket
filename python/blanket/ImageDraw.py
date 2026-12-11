@@ -1068,7 +1068,7 @@ class ImageDraw:
             stroke_width: Finite, nonnegative stroke thickness, rounded up to
                 a whole pixel for rendering.
             stroke_fill: Stroke ink. `None` uses the text ink.
-            embedded_color: Use COLR v0 or PNG bitmap glyphs on 8-bit RGB and
+            embedded_color: Use COLR v0 or color bitmap glyphs on 8-bit RGB and
                 RGBA images. Unsupported representations use the glyph outline
                 with the text fill when available.
             font_size: Requested bitmap fallback height. Defaults to eight
