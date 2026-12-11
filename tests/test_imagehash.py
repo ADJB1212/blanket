@@ -152,6 +152,13 @@ def test_nearest_neighbors_are_ranked_stably_and_keep_duplicates(hash_size: int)
     assert ImageHash.nearest_neighbors(query, [], 1) == []
 
 
+def test_search_preserves_full_word_values_and_byte_order():
+    values = [0, 1 << 63, 1, (1 << 64) - 1, 1 << 63]
+    hashes = [ImageHash.ImageHash(value) for value in values]
+    assert ImageHash.nearest_neighbors(hashes[1], iter(hashes), 1) == [(1, 0), (4, 0), (0, 1)]
+    assert ImageHash.group_hashes(iter(hashes), 0) == [[0], [1, 4], [2], [3]]
+
+
 def test_group_hashes_connects_transitive_matches_in_input_order() -> None:
     hashes = [ImageHash.ImageHash(value, 2) for value in (0b0000, 0b1100, 0b0011, 0b0010, 0b1100, 0b0000, 0b1001)]
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 __lazy_modules__ = {"math", "string"}
 
 import string
+import sys
+from array import array
 from contextlib import ExitStack
 from dataclasses import dataclass
 from math import isfinite, isqrt
@@ -121,6 +123,7 @@ def _validate_max_distance(max_distance: int) -> None:
 def _pack_hashes(hashes: Iterable[ImageHash], hash_size: int | None = None) -> tuple[bytes, int]:
     width = 0 if hash_size is None else (hash_size**2 + 7) // 8
     packed = bytearray()
+    words = array("Q")
     for fingerprint in hashes:
         if not isinstance(fingerprint, ImageHash):
             raise TypeError("hashes must contain ImageHash objects")
@@ -129,7 +132,14 @@ def _pack_hashes(hashes: Iterable[ImageHash], hash_size: int | None = None) -> t
             width = (hash_size**2 + 7) // 8
         elif fingerprint.hash_size != hash_size:
             raise ValueError("hash sizes must match")
-        packed.extend(int.to_bytes(fingerprint.value, width, "big"))
+        if width == 8:
+            words.append(fingerprint.value)
+        else:
+            packed.extend(int.to_bytes(fingerprint.value, width, "big"))
+    if width == 8:
+        if sys.byteorder == "little":
+            words.byteswap()
+        return words.tobytes(), width
     return bytes(packed), width
 
 
