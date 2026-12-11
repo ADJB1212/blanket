@@ -121,6 +121,12 @@ fn from_raw_input(
     Image::from_pixels(size.0, size.1, mode, data, None)
 }
 
+#[pyfunction]
+pub(crate) fn _mapped_bytes<'py>(data: &Bound<'py, PyMemoryView>) -> PyResult<Bound<'py, PyAny>> {
+    let exporter = data.getattr("obj")?;
+    with_critical_section(&exporter, || data.call_method0("tobytes"))
+}
+
 #[pyfunction(signature = (data, mode, size, stride, orientation, xy, bit_depth=8))]
 pub(crate) fn mapped_getpixel(
     py: Python<'_>, data: &Bound<'_, PyAny>, mode: &str, size: (u32, u32), stride: usize, orientation: i8, xy: (i64, i64), bit_depth: u8,

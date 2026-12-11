@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast, override
 
-from ._blanket import _Image, frombuffer_copy as _native_frombuffer_copy, mapped_getpixel
+from ._blanket import _Image, _mapped_bytes, frombuffer_copy as _native_frombuffer_copy, mapped_getpixel
 from ._progress import validate_progress
 from .Image import Image, PixelAccess, _pixel_coordinates
 
@@ -261,6 +261,16 @@ class MappedImage(Image):
         if mapping is None:
             return super().getpixel(xy)
         return mapped_getpixel(mapping.data, mapping.mode, mapping.size, mapping.stride, mapping.orientation, _pixel_coordinates(xy), mapping.bit_depth)
+
+    @override
+    def tobytes(self, encoder_name: str = "raw", *args: object) -> bytes:
+        """Copy packed mappings directly into the returned immutable bytes."""
+        mapping = self._mapping
+        if mapping is not None and type(encoder_name) is str and encoder_name == "raw" and mapping.orientation == 1 and self.palette is None and mapping.bit_depth not in (10, 12):
+            row_bytes = mapping.size[0] * len(self._bands) * (self.bit_depth // 8)
+            if mapping.stride == row_bytes and (not args or (len(args) == 1 and type(args[0]) is str and args[0] == mapping.mode)):
+                return _mapped_bytes(mapping.data)
+        return super().tobytes(encoder_name, *args)
 
     @override
     def buffer_view(self) -> memoryview:

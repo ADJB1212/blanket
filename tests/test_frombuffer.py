@@ -13,6 +13,24 @@ from blanket import Image, ImageDraw
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
 
+@pytest.mark.parametrize("mode", ["L", "RGBA", "I;16B"])
+def test_packed_export_skips_native_snapshot(monkeypatch, mode):
+    from blanket._buffer import BufferMap
+
+    data = bytearray(range(26))
+    image = Image.frombuffer(mode, (3, 2), memoryview(data)[1:])
+    length = 6 * (image.bit_depth // 8) * len(image.getbands())
+
+    def no_snapshot(*args, **kwargs):
+        pytest.fail("packed export allocated a temporary raster")
+
+    monkeypatch.setattr(BufferMap, "snapshot", no_snapshot)
+    before = image.tobytes()
+    data[1] = 99
+    assert before == bytes(range(1, length + 1))
+    assert image.tobytes() == data[1 : length + 1]
+
+
 @pytest.mark.parametrize("box", [None, (1, 1, 3, 2)])
 def test_mapped_resize_without_scaling_snapshots_once(monkeypatch, box):
     from blanket._buffer import BufferMap

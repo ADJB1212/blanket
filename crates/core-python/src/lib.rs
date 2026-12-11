@@ -18,6 +18,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(io::frombytes, module)?)?;
     module.add_function(wrap_pyfunction!(io::frombuffer_copy, module)?)?;
     module.add_function(wrap_pyfunction!(io::mapped_getpixel, module)?)?;
+    module.add_function(wrap_pyfunction!(io::_mapped_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(io::tobytes, module)?)?;
     module.add_function(wrap_pyfunction!(tensor::tensor_export, module)?)?;
     module.add_function(wrap_pyfunction!(tiles::_tile_export, module)?)?;
