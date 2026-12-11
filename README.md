@@ -30,6 +30,7 @@ with Image.open("photo.jpg") as image:
 
 [Documentation](https://adjb1212.github.io/blanket-docs/) ·
 [API reference](https://adjb1212.github.io/blanket-docs/Image/) ·
+[Examples](examples/) ·
 [Roadmap](ROADMAP.md) ·
 [Issues](https://github.com/ADJB1212/blanket/issues)
 
