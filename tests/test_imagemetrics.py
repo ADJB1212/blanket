@@ -134,6 +134,18 @@ def test_ms_ssim_matches_independent_reference(shape):
 
 
 @pytest.mark.parametrize("metric", METRICS)
+def test_grayscale_score_matches_replicated_color(metric):
+    a = np.random.default_rng(55).integers(0, 256, (163, 165), dtype=np.uint8)
+    gray = Image.fromarray(a)
+    other = Image.fromarray(np.minimum(a.astype(np.uint16) + 18, 255).astype(np.uint8))
+    rgb, other_rgb = gray.convert("RGB"), other.convert("RGB")
+    expected = metric(rgb, other_rgb)
+    assert metric(gray, other) == expected
+    assert metric(gray, other_rgb) == expected
+    assert metric(rgb, other) == expected
+
+
+@pytest.mark.parametrize("metric", METRICS)
 @pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA", "I;16", "I;16L", "I;16B", "I;16N", "F", "RGB;F", "RGBA;F"])
 def test_identical_images_and_mixed_grayscale_modes(metric, mode):
     value = 1.0 if mode in ("F", "RGB;F", "RGBA;F") else 65535 if mode.startswith("I;16") else 255

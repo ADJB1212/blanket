@@ -123,8 +123,23 @@ fn gaussian() -> [f64; WINDOW] {
 const LANES: usize = 4;
 type Vector = Simd<f64, LANES>;
 
-fn plane(pixels: &[[f64; 3]], channel: usize) -> Vec<f64> {
-    pixels.iter().map(|pixel| pixel[channel]).collect()
+fn normalized_planes(image: &Image, data: &[u8]) -> PyResult<[Vec<f64>; 3]> {
+    let count = data.len() / image.raw_bytes_per_pixel();
+    if image.pixel_mode().channels() < 3 {
+        let mut gray = reserved(count)?;
+        for pixel in normalized(image, data) {
+            gray.push(pixel?[0]);
+        }
+        return Ok([gray, Vec::new(), Vec::new()]);
+    }
+    let [mut red, mut green, mut blue] = [reserved(count)?, reserved(count)?, reserved(count)?];
+    for pixel in normalized(image, data) {
+        let [r, g, b] = pixel?;
+        red.push(r);
+        green.push(g);
+        blue.push(b);
+    }
+    Ok([red, green, blue])
 }
 
 fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f64, f64) {
@@ -235,15 +250,16 @@ fn downsample(pixels: &[f64], width: usize) -> Vec<f64> {
     output
 }
 
-fn structural(a: Vec<[f64; 3]>, b: Vec<[f64; 3]>, mut width: usize, algorithm: &str) -> f64 {
-    let planes = |pixels: Vec<[f64; 3]>| std::array::from_fn::<_, 3, _>(|channel| plane(&pixels, channel));
-    let (mut a, mut b) = (planes(a), planes(b));
+fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algorithm: &str) -> f64 {
+    let a_last = if a[1].is_empty() { 0 } else { 2 };
+    let b_last = if b[1].is_empty() { 0 } else { 2 };
+    let last_channel = a_last.max(b_last);
     let weights = gaussian();
     let mut scores = [1.0; 3];
     let levels = if algorithm == "ssim" { 1 } else { WEIGHTS.len() };
     for (level, &weight) in WEIGHTS.iter().enumerate().take(levels) {
-        for (channel, score) in scores.iter_mut().enumerate() {
-            let (ssim, cs) = statistics(&a[channel], &b[channel], width, &weights);
+        for (channel, score) in scores[..=last_channel].iter_mut().enumerate() {
+            let (ssim, cs) = statistics(&a[channel.min(a_last)], &b[channel.min(b_last)], width, &weights);
             if levels == 1 {
                 *score = ssim;
             } else {
@@ -251,10 +267,14 @@ fn structural(a: Vec<[f64; 3]>, b: Vec<[f64; 3]>, mut width: usize, algorithm: &
             }
         }
         if level + 1 < levels {
-            a = a.map(|plane| downsample(&plane, width));
-            b = b.map(|plane| downsample(&plane, width));
+            for plane in a[..=a_last].iter_mut().chain(&mut b[..=b_last]) {
+                *plane = downsample(plane, width);
+            }
             width = width.div_ceil(2);
         }
+    }
+    if last_channel == 0 {
+        scores = [scores[0]; 3];
     }
     scores.iter().sum::<f64>() / 3.0
 }
@@ -289,16 +309,14 @@ pub fn score(reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<
     validate_dimensions(reference, algorithm)?;
     let width = reference.width() as usize;
     let height = reference.height() as usize;
-    let a = normalized(reference, a).collect::<PyResult<Vec<_>>>()?;
-    let b = normalized(distorted, b).collect::<PyResult<Vec<_>>>()?;
     if algorithm != "ssimulacra2" {
-        return Ok(structural(a, b, width, algorithm));
+        return Ok(structural(normalized_planes(reference, a)?, normalized_planes(distorted, b)?, width, algorithm));
     }
-    let rgb = |pixels: Vec<[f64; 3]>| {
-        Rgb::new(pixels.into_iter().map(|v| v.map(|c| c as f32)).collect(), width, height, TransferCharacteristic::SRGB, ColorPrimaries::BT709)
-            .map_err(|err| PyValueError::new_err(err.to_string()))
+    let rgb = |image: &Image, data: &[u8]| {
+        let pixels = normalized(image, data).map(|pixel| pixel.map(|v| v.map(|c| c as f32))).collect::<PyResult<Vec<_>>>()?;
+        Rgb::new(pixels, width, height, TransferCharacteristic::SRGB, ColorPrimaries::BT709).map_err(|err| PyValueError::new_err(err.to_string()))
     };
-    let (a, b) = (rgb(a)?, rgb(b)?);
+    let (a, b) = (rgb(reference, a)?, rgb(distorted, b)?);
     with_rayon_worker_limit(|| compute_frame_ssimulacra2(a, b))
         .map_err(|err| PyRuntimeError::new_err(err.to_string()))?
         .map_err(|err| PyValueError::new_err(err.to_string()))
@@ -349,6 +367,7 @@ mod tests {
     #[test]
     fn vector_statistics_match_scalar() {
         let weights = gaussian();
+        let plane = |pixels: &[[f64; 3]], channel| pixels.iter().map(|pixel| pixel[channel]).collect::<Vec<_>>();
         for (width, height) in [(11, 11), (12, 13), (15, 11), (20, 17), (31, 39)] {
             let make = |seed: u64| -> Vec<[f64; 3]> {
                 (0..width * height).map(|i| std::array::from_fn(|c| ((i as u64 * 2654435761 + c as u64 * 97 + seed) % 1000) as f64 / 999.0)).collect()
