@@ -299,6 +299,12 @@ def test_radon_geometry_and_hough_visible_support() -> None:
         ImageFilter.hough_circles(Image.new("L", (4096, 1025)), [1])
 
 
+def test_hough_peak_order_with_tied_votes() -> None:
+    mask = Image.new("L", (17, 13), 255)
+    assert ImageFilter.hough_lines(mask, angles=[135, 90, 45, 0], min_votes=1, max_results=4) == [ImageFilter.HoughLine(-1, 45, 26, 1), ImageFilter.HoughLine(-1, 135, 26, 1), ImageFilter.HoughLine(-4, 45, 19, 1), ImageFilter.HoughLine(4, 45, 19, 1)]
+    assert ImageFilter.hough_circles(mask, [3, 2], min_votes=1, max_results=5) == [ImageFilter.HoughCircle(x, y, 3, 16, 1) for x, y in [(3, 3), (6, 3), (9, 3), (12, 3), (3, 6)]]
+
+
 def test_scientific_histograms_and_scopes() -> None:
     x = Image.frombytes("I;16B", (4, 1), struct.pack(">4H", 0, 65535, 65535, 0))
     y = Image.frombytes("F", (4, 1), struct.pack("<4f", -1, 1, math.nan, 2))

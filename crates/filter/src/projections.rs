@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 use std::simd::{Simd, StdFloat};
@@ -186,11 +188,12 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
                 votes[(blocks.len() * 4 + i) * bins + bin] += 1;
             }
         }
-        let mut peaks: Vec<_> = votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some(i)).collect();
-        peaks.sort_unstable_by_key(|&i| (std::cmp::Reverse(votes[i]), i));
+        let peaks: Vec<_> = votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse(i as u32)))).collect();
+        let mut peaks = BinaryHeap::from(peaks);
         let mut selected = Vec::<usize>::new();
         let mut result = Vec::new();
-        for i in peaks {
+        while let Some((vote, Reverse(i))) = peaks.pop() {
+            let i = i as usize;
             let (angle, bin) = (i / bins, i % bins);
             if selected.iter().any(|&peak| {
                 let (other_angle, other_bin) = (peak / bins, peak % bins);
@@ -222,7 +225,7 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
                 }
             }
             selected.push(i);
-            result.push((rho, angles[angle], votes[i], f64::from(votes[i]) / support as f64));
+            result.push((rho, angles[angle], vote, f64::from(vote) / support as f64));
             if result.len() == max_results {
                 break;
             }
@@ -302,16 +305,13 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
                     }
                 }
             }
-            peaks.extend(
-                votes
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, r, (i % width as usize) as u32, (i / width as usize) as u32))),
-            );
+            peaks.extend(votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse((r * area + i) as u32)))));
         }
-        peaks.sort_unstable_by_key(|&(vote, r, x, y)| (std::cmp::Reverse(vote), r, y, x));
+        let mut peaks = BinaryHeap::from(peaks);
         let mut result = Vec::<Circle>::new();
-        for (vote, r, x, y) in peaks {
+        while let Some((vote, Reverse(index))) = peaks.pop() {
+            let (r, position) = (index as usize / area, (index as usize % area) as u32);
+            let (x, y) = (position % width, position / width);
             let radius = radii[r] as u32;
             if result.iter().any(|&(cx, cy, cr, _, _)| x.abs_diff(cx) <= 2 && y.abs_diff(cy) <= 2 && radius.abs_diff(cr) <= 1) {
                 continue;
