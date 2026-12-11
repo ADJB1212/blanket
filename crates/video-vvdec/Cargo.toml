@@ -1,0 +1,22 @@
+[package]
+name = "blanket-video-vvdec"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+blanket-codec-common.workspace = true
+blanket-core.workspace = true
+blanket-video.workspace = true
+pyo3.workspace = true
+vvdec-sys.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

@@ -46,9 +46,8 @@ def iter_frames(path: FilePath) -> Generator[Image]:
     """Yield RGB images from the first visual track of an MP4 in display order.
 
     Opens the file on first iteration and keeps only the frames needed by
-    the decoder. Close the iterator when stopping early. Requires ``ffmpeg``
-    on PATH with a decoder for the video codec. Higher-depth video is
-    converted to 16-bit RGB.
+    the decoder. Close the iterator when stopping early. Supports H.265,
+    AV1, and H.266 video tracks. Higher-depth video is converted to 16-bit RGB.
     """
     from .Image import Image
 

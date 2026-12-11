@@ -45,6 +45,8 @@ codec dependencies:
 - LittleCMS: MIT
 - libjpeg-turbo: IJG, BSD-3-Clause, and Zlib
 - OpenJPEG (via openjpeg-sys): BSD-2-Clause
+- vvdec: BSD-3-Clause-Clear
+- vvenc: BSD-3-Clause-Clear
 - x265: GPL-2.0-or-later
 
 This software is based in part on the work of the Independent JPEG Group.

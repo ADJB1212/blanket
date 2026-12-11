@@ -85,7 +85,9 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<blanket_video::Video>()?;
     module.add_class::<blanket_video::VideoDecoder>()?;
     blanket_video_aom::register(module)?;
+    blanket_video_de265::register(module)?;
     blanket_video_x265::register(module)?;
+    blanket_video_vvdec::register(module)?;
     blanket_video_vvenc::register(module)?;
     Ok(())
 }

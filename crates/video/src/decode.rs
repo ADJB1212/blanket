@@ -1,15 +1,49 @@
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
-use blanket_codec_common::{CodecErrorKind, MAX_IMAGE_PIXELS, validate_dimensions};
-use blanket_core::{Image, PixelMode};
-use pyo3::exceptions::PyOSError;
+use blanket_codec_common::CodecErrorKind;
+use blanket_core::Image;
+use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 
-/// Stream the first video track as RGB images through FFmpeg.
+use crate::demux::{Mp4Demuxer, TrackInfo, VideoCodec};
+
+/// Native codec decoder for samples from an MP4 video track.
+pub trait CodecDecoder: Send + Ungil {
+    fn decode_sample(&mut self, data: &[u8]) -> PyResult<()>;
+    fn flush(&mut self) -> PyResult<()>;
+    fn next_frame(&mut self) -> PyResult<Option<Image>>;
+}
+
+pub type DecoderFactory = fn(&TrackInfo) -> PyResult<Box<dyn CodecDecoder>>;
+
+static AV1_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
+static HEVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
+static VVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
+
+/// Register a native codec decoder backend for the given video codec.
+pub fn register_decoder(codec: VideoCodec, factory: DecoderFactory) {
+    let slot = match codec {
+        VideoCodec::Av1 => &AV1_DECODER,
+        VideoCodec::Hevc => &HEVC_DECODER,
+        VideoCodec::Vvc => &VVC_DECODER,
+    };
+    let _ = slot.set(factory);
+}
+
+fn create_codec_decoder(track: &TrackInfo) -> PyResult<Box<dyn CodecDecoder>> {
+    let slot = match track.codec {
+        VideoCodec::Av1 => &AV1_DECODER,
+        VideoCodec::Hevc => &HEVC_DECODER,
+        VideoCodec::Vvc => &VVC_DECODER,
+    };
+    let factory = slot
+        .get()
+        .ok_or_else(|| CodecErrorKind::MissingBackend.into_pyerr("video decoder backend is unavailable".to_owned(), Some("MP4"), "decode"))?;
+    factory(track)
+}
+
+/// Stream the first visual track of an MP4 as RGB images in display order.
 #[derive(Debug)]
 #[pyclass(name = "_VideoDecoder", module = "blanket.Video", frozen)]
 pub struct VideoDecoder {
@@ -48,117 +82,41 @@ impl VideoDecoder {
     }
 }
 
-#[derive(Debug)]
 struct Decoder {
-    child: Child,
-    output: BufReader<ChildStdout>,
-    diagnostics: File,
+    demuxer: Mp4Demuxer,
+    codec: Box<dyn CodecDecoder>,
+    sample: Vec<u8>,
+    flushed: bool,
+}
+
+impl std::fmt::Debug for Decoder {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Decoder").field("track", self.demuxer.track()).field("flushed", &self.flushed).finish_non_exhaustive()
+    }
 }
 
 impl Decoder {
     fn open(path: PathBuf) -> PyResult<Self> {
-        let path = std::path::absolute(path)?;
-        if !path.metadata()?.is_file() {
-            return Err(PyOSError::new_err("video input must be a regular file"));
-        }
-        let diagnostics = tempfile::tempfile()?;
-        let mut child = Command::new("ffmpeg")
-            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-xerror"])
-            .args(["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_pixels"])
-            .arg(MAX_IMAGE_PIXELS.to_string())
-            .arg("-i")
-            .arg(path)
-            .args(["-map", "0:V:0", "-fps_mode", "passthrough", "-noautoscale", "-c:v", "ppm", "-f", "image2pipe", "pipe:1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(diagnostics.try_clone()?)
-            .spawn()
-            .map_err(|error| {
-                if error.kind() == io::ErrorKind::NotFound {
-                    codec_error(CodecErrorKind::MissingBackend, "video decoding requires ffmpeg on PATH".into())
-                } else {
-                    error.into()
-                }
-            })?;
-        let output = BufReader::new(child.stdout.take().expect("FFmpeg stdout is piped"));
-        Ok(Self { child, output, diagnostics })
+        let demuxer = Mp4Demuxer::open(path)?;
+        let codec = create_codec_decoder(demuxer.track())?;
+        Ok(Self { demuxer, codec, sample: Vec::new(), flushed: false })
     }
 
     fn next_frame(&mut self) -> PyResult<Option<Image>> {
-        if self.output.fill_buf()?.is_empty() {
-            self.finish()?;
-            return Ok(None);
-        }
-        // FFmpeg's PPM encoder writes three header lines followed by packed RGB.
-        let mut header = [0; 3];
-        self.output.read_exact(&mut header)?;
-        if &header != b"P6\n" {
-            return Err(invalid_frame());
-        }
-        let mut width_and_height = String::new();
-        self.output.by_ref().take(32).read_line(&mut width_and_height)?;
-        let (width, height) = width_and_height
-            .strip_suffix('\n')
-            .and_then(|line| line.split_once(' '))
-            .and_then(|(width, height)| Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?)))
-            .filter(|&(width, height)| width > 0 && height > 0)
-            .ok_or_else(invalid_frame)?;
-        validate_dimensions(width, height).map_err(|message| codec_error(CodecErrorKind::ResourceLimit, message))?;
-
-        let mut max_sample = String::new();
-        self.output.by_ref().take(6).read_line(&mut max_sample)?;
-        let sample_bytes = match max_sample.as_str() {
-            "255\n" => 1,
-            "65535\n" => 2,
-            _ => return Err(invalid_frame()),
-        };
-        let mut pixels = blanket_core::buffers::buffer((width, height), 3 * sample_bytes)?;
-        self.output.read_exact(&mut pixels)?;
-        let format = Some("MP4".into());
-        let image = if sample_bytes == 1 {
-            Image::from_pixels(width, height, PixelMode::Rgb, pixels, format)?
-        } else {
-            for sample in pixels.as_chunks_mut::<2>().0 {
-                sample.swap(0, 1);
+        loop {
+            if let Some(frame) = self.codec.next_frame()? {
+                return Ok(Some(frame));
             }
-            Image::from_sample_bytes(width, height, PixelMode::Rgb, pixels, 16, format)?
-        };
-        Ok(Some(image))
-    }
-
-    fn finish(&mut self) -> PyResult<()> {
-        let status = self.child.wait()?;
-        if status.success() {
-            return Ok(());
+            if self.flushed {
+                return Ok(None);
+            }
+            match self.demuxer.next_sample(&mut self.sample)? {
+                Some(sample) => self.codec.decode_sample(sample)?,
+                None => {
+                    self.codec.flush()?;
+                    self.flushed = true;
+                }
+            }
         }
-        self.diagnostics.rewind()?;
-        let mut diagnostic = Vec::new();
-        (&self.diagnostics).take(8 * 1024).read_to_end(&mut diagnostic)?;
-        let diagnostic = String::from_utf8_lossy(&diagnostic);
-        let kind = if diagnostic.contains("matches no streams") {
-            CodecErrorKind::Unsupported
-        } else if diagnostic.contains("Decoder not found") || diagnostic.contains("not found for input stream") {
-            CodecErrorKind::MissingBackend
-        } else if diagnostic.contains("exceeds max pixel count") {
-            CodecErrorKind::ResourceLimit
-        } else {
-            CodecErrorKind::Corrupt
-        };
-        Err(codec_error(kind, format!("could not decode MP4 with FFmpeg ({status}): {}", diagnostic.trim())))
     }
-}
-
-impl Drop for Decoder {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn invalid_frame() -> PyErr {
-    PyOSError::new_err("invalid frame from FFmpeg")
-}
-
-fn codec_error(kind: CodecErrorKind, message: String) -> PyErr {
-    kind.into_pyerr(message, Some("MP4"), "decode")
 }

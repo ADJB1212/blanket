@@ -47,10 +47,14 @@ members = [
     "crates/blanket",
     "crates/video",
     "crates/video-aom",
+    "crates/video-de265",
     "crates/video-x265",
+    "crates/video-vvdec",
     "crates/video-vvenc",
+    "third-party/de265-sys",
     "third-party/x265-sys",
     "third-party/aom-sys",
+    "third-party/vvdec-sys",
     "third-party/vvenc-sys",
 ]
 exclude = [
@@ -119,10 +123,14 @@ blanket-stat = { path = "crates/stat" }
 blanket-histogram = { path = "crates/histogram" }
 blanket-video = { path = "crates/video" }
 blanket-video-aom = { path = "crates/video-aom" }
+blanket-video-de265 = { path = "crates/video-de265" }
 blanket-video-x265 = { path = "crates/video-x265" }
+blanket-video-vvdec = { path = "crates/video-vvdec" }
 blanket-video-vvenc = { path = "crates/video-vvenc" }
 aom-sys = { path = "third-party/aom-sys" }
+de265-sys = { path = "third-party/de265-sys" }
 x265-sys = { path = "third-party/x265-sys" }
+vvdec-sys = { path = "third-party/vvdec-sys" }
 vvenc-sys = { path = "third-party/vvenc-sys" }
 rayon = { version = "1", default-features = false }
 pyo3 = { version = "0.30", features = ["nightly"] }

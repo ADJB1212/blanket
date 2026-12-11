@@ -1,12 +1,14 @@
+mod decoder;
 mod encoder;
 mod obu;
 
 use std::path::PathBuf;
 
-use blanket_video::{FrameFormat, Video, encode_frames};
+use blanket_video::{FrameFormat, Video, VideoCodec, encode_frames, register_decoder};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::decoder::Av1Decoder;
 use crate::encoder::Encoder;
 
 #[pyfunction]
@@ -19,5 +21,6 @@ fn _encode_av1(
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    register_decoder(VideoCodec::Av1, Av1Decoder::open);
     module.add_function(wrap_pyfunction!(_encode_av1, module)?)
 }

@@ -234,6 +234,8 @@ dependencies = [
  "blanket-stat",
  "blanket-video",
  "blanket-video-aom",
+ "blanket-video-de265",
+ "blanket-video-vvdec",
  "blanket-video-vvenc",
  "blanket-video-x265",
  "pyo3",
@@ -759,8 +761,32 @@ name = "blanket-video-aom"
 version = "0.8.0"
 dependencies = [
  "aom-sys",
+ "blanket-codec-common",
+ "blanket-core",
  "blanket-video",
  "pyo3",
+]
+
+[[package]]
+name = "blanket-video-de265"
+version = "0.8.0"
+dependencies = [
+ "blanket-codec-common",
+ "blanket-core",
+ "blanket-video",
+ "de265-sys",
+ "pyo3",
+]
+
+[[package]]
+name = "blanket-video-vvdec"
+version = "0.8.0"
+dependencies = [
+ "blanket-codec-common",
+ "blanket-core",
+ "blanket-video",
+ "pyo3",
+ "vvdec-sys",
 ]
 
 [[package]]
@@ -995,6 +1021,13 @@ name = "dav1d-sys"
 version = "0.8.3"
 dependencies = [
  "libc",
+ "pkg-config",
+]
+
+[[package]]
+name = "de265-sys"
+version = "0.0.1"
+dependencies = [
  "pkg-config",
 ]
 
@@ -2609,6 +2642,14 @@ dependencies = [
  "bit-vec",
  "flo_curves",
  "num-traits",
+]
+
+[[package]]
+name = "vvdec-sys"
+version = "0.0.1"
+dependencies = [
+ "cmake",
+ "pkg-config",
 ]
 
 [[package]]

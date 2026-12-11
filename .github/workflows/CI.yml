@@ -206,7 +206,7 @@ jobs:
 
       - name: Install Deps and Setup PATH (macOS)
         run: |
-          brew install dav1d libheif aom x265 libde265 cmake ninja nasm webp little-cms2 pkgconf jpeg-xl vvenc
+          brew install dav1d libheif aom x265 libde265 cmake ninja nasm webp little-cms2 pkgconf jpeg-xl vvenc vvdec
           echo "PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           echo "LCMS2_LIB_DIR=/opt/homebrew/opt/little-cms2/lib" >> "$GITHUB_ENV"
           echo "LCMS2_INCLUDE_DIR=/opt/homebrew/opt/little-cms2/include" >> "$GITHUB_ENV"

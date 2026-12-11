@@ -1,9 +1,11 @@
 #![feature(portable_simd)]
 
 mod decode;
+mod demux;
 mod frames;
 mod mp4;
 mod pack;
+mod unpack;
 
 use std::fmt;
 use std::fs::File;
@@ -17,9 +19,11 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use tempfile::NamedTempFile;
 
-pub use self::decode::VideoDecoder;
+pub use self::decode::{CodecDecoder, DecoderFactory, VideoDecoder, register_decoder};
+pub use self::demux::{ColorInfo, TrackInfo, VideoCodec, iter_length_prefixed_nals};
 pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, EncodedVideo, Mp4Writer, VideoSample};
+pub use self::unpack::{ChromaFormat, ColorMatrix, YuvFrame, yuv_to_rgb_image};
 
 const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 

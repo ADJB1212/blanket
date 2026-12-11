@@ -95,9 +95,9 @@ runtime is missing. See setup and diagnostics in the
   C++ compiler.
 - **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
   Blanket images in display order, or `Video.decode("clip.mp4")` to load a
-  NumPy array shaped `(frames, height, width, 3)`. Both need `ffmpeg` on
-  PATH with a decoder for the input codec. Higher-depth videos decode to
-  16-bit RGB.
+  NumPy array shaped `(frames, height, width, 3)`. Decoding uses native
+  H.265, H.266, and AV1 decoders without requiring `ffmpeg`. Higher-depth
+  videos decode to 16-bit RGB.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected

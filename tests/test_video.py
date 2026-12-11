@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pytest
 
-from blanket import Image, MissingBackendError, OperationCancelledError, UnidentifiedImageError, Video
+from blanket import Image, OperationCancelledError, UnidentifiedImageError, UnsupportedCodecError, Video
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -23,19 +23,12 @@ if TYPE_CHECKING:
 
 @pytest.mark.parametrize("codec", list(Video.Codec))
 def test_decode_video_frames_and_array(tmp_path: Path, codec: Video.Codec) -> None:
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("FFmpeg is required")
     size = (70, 66)
     colors = [(220, 30, 30), (30, 220, 30), (30, 30, 220), *((level,) * 3 for level in range(40, 200, 4))]
     path = tmp_path / "frames.mp4"
     Video.write((Image.new("RGB", size, color) for color in colors), path, codec=codec, crf=18)
 
-    try:
-        frames = list(Video.iter_frames(path))
-    except MissingBackendError:
-        if codec != Video.Codec.VVC:
-            raise
-        pytest.skip("FFmpeg has no VVC decoder")
+    frames = list(Video.iter_frames(path))
     assert len(frames) == len(colors)
     depth = 16 if codec == Video.Codec.VVC else 8
     scale = 257 if depth == 16 else 1
@@ -51,8 +44,6 @@ def test_decode_video_frames_and_array(tmp_path: Path, codec: Video.Codec) -> No
 
 @pytest.mark.parametrize("depth", (10, 12))
 def test_decode_video_uses_wide_rgb_for_high_depth_hevc(tmp_path: Path, depth: int) -> None:
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("FFmpeg is required")
     size = (70, 66)
     level = (1 << (depth - 1)) + 1
     path = tmp_path / "wide.mp4"
@@ -69,8 +60,6 @@ def test_decode_video_uses_wide_rgb_for_high_depth_hevc(tmp_path: Path, depth: i
 
 
 def test_video_iterator_is_lazy_and_keeps_yielded_frames(tmp_path: Path) -> None:
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("FFmpeg is required")
     path = tmp_path / "lazy.mp4"
     decoder = Video.iter_frames(path)
     Video.write([Image.new("RGB", (64, 64), (200, 200, 200))] * 3, path, codec=Video.Codec.AV1)
@@ -85,17 +74,24 @@ def test_decode_rejects_invalid_video(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         next(Video.iter_frames(path))
     path.write_bytes(b"not a video")
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("FFmpeg is required")
     with pytest.raises(UnidentifiedImageError):
         Video.decode(path)
 
 
-def test_decode_requires_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "video.mp4"
-    path.touch()
+@pytest.mark.parametrize("codec", list(Video.Codec))
+def test_decode_does_not_require_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: Video.Codec) -> None:
+    path = tmp_path / f"{codec}.mp4"
+    Video.write([Image.new("RGB", (64, 64), (40, 120, 200))], path, codec=codec)
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(MissingBackendError, match="requires ffmpeg"):
+    decoded = Video.decode(path)
+    assert decoded.shape == (1, 64, 64, 3)
+
+
+def test_decode_rejects_unsupported_codec(tmp_path: Path) -> None:
+    path = tmp_path / "avc.mp4"
+    data = bytes(Video.encode([Image.new("RGB", (64, 64), (10, 20, 30))], codec=Video.Codec.HEVC))
+    path.write_bytes(data.replace(b"hvc1", b"avc1", 1))
+    with pytest.raises(UnsupportedCodecError, match="unsupported MP4 video codec 'avc1'"):
         next(Video.iter_frames(path))
 
 
