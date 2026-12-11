@@ -1,4 +1,9 @@
+use std::simd::Simd;
+use std::simd::cmp::SimdOrd;
+use std::simd::num::SimdUint;
+
 use blanket_core::buffers::{buffer, copy, output, reserved, reserved_buffer};
+use blanket_core::pixels::{load, load_sample_bytes};
 use blanket_core::progress::Progress;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -58,47 +63,41 @@ impl Raster {
         self.channels * self.sample_bytes
     }
 
-    fn sample(&self, pixel: usize, channel: usize) -> u32 {
-        let offset = (pixel * self.channels + channel) * self.sample_bytes;
-        if self.sample_bytes == 1 {
-            u32::from(self.pixels[offset])
-        } else {
-            u32::from(u16::from_le_bytes([self.pixels[offset], self.pixels[offset + 1]]))
+    fn distances(&self, a: &[u8], b: &[u8], output: &mut [u32]) {
+        match (self.channels, self.sample_bytes) {
+            (1, 1) => distances::<1, false>(a, b, output, self.maximum),
+            (2, 1) => distances::<2, false>(a, b, output, self.maximum),
+            (3, 1) => distances::<3, false>(a, b, output, self.maximum),
+            (4, 1) => distances::<4, false>(a, b, output, self.maximum),
+            (1, 2) => distances::<1, true>(a, b, output, self.maximum),
+            (3, 2) => distances::<3, true>(a, b, output, self.maximum),
+            (4, 2) => distances::<4, true>(a, b, output, self.maximum),
+            _ => unreachable!("validated seam-carving pixel layout"),
         }
-    }
-
-    fn distance(&self, a: usize, b: usize) -> u64 {
-        let has_alpha = matches!(self.channels, 2 | 4);
-        if !has_alpha {
-            return (0..self.channels).map(|channel| u64::from(self.sample(a, channel).abs_diff(self.sample(b, channel)))).sum();
-        }
-        let colors = self.channels - 1;
-        let alpha_a = self.sample(a, colors);
-        let alpha_b = self.sample(b, colors);
-        let mut distance = u64::from(alpha_a.abs_diff(alpha_b));
-        for channel in 0..colors {
-            let a = self.sample(a, channel) * alpha_a / self.maximum;
-            let b = self.sample(b, channel) * alpha_b / self.maximum;
-            distance += u64::from(a.abs_diff(b));
-        }
-        distance
     }
 
     fn seam(&self, progress: &Progress) -> PyResult<Vec<usize>> {
         let mut costs = reserved::<u64>(self.width)?;
         costs.resize(self.width, 0);
         let mut next = copy(&costs)?;
-        let mut vertical = copy(&costs)?;
+        let mut right = reserved(self.width)?;
+        right.resize(self.width, 0);
+        let mut above = copy(&right)?;
+        let mut below = copy(&right)?;
         let mut parents = reserved::<u8>(self.width * self.height)?;
-        for y in 0..self.height {
+        let stride = self.stride();
+        let row_bytes = self.width * stride;
+        for (y, row) in self.pixels.chunks_exact(row_bytes).enumerate() {
+            self.distances(row, &row[stride..], &mut right[..self.width - 1]);
+            if y + 1 < self.height {
+                self.distances(row, &self.pixels[(y + 1) * row_bytes..], &mut below);
+            } else {
+                below.fill(0);
+            }
             let mut left = 0;
-            for (x, cost) in next.iter_mut().enumerate() {
-                let pixel = y * self.width + x;
-                let right = if x + 1 < self.width { self.distance(pixel, pixel + 1) } else { 0 };
-                let down = if y + 1 < self.height { self.distance(pixel, pixel + self.width) } else { 0 };
-                let energy = left + right + vertical[x] + down;
+            for (x, (((cost, &right), &above), &below)) in next.iter_mut().zip(&right).zip(&above).zip(&below).enumerate() {
+                let energy = u64::from(left + right + above + below);
                 left = right;
-                vertical[x] = down;
                 let mut parent = x;
                 if x > 0 && costs[x - 1] < costs[parent] {
                     parent = x - 1;
@@ -110,6 +109,7 @@ impl Raster {
                 *cost = energy + costs[parent];
             }
             std::mem::swap(&mut costs, &mut next);
+            std::mem::swap(&mut above, &mut below);
             if (y + 1) % 16 == 0 {
                 progress.checkpoint()?;
             }
@@ -190,6 +190,52 @@ impl Raster {
     }
 }
 
+fn distances<const C: usize, const WIDE: bool>(a: &[u8], b: &[u8], output: &mut [u32], maximum: u32) {
+    const LANES: usize = 16;
+    let stride = C * if WIDE { 2 } else { 1 };
+    let shift = Simd::splat(maximum.count_ones());
+    let read = |bytes| -> [Simd<u32, LANES>; C] {
+        if WIDE { load_sample_bytes::<C>(bytes).map(SimdUint::cast) } else { load::<C>(bytes).map(SimdUint::cast) }
+    };
+    let add = |distance: Simd<u32, LANES>, a: Simd<u32, LANES>, b: Simd<u32, LANES>| distance + (a.simd_max(b) - a.simd_min(b));
+    let (blocks, tail) = output.as_chunks_mut::<LANES>();
+    for (block, dst) in blocks.iter_mut().enumerate() {
+        let start = block * LANES * stride;
+        let (a, b) = (read(&a[start..]), read(&b[start..]));
+        let mut distance = Simd::splat(0);
+        if matches!(C, 2 | 4) {
+            let (alpha_a, alpha_b) = (a[C - 1], b[C - 1]);
+            distance = add(distance, alpha_a, alpha_b);
+            // For products bounded by (2^depth - 1)^2 this is exact floor division.
+            let scale = |value| (value + Simd::splat(1) + (value >> shift)) >> shift;
+            for c in 0..C - 1 {
+                distance = add(distance, scale(a[c] * alpha_a), scale(b[c] * alpha_b));
+            }
+        } else {
+            for c in 0..C {
+                distance = add(distance, a[c], b[c]);
+            }
+        }
+        *dst = distance.to_array();
+    }
+    let start = blocks.len() * LANES * stride;
+    for ((dst, a), b) in tail.iter_mut().zip(a[start..].chunks_exact(stride)).zip(b[start..].chunks_exact(stride)) {
+        let read = |pixel: &[u8], c| {
+            if WIDE { u32::from(u16::from_le_bytes([pixel[c * 2], pixel[c * 2 + 1]])) } else { u32::from(pixel[c]) }
+        };
+        *dst = (0..C)
+            .map(|c| {
+                let (av, bv) = (read(a, c), read(b, c));
+                if matches!(C, 2 | 4) && c < C - 1 {
+                    (av * read(a, C - 1) / maximum).abs_diff(bv * read(b, C - 1) / maximum)
+                } else {
+                    av.abs_diff(bv)
+                }
+            })
+            .sum();
+    }
+}
+
 fn remove_seam<T: Copy>(pixels: &mut Vec<T>, width: usize, stride: usize, seam: &[usize]) {
     for (y, &x) in seam.iter().enumerate() {
         let source = y * width * stride;
@@ -203,6 +249,46 @@ fn remove_seam<T: Copy>(pixels: &mut Vec<T>, width: usize, stride: usize, seam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_distances<const C: usize, const WIDE: bool>(maximum: u32) {
+        let stride = C * if WIDE { 2 } else { 1 };
+        for count in [0, 1, 15, 16, 17, 31, 32, 33] {
+            let samples = |seed| {
+                let mut bytes = vec![42];
+                for i in 0..count * C {
+                    let sample = match i % 7 {
+                        0 => 0,
+                        1 => maximum,
+                        _ => (i as u32 * 7919 + seed) & maximum,
+                    };
+                    bytes.extend_from_slice(&sample.to_le_bytes()[..stride / C]);
+                }
+                bytes
+            };
+            let (a, b) = (samples(123), samples(41213));
+            let mut actual = vec![u32::MAX; count + 2];
+            distances::<C, WIDE>(&a[1..], &b[1..], &mut actual[1..=count], maximum);
+            for (i, (a, b)) in a[1..].chunks_exact(stride).zip(b[1..].chunks_exact(stride)).enumerate() {
+                let mut expected = [0];
+                distances::<C, WIDE>(a, b, &mut expected, maximum);
+                assert_eq!(actual[i + 1], expected[0]);
+            }
+            assert_eq!((actual[0], actual[count + 1]), (u32::MAX, u32::MAX));
+        }
+    }
+
+    #[test]
+    fn neighbor_vectors_match_scalar_for_unaligned_rows() {
+        check_distances::<1, false>(255);
+        check_distances::<2, false>(255);
+        check_distances::<3, false>(255);
+        check_distances::<4, false>(255);
+        for maximum in [1023, 4095, 65535] {
+            check_distances::<1, true>(maximum);
+            check_distances::<3, true>(maximum);
+            check_distances::<4, true>(maximum);
+        }
+    }
 
     #[test]
     fn unchanged_size_shares_storage_until_mutation() {
