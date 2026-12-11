@@ -1,4 +1,4 @@
-use blanket_codec_common::{DecodeError, decode_error};
+use blanket_codec_common::{DecodeError, decode_error, with_stream_bytes};
 use blanket_codec_jpeg::stream::JpegStreamDecoder;
 use blanket_codec_jxl::stream::JxlStreamDecoder;
 use blanket_core::Image;
@@ -72,10 +72,14 @@ impl StreamingDecoder {
         Ok(Self { decoder: Some(decoder) })
     }
 
-    fn feed(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+    #[pyo3(signature = (data, offset=0))]
+    fn feed(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>, offset: usize) -> PyResult<()> {
         let decoder = self.decoder.as_mut().ok_or_else(|| PyValueError::new_err("closed decoder"))?;
         let format = decoder.format();
-        let result = py.detach(|| decoder.feed(data));
+        let result = with_stream_bytes(data, |data| {
+            let data = data.get(offset..).ok_or_else(|| PyValueError::new_err("stream offset exceeds input size"))?;
+            Ok(py.detach(|| decoder.feed(data)))
+        })?;
         if let Err(error) = result {
             self.decoder = None;
             return Err(error.into_pyerr(Some(format)));

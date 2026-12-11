@@ -226,6 +226,17 @@ def test_completed_parser_snapshots_can_be_mutated_independently(format: str) ->
 
 
 @pytest.mark.parametrize("format", ["JPEG", "JXL"])
+def test_parser_sniffs_split_header_in_offset_view(format: str) -> None:
+    data = jpeg_encoded() if format == "JPEG" else encoded("RGB")
+    view = memoryview(b"pad" + data + b"ignored")[3:-7]
+    parser = ImageFile.Parser()
+    parser.feed(view[:1])
+    parser.feed(view[1:31])
+    parser.feed(view[31:])
+    assert parser.close().tobytes() == Image.decode(data).tobytes()
+
+
+@pytest.mark.parametrize("format", ["JPEG", "JXL"])
 def test_parser_accepts_noncontiguous_memoryview_chunks(format: str) -> None:
     data = jpeg_encoded() if format == "JPEG" else encoded("RGB")
     storage = bytearray(2 * len(data))
@@ -266,7 +277,7 @@ def test_png_wide_rows(mode: str, depth: int) -> None:
     raw = b"".join(value.to_bytes(2, "little") for i in range(17 * 9 * channels) for value in [(i * 1973) & maximum])
     output = BytesIO()
     with ImageFile.PngWriter(output, mode, (17, 9), bit_depth=depth) as writer:
-        writer.write(memoryview(raw))
+        writer.write(memoryview(b"pad" + raw + b"ignored")[3:-7])
     result = Image.open(BytesIO(output.getvalue()))
     assert_image_properties(result, mode=mode, bit_depth=depth, pixels=raw)
     reference = image_buffer(Image.frombytes(mode, (17, 9), raw, bit_depth=depth), "PNG")

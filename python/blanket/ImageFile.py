@@ -98,8 +98,9 @@ class Parser:
             view = view.cast("B") if view.c_contiguous else view.tobytes()
         try:
             decoder = self._decoder
+            offset = 0
             if decoder is None:
-                whole_chunk = isinstance(view, bytes) and not self._prefix
+                whole_chunk = not self._prefix
                 count = min(12 - len(self._prefix), len(view))
                 self._prefix.extend(view[:count])
                 prefix = self._prefix
@@ -112,15 +113,12 @@ class Parser:
                 else:
                     raise UnidentifiedImageError("streaming decode supports JXL and JPEG")
                 self._decoder = decoder
-                if whole_chunk:
-                    decoder.feed(view)
-                    self._prefix.clear()
-                    return
-                decoder.feed(bytes(prefix))
+                if not whole_chunk:
+                    decoder.feed(bytes(prefix))
+                    offset = count
                 self._prefix.clear()
-                view = memoryview(view)[count:] if isinstance(view, bytes) else view[count:]
-            if view:
-                decoder.feed(view if isinstance(view, bytes) else view.tobytes())
+            if offset < len(view):
+                decoder.feed(view, offset)
         except Exception:
             self._closed = True
             self._decoder = None
@@ -222,7 +220,7 @@ class PngWriter:
         """
         if self._writer is None:
             raise ValueError("closed PNG writer")
-        self._writer.write(data if isinstance(data, bytes) else memoryview(data).tobytes())
+        self._writer.write(data)
 
     def close(self) -> None:
         """

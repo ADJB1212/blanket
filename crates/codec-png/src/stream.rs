@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use blanket_codec_common::{codec_error, validate_dimensions};
+use blanket_codec_common::{codec_error, validate_dimensions, with_stream_bytes};
 use pyo3::exceptions::{PyBlockingIOError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyInt};
@@ -146,10 +146,36 @@ impl PngStreamWriter {
         Ok(Self { writer: Some(writer), error, active, stride, remaining: stride * height as usize, depth, converted: Vec::new() })
     }
 
-    fn write(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+    fn write(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<()> {
         if self.writer.is_none() {
             return Err(PyValueError::new_err("closed PNG writer"));
         }
+        with_stream_bytes(data, |data| self.write_rows(py, data))
+    }
+
+    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        let Some(writer) = self.writer.take() else { return Ok(()) };
+        if self.remaining > 0 {
+            self.active.store(false, Ordering::Relaxed);
+            return Err(PyOSError::new_err("incomplete PNG rows"));
+        }
+        py.detach(move || writer.finish().map_err(|error| error.to_string()))
+            .map_err(|error| self.error.lock().expect("sink error lock").take().unwrap_or_else(|| codec_error(error)))?;
+        let error = self.error.lock().expect("sink error lock").take();
+        if let Some(error) = error {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        self.active.store(false, Ordering::Relaxed);
+        self.writer = None;
+    }
+}
+
+impl PngStreamWriter {
+    fn write_rows(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
         if !data.len().is_multiple_of(self.stride) || data.len() > self.remaining {
             return Err(PyValueError::new_err("write requires complete rows within the declared image size"));
         }
@@ -185,25 +211,5 @@ impl PngStreamWriter {
         }
         self.remaining -= data.len();
         Ok(())
-    }
-
-    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-        let Some(writer) = self.writer.take() else { return Ok(()) };
-        if self.remaining > 0 {
-            self.active.store(false, Ordering::Relaxed);
-            return Err(PyOSError::new_err("incomplete PNG rows"));
-        }
-        py.detach(move || writer.finish().map_err(|error| error.to_string()))
-            .map_err(|error| self.error.lock().expect("sink error lock").take().unwrap_or_else(|| codec_error(error)))?;
-        let error = self.error.lock().expect("sink error lock").take();
-        if let Some(error) = error {
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn abort(&mut self) {
-        self.active.store(false, Ordering::Relaxed);
-        self.writer = None;
     }
 }

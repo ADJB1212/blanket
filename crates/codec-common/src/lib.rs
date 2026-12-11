@@ -2,9 +2,38 @@
 
 use blanket_core::Image;
 use blanket_core::progress::Progress;
+use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyMemoryView};
 use zerocopy::IntoBytes;
+
+/// Borrow immutable stream bytes or snapshot a buffer before native processing.
+pub fn with_stream_bytes<T>(data: &Bound<'_, PyAny>, read: impl FnOnce(&[u8]) -> PyResult<T>) -> PyResult<T> {
+    if let Ok(bytes) = data.cast::<PyBytes>() {
+        return read(bytes.as_bytes());
+    }
+    let view = match data.cast::<PyMemoryView>() {
+        Ok(view) => view.clone(),
+        Err(_) => PyMemoryView::from(data)?,
+    };
+    if let Ok(owner) = view.getattr("obj")?.cast_into_exact::<PyBytes>()
+        && let Ok(buffer) = PyBuffer::<u8>::get(view.as_any())
+        && buffer.readonly()
+        && buffer.is_c_contiguous()
+        && buffer.suboffsets().is_none()
+    {
+        // Reborrow from the immutable owner after checking the view's bounds.
+        let bytes = owner.as_bytes();
+        if let Some(start) = buffer.buf_ptr().addr().checked_sub(bytes.as_ptr().addr())
+            && let Some(slice) = bytes.get(start..).and_then(|tail| tail.get(..buffer.len_bytes()))
+        {
+            return read(slice);
+        }
+    }
+    let snapshot = view.call_method0("tobytes")?.cast_into::<PyBytes>()?;
+    read(snapshot.as_bytes())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CodecErrorKind {
