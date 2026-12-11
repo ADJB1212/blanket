@@ -3182,7 +3182,6 @@ class Image:
         self._ensure_loaded()
         with progress_display(progress, show_progress=show_progress, description="Resizing") as report:
             source = self if report is None else self.copy()
-            native = source._native
             if not linear_light and source.mode not in ("RGB;F", "RGBA;F") and box[0] == int(box[0]) and box[1] == int(box[1]) and (box[2] - box[0], box[3] - box[1]) == size:
                 _checkpoint(report, 0)
                 crop_box = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
@@ -3192,6 +3191,7 @@ class Image:
                     result = source.crop(crop_box)
                 _checkpoint(report, 1)
                 return result
+            native = source._native
             if linear_light or source.mode in ("RGB;F", "RGBA;F"):
                 native = ops_color_resize(native, size, method, box, linear_light and transfer == "srgb", premultiply_alpha, report)
             elif size == source.size and box == (0, 0, *source.size):

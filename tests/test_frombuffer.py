@@ -13,6 +13,26 @@ from blanket import Image, ImageDraw
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
 
+@pytest.mark.parametrize("box", [None, (1, 1, 3, 2)])
+def test_mapped_resize_without_scaling_snapshots_once(monkeypatch, box):
+    from blanket._buffer import BufferMap
+
+    data = bytearray(range(24))
+    image = Image.frombuffer("L", (6, 4), data)
+    snapshot = BufferMap.snapshot
+    calls = 0
+
+    def count_snapshot(mapping, palette):
+        nonlocal calls
+        calls += 1
+        return snapshot(mapping, palette)
+
+    monkeypatch.setattr(BufferMap, "snapshot", count_snapshot)
+    result = image.resize(image.size if box is None else (2, 1), box=box)
+    assert calls == 1
+    assert result.tobytes() == (bytes(data) if box is None else bytes([7, 8]))
+
+
 @pytest.mark.parametrize("orientation", [1, -1])
 @pytest.mark.parametrize("offset", [0, 1, 7])
 @pytest.mark.parametrize("storage", [bytes, bytearray])
