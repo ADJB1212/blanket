@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyMemoryView, PySlice, PyTuple};
 use rustc_hash::FxHashMap;
 
@@ -13,6 +14,73 @@ use super::pixels::{
 use super::queries::{bounding_box_l, bounding_box_packed, count_colors, count_colors_map, extrema, integer_extrema, sample_extrema};
 use super::validation::expected_len;
 use super::{Image, PixelMode};
+
+impl Image {
+    fn put_byte_data(&mut self, data: &Bound<'_, PyAny>, length: usize, scale: f64, offset: f64) -> PyResult<bool> {
+        let py = data.py();
+        let bytes = data.cast_exact::<PyBytes>().ok().map(|b| b.as_bytes());
+        let buffer = if data.is_exact_instance_of::<PyByteArray>() {
+            Some((PyBuffer::<u8>::get(data)?, data.clone()))
+        } else if let Ok(view) = data.cast_exact::<PyMemoryView>()
+            && view.getattr("format")?.extract::<&str>()? == "B"
+            && view.getattr("ndim")?.extract::<usize>()? == 1
+        {
+            Some((PyBuffer::<u8>::get(data)?, view.getattr("obj")?))
+        } else if bytes.is_some() {
+            None
+        } else {
+            return Ok(false);
+        };
+        let identity = scale == 1.0 && offset == 0.0;
+        let replace = length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|p| Arc::strong_count(p) > 1);
+        if replace
+            && identity
+            && let Some(source) = bytes
+        {
+            self.pixels = Some(Arc::new(py.detach(|| crate::buffers::copy(source))?));
+            self.shared_pixels = None;
+            return Ok(true);
+        }
+        let mut replacement = replace.then(|| super::alloc_pixels(length)).transpose()?;
+        let target = if let Some(pixels) = &mut replacement {
+            pixels.as_mut_slice()
+        } else {
+            self.ensure_owned()?;
+            &mut self.write_pixels(py)?[..length]
+        };
+        if let Some((buffer, exporter)) = buffer {
+            with_critical_section(&exporter, || buffer.copy_to_slice(py, target))?;
+        }
+        py.detach(|| {
+            if identity {
+                if let Some(source) = bytes {
+                    target.copy_from_slice(source);
+                }
+                return;
+            }
+            let convert = |v: u8| (f64::from(v) * scale + offset).clamp(0.0, 255.0) as u8;
+            if length < 256 {
+                for (i, dst) in target.iter_mut().enumerate() {
+                    *dst = convert(bytes.map_or(*dst, |source| source[i]));
+                }
+                return;
+            }
+            let table: [u8; 256] = std::array::from_fn(|v| convert(v as u8));
+            if let Some(source) = bytes {
+                blanket_kernels::ops::lut::<1>(source, target, &table);
+            } else {
+                for value in target {
+                    *value = table[usize::from(*value)];
+                }
+            }
+        });
+        if let Some(replacement) = replacement {
+            self.pixels = Some(Arc::new(replacement));
+            self.shared_pixels = None;
+        }
+        Ok(true)
+    }
+}
 
 #[pymethods]
 impl Image {
@@ -335,40 +403,7 @@ impl Image {
         if length == 0 && !self.mode.is_float() && !self.mode.is_integer() {
             return Ok(());
         }
-        if self.bit_depth == 8
-            && self.mode.channels() == 1
-            && let Ok(bytes) = data.cast_exact::<PyBytes>()
-        {
-            let source = bytes.as_bytes();
-            let identity = scale == 1.0 && offset == 0.0;
-            let write = |target: &mut [u8]| {
-                if identity {
-                    target.copy_from_slice(source);
-                } else if source.len() < 256 {
-                    for (dst, &v) in target.iter_mut().zip(source) {
-                        *dst = (f64::from(v) * scale + offset).clamp(0.0, 255.0) as u8;
-                    }
-                } else {
-                    let table: [u8; 256] = std::array::from_fn(|v| (v as f64 * scale + offset).clamp(0.0, 255.0) as u8);
-                    blanket_kernels::ops::lut::<1>(source, target, &table);
-                }
-            };
-            if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|p| Arc::strong_count(p) > 1) {
-                let replacement = data.py().detach(|| {
-                    if identity {
-                        return crate::buffers::copy(source);
-                    }
-                    let mut pixels = super::alloc_pixels(length)?;
-                    write(&mut pixels);
-                    Ok(pixels)
-                })?;
-                self.pixels = Some(Arc::new(replacement));
-                self.shared_pixels = None;
-            } else {
-                self.ensure_owned()?;
-                let target = &mut self.write_pixels(data.py())?[..length];
-                data.py().detach(|| write(target));
-            }
+        if self.bit_depth == 8 && self.mode.channels() == 1 && self.put_byte_data(data, length, scale, offset)? {
             return Ok(());
         }
         self.ensure_owned()?;
