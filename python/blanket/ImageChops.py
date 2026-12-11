@@ -136,7 +136,9 @@ def _binary(image1: Image.Image, image2: Image.Image, operation: str, scale: flo
     """Apply native channel arithmetic and copy metadata from the first image."""
     image1._ensure_loaded()
     image2._ensure_loaded()
-    result = Image.Image(chops_binary(image1._native, image2._native, operation, scale, offset))
+    first = image1._native
+    second = first if image1 is image2 else image2._native
+    result = Image.Image(chops_binary(first, second, operation, scale, offset))
     result.info.update(image1._metadata_info())
     return result
 

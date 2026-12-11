@@ -8,7 +8,7 @@ import pytest
 from helpers import assert_image_properties, assert_pixels_equal, assert_raises
 from PIL import Image as PillowImage, ImageDraw as PillowDraw
 
-from blanket import Image, ImageDraw
+from blanket import Image, ImageChops, ImageDraw
 
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
@@ -43,6 +43,24 @@ def test_packed_export_skips_native_snapshot(monkeypatch, mode):
     data[1] = 99
     assert before == bytes(range(1, length + 1))
     assert image.tobytes() == data[1 : length + 1]
+
+
+def test_binary_operation_reuses_same_mapping(monkeypatch):
+    from blanket._buffer import BufferMap
+
+    data = bytearray(range(24))
+    image = Image.frombuffer("L", (6, 4), data)
+    snapshot = BufferMap.snapshot
+
+    def snapshot_then_change(mapping, palette):
+        result = snapshot(mapping, palette)
+        data[0] += 1
+        return result
+
+    monkeypatch.setattr(BufferMap, "snapshot", snapshot_then_change)
+    assert ImageChops.difference(image, image).getbbox() is None
+    assert data[0] == 1
+    assert ImageChops.add(image, image).getpixel((0, 0)) == 2
 
 
 @pytest.mark.parametrize("box", [None, (1, 1, 3, 2)])
