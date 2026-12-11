@@ -11,6 +11,8 @@ use blanket_resample_kernels::remap::{Accumulator, lens_map};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::lens::{Calibration, Vignetting};
+
 #[derive(Clone, Copy)]
 enum Border {
     Constant,
@@ -52,6 +54,7 @@ struct Sampler<'a> {
     maximum: f64,
     border: Border,
     fill: &'a [f64],
+    vignetting: Option<Vignetting>,
 }
 
 impl Sampler<'_> {
@@ -68,11 +71,36 @@ impl Sampler<'_> {
         }
     }
 
-    fn pixel(&self, x: i64, y: i64) -> Option<&[u8]> {
-        let x = self.border.index(x, self.width)?;
-        let y = self.border.index(y, self.height)?;
+    fn position(&self, x: i64, y: i64) -> Option<(usize, usize)> {
+        Some((self.border.index(x, self.width)?, self.border.index(y, self.height)?))
+    }
+
+    fn at(&self, x: usize, y: usize) -> &[u8] {
         let offset = (y * self.width + x) * self.channels * self.sample_bytes;
-        Some(&self.source[offset..offset + self.channels * self.sample_bytes])
+        &self.source[offset..offset + self.channels * self.sample_bytes]
+    }
+
+    fn pixel(&self, x: i64, y: i64) -> Option<&[u8]> {
+        let (x, y) = self.position(x, y)?;
+        Some(self.at(x, y))
+    }
+
+    fn color_channels(&self) -> usize {
+        if self.channels < 3 { 1 } else { 3 }
+    }
+
+    fn sample_exact(&self, x: i64, y: i64, destination: &mut [u8]) {
+        if let Some((x, y)) = self.position(x, y) {
+            let pixel = self.at(x, y);
+            destination.copy_from_slice(pixel);
+            if let Some(model) = self.vignetting {
+                let response = model.response_at(x, y);
+                let values: [f64; 3] = std::array::from_fn(|c| if c < self.color_channels() { self.read(pixel, c) / response } else { 0.0 });
+                self.write(&values[..self.color_channels()], destination);
+            }
+        } else {
+            self.write(self.fill, destination);
+        }
     }
 
     fn write(&self, values: &[f64], destination: &mut [u8]) {
@@ -97,11 +125,7 @@ impl Sampler<'_> {
         let y = self.border.coordinate(y, self.height);
         let (ix, iy) = (x.floor() as i64, y.floor() as i64);
         if method == 0 {
-            if let Some(pixel) = self.pixel(ix, iy) {
-                destination.copy_from_slice(pixel);
-            } else {
-                self.write(self.fill, destination);
-            }
+            self.sample_exact(ix, iy, destination);
             return;
         }
         let (x, y) = (x - 0.5, y - 0.5);
@@ -109,11 +133,7 @@ impl Sampler<'_> {
         let (tx, ty) = (x - x.floor(), y - y.floor());
         // Preserve exact samples, including hidden color and float bit patterns.
         if tx == 0.0 && ty == 0.0 {
-            if let Some(pixel) = self.pixel(ix, iy) {
-                destination.copy_from_slice(pixel);
-            } else {
-                self.write(self.fill, destination);
-            }
+            self.sample_exact(ix, iy, destination);
             return;
         }
         let alpha = self.channels - 1;
@@ -130,9 +150,26 @@ impl Sampler<'_> {
                 if weight == 0.0 {
                     continue;
                 }
-                let pixel = self.pixel(ix + i64::from(dx), iy + i64::from(dy));
-                let get = |channel| pixel.map_or(self.fill[channel], |pixel| self.read(pixel, channel));
-                let samples = std::array::from_fn(|channel| if channel < self.channels { get(channel) } else { 0.0 });
+                let (x, y) = (ix + i64::from(dx), iy + i64::from(dy));
+                let samples = if let Some(model) = self.vignetting
+                    && let Some((x, y)) = self.position(x, y)
+                {
+                    let pixel = self.at(x, y);
+                    let response = model.response_at(x, y);
+                    std::array::from_fn(|c| {
+                        if c < self.color_channels() {
+                            self.read(pixel, c) / response
+                        } else if c < self.channels {
+                            self.read(pixel, c)
+                        } else {
+                            0.0
+                        }
+                    })
+                } else {
+                    let pixel = self.pixel(x, y);
+                    let get = |channel| pixel.map_or(self.fill[channel], |pixel| self.read(pixel, channel));
+                    std::array::from_fn(|channel| if channel < self.channels { get(channel) } else { 0.0 })
+                };
                 accumulator.add(samples, weight);
             }
         }
@@ -183,12 +220,14 @@ fn sampler<'a>(image: &'a Image, method: u8, border: Border, fill: &'a [f64]) ->
         maximum,
         border,
         fill,
+        vignetting: None,
     })
 }
 
-#[pyfunction]
+#[pyfunction(signature = (image, coordinates, method, border, fill, premultiply_alpha, calibration=None))]
 pub(crate) fn ops_remap(
     py: Python<'_>, image: &Image, coordinates: &Image, method: u8, border: &str, fill: Vec<f64>, premultiply_alpha: bool,
+    calibration: Option<Calibration>,
 ) -> PyResult<Image> {
     if coordinates.pixel_mode() != PixelMode::RgbF {
         return Err(PyValueError::new_err("coordinate maps require RGB;F mode"));
@@ -200,7 +239,19 @@ pub(crate) fn ops_remap(
         "wrap" => Border::Wrap,
         _ => return Err(PyValueError::new_err("border must be constant, clamp, reflect, or wrap")),
     };
-    let sampler = sampler(image, method, border, &fill)?;
+    let mut sampler = sampler(image, method, border, &fill)?;
+    let mut chromatic = (1.0, 1.0);
+    let mut center = (0.0, 0.0);
+    if let Some((origin, focal, scales, coefficients)) = calibration {
+        if !<[f64; 2]>::from(scales).into_iter().all(|v| v.is_finite() && v > 0.0) || scales != (1.0, 1.0) && sampler.channels < 3 {
+            return Err(PyValueError::new_err("chromatic scales must be finite and positive and require an RGB image"));
+        }
+        if coefficients != (0.0, 0.0) {
+            sampler.vignetting = Some(Vignetting::new(image.size(), origin, focal, coefficients)?);
+        }
+        chromatic = scales;
+        center = origin;
+    }
     let stride = image.raw_bytes_per_pixel();
     let map = coordinates.raw_data()?;
     let mut pixels = buffer(coordinates.size(), stride)?;
@@ -210,7 +261,20 @@ pub(crate) fn ops_remap(
                 let offset = (chunk * 4096 + i) * 12;
                 let x = f32::from_le_bytes(map[offset..offset + 4].try_into().unwrap());
                 let y = f32::from_le_bytes(map[offset + 4..offset + 8].try_into().unwrap());
-                sampler.sample(f64::from(x), f64::from(y), method, premultiply_alpha, pixel);
+                let (x, y) = (f64::from(x), f64::from(y));
+                sampler.sample(x, y, method, premultiply_alpha, pixel);
+                if chromatic != (1.0, 1.0) {
+                    let mut shifted = [0; 16];
+                    for (c, scale) in [(0, chromatic.0), (2, chromatic.1)] {
+                        if scale != 1.0 {
+                            let sx = center.0 + (x - center.0) * scale;
+                            let sy = center.1 + (y - center.1) * scale;
+                            sampler.sample(sx, sy, method, premultiply_alpha, &mut shifted[..stride]);
+                            let sample = c * sampler.sample_bytes..(c + 1) * sampler.sample_bytes;
+                            pixel[sample.clone()].copy_from_slice(&shifted[sample]);
+                        }
+                    }
+                }
             }
         });
         output(image, coordinates.size(), pixels)

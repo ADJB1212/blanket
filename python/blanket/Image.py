@@ -3088,6 +3088,11 @@ class Image:
             result = image.remap(coordinates, Image.Resampling.BILINEAR, border="clamp")
             ```
         """
+        return self._remap(coordinates, resample, border, fillcolor, premultiply_alpha)
+
+    def _remap(
+        self, coordinates: Image, resample: int, border: str, fillcolor: float | Sequence[float], premultiply_alpha: bool, calibration: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]] | None = None
+    ) -> Image:
         if not isinstance(coordinates, Image):
             raise TypeError("coordinates must be a Blanket Image")
         if resample not in (Resampling.NEAREST, Resampling.BILINEAR, Resampling.BICUBIC):
@@ -3102,7 +3107,7 @@ class Image:
         coordinates.load()
         channels = len(self.getbands())
         fill = [float(fillcolor)] * channels if isinstance(fillcolor, (int, float)) else [float(value) for value in fillcolor]
-        result = Image(ops_remap(self._native, coordinates._native, resample, border, fill, premultiply_alpha))
+        result = Image(ops_remap(self._native, coordinates._native, resample, border, fill, premultiply_alpha, calibration))
         result.info.update(self._metadata_info())
         return result
 
@@ -3231,12 +3236,16 @@ class Image:
             ```
         """
         self._check_open()
+        center, focal = self._lens_geometry(center, focal)
+        return Image(ops_lens_map(self.size, (k1, k2, k3), center, focal))
+
+    def _lens_geometry(self, center: tuple[float, float] | None, focal: tuple[float, float] | None) -> tuple[tuple[float, float], tuple[float, float]]:
         if center is None:
             center = (self.width / 2, self.height / 2)
         if focal is None:
             radius = max(self.size) / 2
             focal = (radius, radius)
-        return Image(ops_lens_map(self.size, (k1, k2, k3), center, focal))
+        return center, focal
 
     def lens_correct(
         self,
@@ -3246,43 +3255,71 @@ class Image:
         k3: float = 0,
         center: tuple[float, float] | None = None,
         focal: tuple[float, float] | None = None,
+        chromatic: tuple[float, float] = (1.0, 1.0),
+        vignetting: tuple[float, float] = (0.0, 0.0),
         resample: int = Resampling.BILINEAR,
         border: str = "constant",
         fillcolor: float | Sequence[float] = 0,
         premultiply_alpha: bool = True,
     ) -> Image:
-        """Return a radially corrected copy using lens_map followed by remap.
+        """Correct radial distortion, lateral color shifts, and radial falloff.
 
-        Preserve size, mode, sample depth, and current-frame metadata. Use
-        calibrated coefficients with the mapping direction described by lens_map.
+        Use the destination-to-source direction described by `lens_map`.
+        For RGB images, green uses that map directly while red and blue
+        scale the mapped displacement about the optical center. Alpha
+        follows the unscaled map.
 
         Args:
-            k1: First radial coefficient.
-            k2: Second radial coefficient.
-            k3: Third radial coefficient.
-            center: Optical center; defaults to (width/2, height/2).
-            focal: Positive (fx, fy) normalization lengths in pixels.
-            resample: NEAREST, BILINEAR (default), or BICUBIC.
-            border: "constant", "clamp", "reflect", or "wrap".
-            fillcolor: Finite scalar or per-channel samples for constant borders.
-            premultiply_alpha: Interpolate straight alpha colors in premultiplied form.
+            k1: Finite coefficient of the squared normalized radius.
+            k2: Finite coefficient of the fourth power of the radius.
+            k3: Finite coefficient of the sixth power of the radius.
+            center: Optical center `(cx, cy)` in pixel coordinates.
+                `None` uses `(width / 2, height / 2)`.
+            focal: Finite positive `(fx, fy)` normalization lengths in
+                pixels. `None` uses `max(width, height) / 2` on both axes.
+            chromatic: Finite positive `(red_scale, blue_scale)` relative
+                to green. `(1, 1)` gives every band the same geometry.
+                Use `ImageFilter.estimate_chromatic_aberration` to fit the
+                scales from measured RGB edge correspondences.
+            vignetting: `(v1, v2)` for the relative response
+                `1 + v1*r² + v2*r⁴` at the normalized source radius.
+                Divide each source tap's color by that response before
+                interpolation. The response must remain finite and
+                positive. Use the same center and focal lengths as the fit
+                from `ImageFilter.estimate_vignetting`.
+            resample: `Resampling.NEAREST`, `BILINEAR` (default), or
+                Catmull-Rom `BICUBIC`.
+            border: Extend with a `"constant"` fill, `"clamp"` to the
+                nearest source pixel, `"reflect"` with repeated edge
+                pixels, or `"wrap"` across the opposite edge.
+            fillcolor: Finite scalar or per-channel values in native
+                sample units for out-of-bounds taps with a constant border.
+            premultiply_alpha: Interpolate straight-alpha colors in
+                premultiplied form. `False` interpolates each band
+                independently.
 
         Returns:
-            A new image with radial distortion corrected.
+            A corrected image with the source size, mode, sample depth, and
+            current-frame metadata. Supported modes match `remap`.
 
         Raises:
-            ValueError: A coefficient, center, focal length, border, or fill color is invalid.
+            TypeError: An argument has an unsupported type.
+            ValueError: The source mode or dimensions, geometry, calibration,
+                resampling method, border, or fill values are invalid.
 
         Examples:
             ```python
             from blanket import Image
 
             image = Image.new("RGB", (8, 8), (40, 100, 180))
-            result = image.lens_correct(k1=-0.1, border="clamp")
+            result = image.lens_correct(k1=-0.1, chromatic=(1.01, 0.99), vignetting=(-0.12, 0.02), border="clamp")
             ```
         """
         coordinates = self.lens_map(k1=k1, k2=k2, k3=k3, center=center, focal=focal)
         try:
+            if chromatic != (1.0, 1.0) or vignetting != (0.0, 0.0):
+                center, focal = self._lens_geometry(center, focal)
+                return self._remap(coordinates, resample, border, fillcolor, premultiply_alpha, (center, focal, chromatic, vignetting))
             return self.remap(coordinates, resample, border=border, fillcolor=fillcolor, premultiply_alpha=premultiply_alpha)
         finally:
             coordinates.close()

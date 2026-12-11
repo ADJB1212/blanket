@@ -481,22 +481,24 @@ with new processing semantics exposed explicitly.
 - [x] **Lens correction and remapping** — `Image.lens_correct` and reusable
       `Image.lens_map` / `Image.remap` coordinate maps, with nearest, bilinear,
       or bicubic interpolation and constant, clamp, reflect, or wrap borders
-- [ ] **Frequency-domain filtering** — 2D FFT/IFFT, power spectra, and notch or
-      bandpass masks on float images for periodic noise removal and spectral
-      analysis
-- [ ] **Guided and domain-transform filters** — edge-aware smoothing and joint
-      upsampling guided by a reference image in linear time with respect to
-      radius
-- [ ] **Non-local means denoising** — patch-based luminance and chroma
-      denoising with configurable patch size, search window, and noise strength
-- [ ] **Chromatic aberration and vignetting estimation** — fit radial
-      lens-falloff and channel-scale parameters from edge or flat-field samples
-      to feed `Image.lens_correct`
-- [ ] **Focus stacking** — align and blend a bracket of partially focused
-      frames using per-pixel focus measures and multi-band pyramid blending
-- [ ] **Exposure fusion (Mertens)** — combine an exposure bracket directly into
-      an SDR image using contrast, saturation, and well-exposedness weights
-      without requiring HDR calibration
+- [x] **Frequency-domain filtering** — `ImageFilter.fft2`, `ifft2`, and
+      `power_spectrum` analyze float planes. `frequency_mask` and
+      `frequency_filter` apply notch and bandpass masks for periodic noise removal.
+- [x] **Guided and domain-transform filters** — `ImageFilter.guided` and
+      `domain_transform` smooth with an optional guide and cost independent of
+      radius. `guided` also supports joint upsampling to the guide dimensions.
+- [x] **Non-local means denoising** — `ImageFilter.non_local_means` performs
+      patch-based luminance and chroma denoising with configurable patch size,
+      search window, and strength.
+- [x] **Chromatic aberration and vignetting estimation** — fit channel scales
+      from matched RGB edge samples and radial falloff from a flat field, then
+      apply both profiles with `Image.lens_correct`.
+- [x] **Focus stacking** — `ImageFilter.focus_stack` registers frames by
+      translation and blends bracket overlap using local focus measures and
+      multiband pyramid blending.
+- [x] **Exposure fusion (Mertens)** — `ImageFilter.exposure_fusion` combines
+      an exposure bracket into an SDR image using contrast, saturation, and
+      well-exposedness weights without requiring HDR calibration.
 
 #### Compression and Animation Optimization
 

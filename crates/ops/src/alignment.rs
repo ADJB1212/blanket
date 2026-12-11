@@ -121,7 +121,7 @@ fn center(values: &mut [f64]) {
     }
 }
 
-fn fft2(values: &mut [Complex<f64>], width: usize, direction: FftDirection, planner: &mut FftPlannerScalar<f64>) -> PyResult<()> {
+pub(super) fn fft2(values: &mut [Complex<f64>], width: usize, direction: FftDirection, planner: &mut FftPlannerScalar<f64>) -> PyResult<()> {
     let height = values.len() / width;
     let rows = planner.plan_fft(width, direction);
     let columns = planner.plan_fft(height, direction);

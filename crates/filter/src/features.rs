@@ -2,7 +2,6 @@
 
 mod corners;
 
-use std::collections::HashMap;
 use std::simd::Simd;
 use std::simd::cmp::SimdPartialOrd;
 
@@ -10,6 +9,7 @@ use blanket_core::buffers::reserved;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rustc_hash::FxHashMap;
 
 use crate::edges::{self, CannyResponse};
 
@@ -97,7 +97,7 @@ fn peak_offset(before: f64, center: f64, after: f64) -> f64 {
 
 fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
     let mut graph = Graph::default();
-    let mut vertices = HashMap::new();
+    let mut vertices = FxHashMap::default();
     for (index, &edge) in response.mask.iter().enumerate() {
         if edge == 0 {
             continue;

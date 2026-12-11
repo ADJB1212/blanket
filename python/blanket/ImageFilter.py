@@ -29,15 +29,27 @@ from ._blanket import (
     filter_clahe,
     filter_corners,
     filter_distance_field,
+    filter_domain_transform,
     filter_edge_paths,
+    filter_estimate_chromatic_aberration,
+    filter_estimate_vignetting,
+    filter_exposure_fusion,
+    filter_fft2,
+    filter_focus_stack,
+    filter_frequency,
+    filter_frequency_mask,
     filter_gradients,
+    filter_guided,
     filter_hough_circles,
     filter_hough_lines,
+    filter_ifft2,
     filter_inpaint,
     filter_isolines,
     filter_kernel,
     filter_lut,
     filter_mode,
+    filter_non_local_means,
+    filter_power_spectrum,
     filter_radon,
     filter_rank,
     filter_richardson_lucy,
@@ -356,6 +368,511 @@ def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: fl
     result = Image.Image(filter_clahe(image._native, tiles, clip_limit))
     result.info.update(image._metadata_info())
     return result
+
+
+def _restore_image(image: Image.Image) -> _Image:
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    return image._native
+
+
+def _restored(source: Image.Image, native: _Image) -> Image.Image:
+    result = Image.Image(native)
+    result.info.update(source._metadata_info())
+    return result
+
+
+def fft2(image: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """Return the unnormalized 2D discrete Fourier transform of a finite F image.
+
+    The transform accepts odd and non-square dimensions. Split a float
+    color image into separate bands to analyze each channel.
+
+    Args:
+        image: A nonempty mode `F` image with finite samples. The transform
+            operates on the current frame and keeps its original sample scale.
+
+    Returns:
+        A pair of mode `F` images containing the real and imaginary
+        coefficients. Both have the source dimensions and metadata. The
+        coefficients are in FFT order with DC at `(0, 0)`.
+
+    Raises:
+        TypeError: The input is not a Blanket image.
+        ValueError: The input mode or dimensions are unsupported, or the
+            samples or coefficients exceed the finite float32 range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        plane = Image.new("F", (9, 5), 0.5)
+        real, imaginary = ImageFilter.fft2(plane)
+        ```
+    """
+    real, imaginary = filter_fft2(_restore_image(image))
+    return _restored(image, real), _restored(image, imaginary)
+
+
+def ifft2(real: Image.Image, imaginary: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """Invert two equal-sized F coefficient planes in FFT order.
+
+    Apply the reciprocal of the pixel count as the inverse normalization.
+
+    Args:
+        real: The real part of the spectrum as a nonempty mode `F` image.
+        imaginary: The imaginary part of the spectrum as a same-sized mode
+            `F` image. Both inputs use FFT order and require finite samples.
+
+    Returns:
+        The real and imaginary spatial planes as mode `F` images. Both
+        inherit metadata from `real`. For a spectrum from `fft2`, the real
+        plane reconstructs the original within float32 precision.
+
+    Raises:
+        TypeError: Either plane is not a Blanket image.
+        ValueError: Either plane has an unsupported mode, the dimensions
+            are empty or differ, or an input or output sample is nonfinite.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        plane = Image.new("F", (9, 5), 0.5)
+        reconstructed, residual = ImageFilter.ifft2(*ImageFilter.fft2(plane))
+        ```
+    """
+    spatial_real, spatial_imaginary = filter_ifft2(_restore_image(real), _restore_image(imaginary))
+    return _restored(real, spatial_real), _restored(real, spatial_imaginary)
+
+
+def power_spectrum(real: Image.Image, imaginary: Image.Image, *, centered: bool = True) -> Image.Image:
+    """Return power per frequency bin as an F image.
+
+    Power is the squared coefficient magnitude divided by the pixel count.
+
+    Args:
+        real: A nonempty mode `F` image of real coefficients in FFT order.
+        imaginary: A same-sized mode `F` image of imaginary coefficients
+            in FFT order. Both planes require finite samples.
+        centered: Move DC to `(width // 2, height // 2)` for display. Set
+            to `False` to keep DC at `(0, 0)`.
+
+    Returns:
+        A mode `F` image with the size and metadata of `real`.
+
+    Raises:
+        TypeError: Either plane is not a Blanket image.
+        ValueError: Either plane has an unsupported mode, the dimensions are
+            empty or differ, or an input or output sample is nonfinite.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        plane = Image.new("F", (9, 5), 0.5)
+        centered_power = ImageFilter.power_spectrum(*ImageFilter.fft2(plane))
+        ```
+    """
+    return _restored(real, filter_power_spectrum(_restore_image(real), _restore_image(imaginary), centered))
+
+
+def frequency_mask(size: tuple[int, int], *, bandpass: tuple[float, float] | None = None, notches: Iterable[tuple[float, float, float]] = ()) -> Image.Image:
+    """Build an F frequency mask in FFT order.
+
+    Frequencies and radii are in cycles per pixel. The mask starts with unit
+    gain, applies the passband, then blocks any bins covered by a notch.
+
+    Args:
+        size: Positive `(width, height)` of the transform.
+        bandpass: Inclusive `(low, high)` radial frequencies satisfying
+            `0 <= low <= high <= sqrt(0.5)`. `None` keeps the full range.
+        notches: An iterable of `(fx, fy, radius)` triples. Each center
+            coordinate is in `[-0.5, 0.5]` and each radius is finite and
+            positive. Remove a disk at the stated frequency and its conjugate.
+            Disks wrap across the Nyquist boundary.
+
+    Returns:
+        A conjugate-symmetric mode `F` mask with gains of zero or one and
+        DC at `(0, 0)`, ready for `frequency_filter`.
+
+    Raises:
+        ValueError: A dimension is zero, or a passband or notch is invalid.
+        OverflowError: A dimension is outside the unsigned 32-bit range.
+
+    Examples:
+        ```python
+        from blanket import ImageFilter
+
+        mask = ImageFilter.frequency_mask((80, 60), notches=[(0.125, 0, 0.01)])
+        ```
+    """
+    return Image.Image(filter_frequency_mask(size, bandpass, list(notches)))
+
+
+def frequency_filter(image: Image.Image, mask: Image.Image) -> Image.Image:
+    """Apply a frequency mask to a finite, nonempty F image.
+
+    Args:
+        image: A nonempty mode `F` image with finite samples.
+        mask: A same-sized mode `F` mask in FFT order. Gains must lie in
+            `[0, 1]` and be equal at conjugate bins so the inverse is real.
+
+    Returns:
+        A mode `F` image containing the filtered spatial samples in their
+        original signed scale. The image keeps the source size and metadata.
+
+    Raises:
+        TypeError: Either input is not a Blanket image.
+        ValueError: An input mode, size, sample, or mask gain is invalid, or
+            an output sample exceeds the finite float32 range.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        plane = Image.new("F", (80, 60), 0.5)
+        lowpass = ImageFilter.frequency_mask(plane.size, bandpass=(0, 0.1))
+        smoothed = ImageFilter.frequency_filter(plane, lowpass)
+        ```
+    """
+    return _restored(image, filter_frequency(_restore_image(image), _restore_image(mask)))
+
+
+def guided(image: Image.Image, guide: Image.Image | None = None, *, radius: int = 4, epsilon: float = 0.001) -> Image.Image:
+    """Smooth an image with local linear models learned from a grayscale or RGB guide.
+
+    Running box sums keep the cost independent of radius. For joint
+    upsampling, the filter averages the guide onto the source grid,
+    interpolates the fitted coefficients, and evaluates them against the
+    full-resolution guide.
+
+    Args:
+        image: A nonempty `L`, `LA`, `RGB`, `RGBA`, `I;16` variant,
+            `F`, `RGB;F`, or `RGBA;F` image. Unsigned color is normalized
+            by sample depth. Float color must be finite and in `[0, 1]`.
+        guide: An image in any of the modes and sample ranges listed for
+            `image`. Its size must equal or exceed the source on both
+            axes. `None` uses the source as its own guide. Guide alpha
+            is ignored.
+        radius: Nonnegative half-width of the clipped square window, in
+            source pixels. Zero copies an equal-sized source or applies
+            ordinary bilinear upsampling for a larger guide.
+        epsilon: Finite positive regularizer in squared normalized sample
+            units. Larger values strengthen smoothing. Values below
+            `1e-12` use that minimum internally.
+
+    Returns:
+        An image with the guide dimensions and the source mode, sample
+        depth, and metadata. Color is clipped to the sample range. Source
+        alpha is copied at equal size and bilinearly upsampled otherwise.
+
+    Raises:
+        TypeError: The source or guide is not a Blanket image.
+        ValueError: An input is empty, has an unsupported mode or float
+            color, or the guide dimensions, radius, or epsilon are invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        low_resolution = Image.new("L", (4, 4), 40)
+        low_resolution.paste(200, (2, 0, 4, 4))
+        guide = Image.new("L", (12, 12), 30)
+        guide.paste(220, (6, 0, 12, 12))
+        enlarged = ImageFilter.guided(low_resolution, guide, radius=2)
+        ```
+    """
+    source = _restore_image(image)
+    return _restored(image, filter_guided(source, source if guide is None else _restore_image(guide), radius, epsilon))
+
+
+def domain_transform(image: Image.Image, guide: Image.Image | None = None, *, spatial_sigma: float = 4.0, range_sigma: float = 0.1, iterations: int = 3) -> Image.Image:
+    """Apply recursive edge-aware smoothing using an equal-sized guide.
+
+    Each iteration makes horizontal and vertical passes in both directions.
+    Work per iteration stays constant as the spatial sigma grows.
+
+    Args:
+        image: A nonempty image with one of the sample modes and ranges
+            supported by `guided`.
+        guide: An equal-sized grayscale or RGB image with the sample
+            requirements of `guided`. `None` uses the source as the guide.
+            Guide alpha is ignored.
+        spatial_sigma: Finite positive spatial scale in pixels.
+        range_sigma: Finite positive scale in normalized grayscale or RGB
+            units. Smaller values reduce mixing across guide edges.
+        iterations: Number of bidirectional passes per axis, from 1 to 8.
+
+    Returns:
+        A smoothed image with the source size, mode, depth, alpha, and
+        metadata.
+
+    Raises:
+        TypeError: The source or guide is not a Blanket image.
+        ValueError: The images have incompatible dimensions or unsupported
+            samples, or a sigma or iteration count is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        image = Image.new("L", (8, 1))
+        image.putdata([32, 40, 45, 36, 209, 217, 212, 208])
+        smoothed = ImageFilter.domain_transform(image, spatial_sigma=3, range_sigma=0.08)
+        ```
+    """
+    source = _restore_image(image)
+    return _restored(image, filter_domain_transform(source, source if guide is None else _restore_image(guide), spatial_sigma, range_sigma, iterations))
+
+
+def non_local_means(image: Image.Image, *, patch_radius: int = 1, search_radius: int = 3, strength: float = 0.08, chroma_strength: float | None = None) -> Image.Image:
+    """Denoise with weighted averages of pixels whose patches resemble the current patch.
+
+    Patches reflect at image edges, and candidate centers lie within the
+    image. RGB is processed as luma and two color-difference channels.
+
+    Args:
+        image: A nonempty image with one of the sample modes and ranges
+            supported by `guided`.
+        patch_radius: Half-width of each square comparison patch in pixels,
+            from 0 to 16. Zero compares individual pixels.
+        search_radius: Half-width of the square search window in pixels,
+            from 0 to 32. Zero returns a copy.
+        strength: Finite nonnegative scale for luma patch differences in
+            normalized sample units. Larger values let less similar patches
+            contribute. Zero keeps source luma before output rounding.
+        chroma_strength: Finite nonnegative scale for the joint luma and
+            chroma patch distance. `None` uses `strength`, and zero keeps
+            the original color differences before output clipping and
+            rounding. Applies to RGB color.
+
+    Returns:
+        A denoised image with the source size, mode, bit depth, alpha, and
+        metadata.
+
+    Raises:
+        TypeError: The input is not a Blanket image.
+        ValueError: The input is empty or has unsupported samples, a radius
+            or strength is out of range, or the search exceeds the work limit.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        with Image.open("noisy.png") as image:
+            denoised = ImageFilter.non_local_means(image, patch_radius=2, chroma_strength=0.12)
+        ```
+    """
+    source = _restore_image(image)
+    return _restored(image, filter_non_local_means(source, patch_radius, search_radius, strength, strength if chroma_strength is None else chroma_strength))
+
+
+def estimate_chromatic_aberration(image: Image.Image, red: Iterable[tuple[float, float]], green: Iterable[tuple[float, float]], blue: Iterable[tuple[float, float]], *, center: tuple[float, float] | None = None) -> tuple[float, float]:
+    """Fit red and blue radial source-coordinate scales from corresponding RGB edge points.
+
+    Supply the same edge locations in each channel and in the same order.
+    The least-squares fit gives samples farther from the optical center
+    more leverage. Coordinates use pixel centers at `(x + 0.5, y + 0.5)`.
+
+    Args:
+        image: An open image that supplies the calibration dimensions.
+        red: Measured `(x, y)` positions for the red channel.
+        green: Corresponding positions for the green reference channel.
+            Include at least one point away from the optical center.
+        blue: Corresponding positions for the blue channel. Points in
+            all three channels must be finite and within the image.
+        center: Finite optical center `(cx, cy)` in pixel coordinates.
+            `None` uses `(width / 2, height / 2)`.
+
+    Returns:
+        Positive `(red_scale, blue_scale)` relative to green, ready to
+        pass as `chromatic` to `Image.lens_correct` with the same center.
+
+    Raises:
+        TypeError: The calibration image has an unsupported type.
+        ValueError: The image is closed or empty, edge coordinates are
+            invalid, or the samples do not determine positive scales.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        image = Image.new("RGB", (16, 16))
+        green = [(3.5, 8.0), (12.5, 8.0)]
+        red = [(3.4, 8.0), (12.6, 8.0)]
+        blue = [(3.6, 8.0), (12.4, 8.0)]
+        scales = ImageFilter.estimate_chromatic_aberration(image, red, green, blue)
+        corrected = image.lens_correct(chromatic=scales)
+        ```
+    """
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a Blanket Image")
+    image._check_open()
+    center, _ = image._lens_geometry(center, None)
+    return filter_estimate_chromatic_aberration(image.size, center, list(red), list(green), list(blue))
+
+
+def estimate_vignetting(flat_field: Image.Image, *, center: tuple[float, float] | None = None, focal: tuple[float, float] | None = None) -> tuple[float, float]:
+    """Fit a radial brightness falloff from a uniformly lit grayscale or RGB flat field.
+
+    The fit uses grayscale intensity or RGB luma, ignores alpha, and
+    normalizes the estimated center response to one.
+
+    Args:
+        flat_field: A nonempty grayscale or RGB image of a uniformly
+            illuminated field, with finite nonnegative linear intensities
+            and at least three distinct radial distances. Accepts `L`,
+            `LA`, `RGB`, `RGBA`, `I;16` variants, `F`, `RGB;F`,
+            and `RGBA;F`.
+        center: Finite optical center `(cx, cy)` in pixel coordinates.
+            `None` uses `(width / 2, height / 2)`.
+        focal: Finite positive `(fx, fy)` normalization lengths in pixels.
+            `None` uses `max(width, height) / 2` on both axes.
+
+    Returns:
+        `(v1, v2)` for the relative response `1 + v1*r² + v2*r⁴`, where
+        `r² = ((x - cx)/fx)² + ((y - cy)/fy)²`. Pass the pair as
+        `vignetting` to `Image.lens_correct` with the same geometry.
+
+    Raises:
+        TypeError: The flat field has an unsupported type.
+        ValueError: The image or geometry is invalid, the radii fail to
+            constrain the fit, or the fitted response is nonpositive or
+            nonfinite.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        flat_field = Image.new("F", (5, 5))
+        flat_field.putdata([0.7 - 0.01 * ((x - 2) ** 2 + (y - 2) ** 2) for y in range(5) for x in range(5)])
+        falloff = ImageFilter.estimate_vignetting(flat_field)
+        corrected_flat_field = flat_field.lens_correct(vignetting=falloff)
+        ```
+    """
+    source = _restore_image(flat_field)
+    center, focal = flat_field._lens_geometry(center, focal)
+    return filter_estimate_vignetting(source, center, focal)
+
+
+def _bracket(images: Iterable[Image.Image], levels: int | None) -> tuple[Image.Image, ...]:
+    frames = tuple(images)
+    if not frames:
+        raise ValueError("the bracket must contain at least one image")
+    if any(not isinstance(frame, Image.Image) for frame in frames):
+        raise TypeError("bracket frames must be Blanket Images")
+    size, mode, depth = frames[0].size, frames[0].mode, frames[0].bit_depth
+    if any((frame.size, frame.mode, frame.bit_depth) != (size, mode, depth) for frame in frames):
+        raise ValueError("bracket frames must have the same size, mode, and bit depth")
+    if levels is not None and levels <= 0:
+        raise ValueError("levels must be positive")
+    return frames
+
+
+def _focus_offsets(frames: tuple[Image.Image, ...]) -> list[tuple[float, float]]:
+    from . import ImageOps
+
+    first = frames[0]
+    width, height = first.size
+    if min(width, height) < 3 or len(frames) == 1:
+        return [(0.0, 0.0)] * len(frames)
+    scale = min(1.0, 1024 / max(width, height))
+    size = (max(3, round(width * scale)), max(3, round(height * scale)))
+
+    def shift(value: float) -> float:
+        integer = round(value)
+        return float(integer) if abs(value - integer) < 0.001 else value
+
+    reference = first if size == first.size else first.resize(size, Image.Resampling.BILINEAR)
+    offsets = [(0.0, 0.0)]
+    for frame in frames[1:]:
+        moving = frame if size == frame.size else frame.resize(size, Image.Resampling.BILINEAR)
+        alignment = ImageOps.phase_correlate(reference, moving)
+        offsets.append((shift(alignment.dx * width / size[0]), shift(alignment.dy * height / size[1])))
+    return offsets
+
+
+def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radius: int = 2, levels: int | None = None) -> Image.Image:
+    """Blend a focus bracket into a single image with extended depth of field.
+
+    A local modified Laplacian measures sharpness. Gaussian weight pyramids
+    blend Laplacian image pyramids.
+
+    Args:
+        images: A nonempty iterable of focus frames with matching size, mode,
+            and depth and the same sample requirements as `guided`. The
+            first frame is the registration reference.
+        align: Estimate translations relative to the first frame by phase
+            correlation, then sample with bilinear interpolation. Use
+            `False` for registered frames. Images with an axis shorter
+            than three pixels are treated as registered.
+        focus_radius: Nonnegative half-width of the local averaging window
+            for the sharpness measure, in pixels. Zero uses pointwise scores.
+        levels: A positive cap on the number of pyramid levels, including
+            the full-resolution level. `None` continues down to one pixel.
+
+    Returns:
+        The blended common overlap when aligning, or a full-sized image
+        for a registered bracket. The first frame supplies the mode, depth,
+        alpha coverage, and metadata.
+
+    Raises:
+        TypeError: A frame has an unsupported type.
+        ValueError: The bracket is empty or incompatible, the frames
+            cannot be registered to a common overlap, or a control is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        with Image.open("near.png") as near, Image.open("far.png") as far:
+            all_in_focus = ImageFilter.focus_stack([near, far])
+        ```
+    """
+    frames = _bracket(images, levels)
+    native = [frame._native for frame in frames]
+    offsets = _focus_offsets(frames) if align else [(0.0, 0.0)] * len(frames)
+    return _restored(frames[0], filter_focus_stack(native, offsets, focus_radius, levels))
+
+
+def exposure_fusion(images: Iterable[Image.Image], *, contrast: float = 1.0, saturation: float = 1.0, well_exposedness: float = 1.0, levels: int | None = None) -> Image.Image:
+    """Fuse an aligned exposure bracket into an SDR image using Mertens weights.
+
+    Blend Gaussian weight pyramids with Laplacian image pyramids. Each
+    weight exponent is in `[0, 8]`. Zero disables its measure.
+
+    Args:
+        images: A nonempty iterable of already aligned exposure frames
+            with matching size, mode, and depth and the same sample
+            requirements as `guided`.
+        contrast: Exponent for the absolute luminance Laplacian.
+        saturation: Exponent for the standard deviation across RGB channels.
+            Grayscale ignores this measure.
+        well_exposedness: Exponent for the product of per-channel Gaussian
+            weights centered at normalized intensity 0.5 with sigma 0.2.
+        levels: A positive cap on the number of pyramid levels, including
+            the full-resolution level. `None` continues down to one pixel.
+
+    Returns:
+        A blended frame with color clipped to the SDR sample range. The
+        first frame supplies size, mode, depth, alpha, and metadata.
+
+    Raises:
+        TypeError: A frame has an unsupported type.
+        ValueError: The bracket is empty or incompatible, or a weight
+            exponent or level cap is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageFilter
+
+        with Image.open("dark.png") as dark, Image.open("normal.png") as normal, Image.open("bright.png") as bright:
+            sdr = ImageFilter.exposure_fusion([dark, normal, bright])
+        ```
+    """
+    frames = _bracket(images, levels)
+    return _restored(frames[0], filter_exposure_fusion([frame._native for frame in frames], (contrast, saturation, well_exposedness), levels))
 
 
 def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: float | None = None) -> Image.Image:

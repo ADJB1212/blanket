@@ -560,6 +560,7 @@ dependencies = [
  "blanket-filter-blur",
  "blanket-filter-neighborhood",
  "pyo3",
+ "rustc-hash",
 ]
 
 [[package]]

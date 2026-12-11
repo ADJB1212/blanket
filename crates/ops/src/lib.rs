@@ -4,6 +4,7 @@ mod bit_planes;
 mod color_grade;
 mod color_transfer;
 mod document;
+mod frequency;
 mod geometry;
 pub mod hash;
 pub mod metrics;

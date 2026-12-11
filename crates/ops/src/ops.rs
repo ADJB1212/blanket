@@ -15,6 +15,7 @@ use rayon::prelude::*;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::alignment::register(module)?;
+    crate::frequency::register(module)?;
     crate::bit_planes::register(module)?;
     crate::color_grade::register(module)?;
     crate::color_transfer::register(module)?;
