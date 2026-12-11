@@ -260,6 +260,22 @@ def test_group_hashes_large_radius_one_search() -> None:
     assert ImageHash.group_hashes(hashes, 1) == [[i] for i in range(300)] + [[300, 301, 302, 303]]
 
 
+@pytest.mark.parametrize("radius", [1, 2, 3, 4, 5, 6, 7, 8])
+def test_group_word_index_matches_exhaustive_components(radius):
+    values = [int(v) for v in np.random.default_rng(77).bit_generator.random_raw(300)]
+    mask = (1 << radius) - 1
+    values += [values[4], values[0] ^ mask, values[0] ^ mask ^ (mask << 32), values[3] ^ (mask << (64 - radius))]
+    values += list(range(65))
+    groups = list(range(len(values)))
+    for i, value in enumerate(values):
+        for j in range(i):
+            if (value ^ values[j]).bit_count() <= radius and groups[i] != groups[j]:
+                old, new = groups[i], groups[j]
+                groups = [new if group == old else group for group in groups]
+    expected = [[i for i, group in enumerate(groups) if group == key] for key in dict.fromkeys(groups)]
+    assert ImageHash.group_hashes(map(ImageHash.ImageHash, values), radius) == expected
+
+
 def test_group_hashes_full_radius_still_validates_input():
     hashes = [ImageHash.ImageHash(value) for value in (0, (1 << 64) - 1, 0)]
     assert ImageHash.group_hashes(iter(hashes), 64) == [[0, 1, 2]]

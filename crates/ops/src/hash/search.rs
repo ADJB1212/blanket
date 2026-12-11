@@ -92,28 +92,10 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
         .collect();
 
     let mut group_by_hash: Vec<_> = (0..unique.len()).collect();
-    if max_distance == 1 && unique.len() >= 256 && unique[0].len() == 8 {
-        // On 64-bit hashes, enumerating the single-bit neighbors bounds each search to 64 lookups.
-        let mut frontier = Vec::new();
-        for seed in 0..unique.len() {
-            if group_by_hash[seed] != seed {
-                continue;
-            }
-            frontier.push(seed);
-            while let Some(current) = frontier.pop() {
-                let value = u64::from_ne_bytes(unique[current].try_into().unwrap());
-                for bit in 0..u64::BITS {
-                    let neighbor = (value ^ (1_u64 << bit)).to_ne_bytes();
-                    if let Some(&candidate) = indices.get(neighbor.as_slice())
-                        && candidate > seed
-                        && group_by_hash[candidate] == candidate
-                    {
-                        group_by_hash[candidate] = seed;
-                        frontier.push(candidate);
-                    }
-                }
-            }
-        }
+    drop(indices);
+    if (1..=8).contains(&max_distance) && unique.len() >= 256 && unique[0].len() == 8 {
+        let words: Vec<_> = unique.iter().map(|&bytes| u64::from_ne_bytes(bytes.try_into().unwrap())).collect();
+        connect_words(&words, &mut group_by_hash, max_distance);
     } else if max_distance > 0 && !unique.is_empty() {
         if use_early_exit(unique[0].len(), max_distance) {
             connect_hashes::<true>(&unique, &mut group_by_hash, max_distance);
@@ -123,6 +105,50 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
     }
 
     collect_groups(&group_by_hash, input_indices.into_iter())
+}
+
+fn connect_words(words: &[u64], groups: &mut [usize], radius: usize) {
+    // At most radius differences leave at least one of radius + 1 disjoint
+    // bit ranges unchanged. Shortening a range only adds candidates.
+    let parts = radius + 1;
+    let bits = (64 / parts).min(words.len().ilog2() as usize).min(16);
+    let buckets = 1 << bits;
+    let bucket = |word: u64, part: usize| (word >> (part * 64 / parts)) as usize & (buckets - 1);
+    let end = words.len();
+    // Each partition stores the next indices followed by the bucket heads.
+    let mut links = vec![end; (end + buckets) * parts];
+    for (part, chain) in links.chunks_exact_mut(end + buckets).enumerate() {
+        for (index, &word) in words.iter().enumerate() {
+            chain[index] = std::mem::replace(&mut chain[end + bucket(word, part)], index);
+        }
+    }
+
+    let mut frontier = Vec::new();
+    for seed in 0..end {
+        if groups[seed] != seed {
+            continue;
+        }
+        frontier.push(seed);
+        while let Some(current) = frontier.pop() {
+            let word = words[current];
+            for (part, chain) in links.chunks_exact_mut(end + buckets).enumerate() {
+                let mut link = end + bucket(word, part);
+                while chain[link] != end {
+                    let candidate = chain[link];
+                    if candidate > seed && groups[candidate] == candidate {
+                        if (word ^ words[candidate]).count_ones() as usize > radius {
+                            link = candidate;
+                            continue;
+                        }
+                        groups[candidate] = seed;
+                        frontier.push(candidate);
+                    }
+                    // Unlink assigned entries, including matches from other ranges.
+                    chain[link] = chain[candidate];
+                }
+            }
+        }
+    }
 }
 
 #[pyfunction]
