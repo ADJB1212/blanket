@@ -150,6 +150,50 @@ pub(super) fn sample_extrema<const C: usize>(data: &[u8], maximum: u16) -> Vec<(
     minimum.into_iter().zip(high).collect()
 }
 
+pub(super) fn float_extrema<const C: usize>(data: &[u8]) -> [(f32, f32); C] {
+    use rayon::prelude::*;
+
+    use crate::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+
+    fn include(range: &mut (f32, f32), (lo, hi): (f32, f32)) {
+        if range.0.is_nan() {
+            *range = (lo, hi);
+        } else {
+            if lo < range.0 {
+                range.0 = lo;
+            }
+            if hi > range.1 {
+                range.1 = hi;
+            }
+        }
+    }
+
+    let pixels = data.as_chunks::<4>().0.as_chunks::<C>().0;
+    let scan = |chunk: &[[[u8; 4]; C]]| {
+        let mut ranges = [(f32::NAN, f32::NAN); C];
+        for pixel in chunk {
+            for c in 0..C {
+                let value = f32::from_le_bytes(pixel[c]);
+                include(&mut ranges[c], (value, value));
+            }
+        }
+        ranges
+    };
+    if !should_parallel(data.len(), CHUNK_PIXELS * C * 4, MIN_PARALLEL_BYTES) {
+        return scan(pixels);
+    }
+    // Merge in raster order to retain the first sign of zero and the last NaN
+    // in bands that contain no numeric samples.
+    let chunks: Vec<_> = pixels.par_chunks(CHUNK_PIXELS).map(scan).collect();
+    let mut ranges = chunks[0];
+    for chunk in &chunks[1..] {
+        for (range, &extrema) in ranges.iter_mut().zip(chunk) {
+            include(range, extrema);
+        }
+    }
+    ranges
+}
+
 pub(super) fn integer_extrema(data: &[u8], mode: super::PixelMode) -> (i64, i64) {
     use std::simd::cmp::SimdOrd;
     use std::simd::num::{SimdInt, SimdUint};

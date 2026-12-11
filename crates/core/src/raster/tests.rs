@@ -4,6 +4,29 @@ use super::packing::lab_raw_bytes_mut;
 use super::queries::{extrema, sample_extrema};
 
 #[test]
+fn float_ranges_keep_raster_order_across_chunks() {
+    use crate::parallel::CHUNK_PIXELS;
+
+    let mut data = vec![91];
+    for i in 0..(5 * CHUNK_PIXELS + 1) {
+        let pixel = [
+            if i < CHUNK_PIXELS { -0.0 } else { 0.0 },
+            if i < CHUNK_PIXELS { f32::NAN } else { i as f32 },
+            f32::from_bits(0x7fc0_0000 + i as u32),
+            if i == 0 { f32::NEG_INFINITY } else { f32::INFINITY },
+        ];
+        data.extend(pixel.into_iter().flat_map(f32::to_le_bytes));
+    }
+    let [zero, finite, nan, infinite] = super::queries::float_extrema::<4>(&data[1..]);
+    assert_eq!(zero.0.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(zero.1.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(finite, (CHUNK_PIXELS as f32, (5 * CHUNK_PIXELS) as f32));
+    assert_eq!(nan.0.to_bits(), 0x7fc0_0000 + (5 * CHUNK_PIXELS) as u32);
+    assert_eq!(nan.1.to_bits(), nan.0.to_bits());
+    assert_eq!(infinite, (f32::NEG_INFINITY, f32::INFINITY));
+}
+
+#[test]
 fn masked_bounds_match_scalar_for_unaligned_rows_and_tails() {
     fn check<const C: usize>(mask: [u8; C]) {
         for width in [1, 15, 16, 17, 31, 32, 33, 65] {

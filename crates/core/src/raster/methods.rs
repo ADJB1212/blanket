@@ -11,7 +11,7 @@ use super::pixels::{
     byte_pixel_data, float_value, integer_bytes, integer_value, packed_pixel_data, parse_pixel, pixel_sequence, put_pixels, put_sample_pixel,
     wide_pixel_data,
 };
-use super::queries::{bounding_box_packed, count_colors, count_colors_map, extrema, integer_extrema, sample_extrema};
+use super::queries::{bounding_box_packed, count_colors, count_colors_map, extrema, float_extrema, integer_extrema, sample_extrema};
 use super::validation::expected_len;
 use super::{Image, PixelMode};
 
@@ -89,28 +89,13 @@ impl Image {
             return Err(PyValueError::new_err("float color image required"));
         }
         let data = self.raw_data()?;
-        let channels = self.mode.channels();
-        Ok(py.detach(|| {
-            if data.is_empty() {
-                return Vec::new();
-            }
-            let mut ranges = vec![(f32::NAN, f32::NAN); channels];
-            for pixel in data.chunks_exact(channels * 4) {
-                for (range, bytes) in ranges.iter_mut().zip(pixel.as_chunks::<4>().0) {
-                    let value = float_value(bytes);
-                    if range.0.is_nan() && range.1.is_nan() {
-                        *range = (value, value);
-                    } else {
-                        if value < range.0 {
-                            range.0 = value;
-                        }
-                        if value > range.1 {
-                            range.1 = value;
-                        }
-                    }
-                }
-            }
-            ranges
+        if data.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(py.detach(|| match self.mode {
+            PixelMode::RgbF => float_extrema::<3>(data).to_vec(),
+            PixelMode::RgbaF => float_extrema::<4>(data).to_vec(),
+            _ => unreachable!(),
         }))
     }
 
@@ -123,15 +108,7 @@ impl Image {
             return Ok(None);
         }
         if self.mode == PixelMode::F {
-            let (lo, hi) = py.detach(|| {
-                let values = data.as_chunks::<4>().0.iter().map(|bytes| float_value(bytes));
-                values.fold((f32::NAN, f32::NAN), |(lo, hi), v| {
-                    if lo.is_nan() && hi.is_nan() {
-                        return (v, v);
-                    }
-                    (if v < lo { v } else { lo }, if v > hi { v } else { hi })
-                })
-            });
+            let [(lo, hi)] = py.detach(|| float_extrema::<1>(data));
             return Ok(Some((lo, hi).into_pyobject(py)?.into_any().unbind()));
         }
         let mode = self.mode;
