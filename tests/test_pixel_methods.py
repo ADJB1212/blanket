@@ -18,6 +18,22 @@ def test_grayscale_snapshots_return_all_byte_values():
     assert image.get_flattened_data() == tuple(raw)
 
 
+@pytest.mark.parametrize("size", [(0, 3), (9, 0), (1, 3), (17, 2), (2047, 2), (2048, 2), (2049, 259)])
+def test_bitmap_row_packing_matches_scalar(size):
+    width, height = size
+    values = bytes((0, 1, 0, 17, 255, 0, 127)) * (width * height // 7 + 1)
+    image = Image.new("1", size)
+    image.putdata(values[: width * height])
+    tokens = []
+    for y in range(height):
+        row = values[y * width : (y + 1) * width]
+        for start in range(0, width, 8):
+            byte = sum((v != 0) << i for i, v in enumerate(row[start : start + 8]))
+            tokens.append(f"0x{byte:02x}")
+    expected = f"#define a_width {width}\n#define a_height {height}\nstatic char a_bits[] = {{\n" + ",".join(tokens) + "\n};"
+    assert image.tobitmap("a") == expected.encode("ascii")
+
+
 def test_point_integer_tables_preserve_saturation_and_round_overrides():
     class CustomInt(int):
         def __round__(self):

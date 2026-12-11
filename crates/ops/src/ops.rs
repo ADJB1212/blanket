@@ -355,27 +355,55 @@ fn ops_xbm_bits(image: &Image) -> PyResult<Vec<u8>> {
 
 #[pyfunction]
 fn ops_xbm<'py>(py: Python<'py>, image: &Image, name: &str) -> PyResult<Bound<'py, PyBytes>> {
-    let bits = py.detach(|| ops_xbm_bits(image))?;
+    if image.pixel_mode() != PixelMode::One {
+        return Err(PyValueError::new_err("not a bitmap"));
+    }
+    let pixels = image.pixel_data()?;
+    let width = image.width() as usize;
+    let row_bytes = width.div_ceil(8);
     let header = format!("#define {name}_width {}\n#define {name}_height {}\nstatic char {name}_bits[] = {{\n", image.width(), image.height());
-    let body_len = bits.len().checked_mul(5).map(|len| len.saturating_sub(1));
-    let len = body_len.and_then(|body| body.checked_add(header.len() + 3)).ok_or_else(|| PyOverflowError::new_err("XBM output is too large"))?;
-    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let body_len = (row_bytes * image.height() as usize).checked_mul(5).map(|len| len.max(1));
+    let len = body_len.and_then(|body| body.checked_add(header.len() + 2)).ok_or_else(|| PyOverflowError::new_err("XBM output is too large"))?;
     PyBytes::new_with(py, len, |output| {
-        py.detach(|| {
-            let (prefix, rest) = output.split_at_mut(header.len());
-            prefix.copy_from_slice(header.as_bytes());
-            let (body, suffix) = rest.split_at_mut(rest.len() - 3);
-            suffix.copy_from_slice(b"\n};");
-            if let Some((&last, prefix)) = bits.split_last() {
-                let (blocks, tail) = body.as_chunks_mut::<5>();
-                for (&value, block) in prefix.iter().zip(blocks) {
-                    *block = [b'0', b'x', HEX[usize::from(value >> 4)], HEX[usize::from(value & 15)], b','];
-                }
-                tail.copy_from_slice(&[b'0', b'x', HEX[usize::from(last >> 4)], HEX[usize::from(last & 15)]]);
-            }
-        });
+        let (prefix, rest) = output.split_at_mut(header.len());
+        prefix.copy_from_slice(header.as_bytes());
+        let (body, suffix) = rest.split_at_mut(rest.len() - 2);
+        suffix.copy_from_slice(b"};");
+        if !pixels.is_empty() {
+            py.detach(|| write_xbm_rows(pixels, width, body.as_chunks_mut::<5>().0));
+        }
+        body[body.len() - 1] = b'\n';
         Ok(())
     })
+}
+
+fn write_xbm_rows(pixels: &[u8], width: usize, blocks: &mut [[u8; 5]]) {
+    // The packing kernel emits the most significant bit first. XBM reverses it.
+    const TOKENS: [[u8; 5]; 256] = {
+        let hex = b"0123456789abcdef";
+        let mut tokens = [[0; 5]; 256];
+        let mut i = 0;
+        while i < tokens.len() {
+            let v = (i as u8).reverse_bits() as usize;
+            tokens[i] = [b'0', b'x', hex[v >> 4], hex[v & 15], b','];
+            i += 1;
+        }
+        tokens
+    };
+    let row_bytes = width.div_ceil(8);
+    let rows_per_chunk = (CHUNK_PIXELS / row_bytes).max(1);
+    blanket_core::parallel::chunks_mut_above(blocks, rows_per_chunk * row_bytes, MIN_PARALLEL_BYTES, |chunk, rows| {
+        let mut packed = [0; 256];
+        for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
+            let start = (chunk * rows_per_chunk + i) * width;
+            for (src, dst) in pixels[start..start + width].chunks(256 * 8).zip(row.chunks_mut(256)) {
+                blanket_core::pixels::pack_bilevel::<false>(src, &mut packed[..dst.len()]);
+                for (block, &byte) in dst.iter_mut().zip(&packed) {
+                    *block = TOKENS[usize::from(byte)];
+                }
+            }
+        }
+    });
 }
 
 #[pyfunction(signature = (image, values, key=None))]
