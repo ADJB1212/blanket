@@ -18,6 +18,19 @@ def test_grayscale_snapshots_return_all_byte_values():
     assert image.get_flattened_data() == tuple(raw)
 
 
+@pytest.mark.parametrize("mode", ["1", "L", "P"])
+@pytest.mark.parametrize("length", [17, 255, 256, 321])
+@pytest.mark.parametrize("scale,offset", [(1.25, -30), (-0.5, 128), (float("inf"), 0), (1, float("nan"))])
+def test_scaled_byte_writes_match_sequence(mode, length, scale, offset):
+    data = (bytes(range(256)) * 2)[:length]
+    source = Image.new(mode, (321, 1), 17)
+    actual, expected = source.copy(), source.copy()
+    actual.putdata(data, scale, offset)
+    expected.putdata(list(data), scale, offset)
+    assert actual.getdata() == expected.getdata()
+    assert source.getdata() == [17] * 321
+
+
 @pytest.mark.parametrize("mode", ["1", "L", "LA", "P", "PA", "RGB", "RGBA", "HSV", "CMYK", "YCbCr", "LAB", "I", "I;16", "I;16L", "I;16B", "F"])
 def test_load_returns_mutable_pixel_access(mode):
     expected = PIL.new(mode, (3, 2))

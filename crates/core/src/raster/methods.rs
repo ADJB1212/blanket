@@ -327,7 +327,6 @@ impl Image {
     }
 
     pub fn putdata(&mut self, data: &Bound<'_, PyAny>, scale: f64, offset: f64) -> PyResult<()> {
-        self.ensure_owned()?;
         self.raw_data()?;
         let length = data.len()?;
         if length > self.width as usize * self.height as usize {
@@ -338,20 +337,41 @@ impl Image {
         }
         if self.bit_depth == 8
             && self.mode.channels() == 1
-            && scale == 1.0
-            && offset == 0.0
             && let Ok(bytes) = data.cast_exact::<PyBytes>()
         {
             let source = bytes.as_bytes();
-            let pixels = self.pixels.as_mut().unwrap();
-            if length == pixels.len() && Arc::strong_count(pixels) > 1 {
-                *pixels = Arc::new(data.py().detach(|| crate::buffers::copy(source))?);
+            let identity = scale == 1.0 && offset == 0.0;
+            let write = |target: &mut [u8]| {
+                if identity {
+                    target.copy_from_slice(source);
+                } else if source.len() < 256 {
+                    for (dst, &v) in target.iter_mut().zip(source) {
+                        *dst = (f64::from(v) * scale + offset).clamp(0.0, 255.0) as u8;
+                    }
+                } else {
+                    let table: [u8; 256] = std::array::from_fn(|v| (v as f64 * scale + offset).clamp(0.0, 255.0) as u8);
+                    blanket_kernels::ops::lut::<1>(source, target, &table);
+                }
+            };
+            if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|p| Arc::strong_count(p) > 1) {
+                let replacement = data.py().detach(|| {
+                    if identity {
+                        return crate::buffers::copy(source);
+                    }
+                    let mut pixels = super::alloc_pixels(length)?;
+                    write(&mut pixels);
+                    Ok(pixels)
+                })?;
+                self.pixels = Some(Arc::new(replacement));
+                self.shared_pixels = None;
             } else {
+                self.ensure_owned()?;
                 let target = &mut self.write_pixels(data.py())?[..length];
-                data.py().detach(|| target.copy_from_slice(source));
+                data.py().detach(|| write(target));
             }
             return Ok(());
         }
+        self.ensure_owned()?;
         if crate::samples::supported(self) && !self.mode.is_integer() {
             let channels = self.mode.channels();
             let maximum = crate::samples::maximum(self);
