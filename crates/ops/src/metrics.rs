@@ -131,10 +131,14 @@ fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f
     let height = a.len() / width;
     let output_width = width - WINDOW + 1;
     let output_height = height - WINDOW + 1;
-    let mut rows: [Vec<f64>; 5] = std::array::from_fn(|_| vec![0.0; output_width * height]);
+    let mut rows: [Vec<f64>; 5] = std::array::from_fn(|_| vec![0.0; output_width * WINDOW]);
+    let mut ssim = 0.0;
+    let mut cs = 0.0;
+    let (c1, c2) = (Vector::splat(C1), Vector::splat(C2));
+    let (zero, two) = (Vector::splat(0.0), Vector::splat(2.0));
     for y in 0..height {
         let (a_row, b_row) = (&a[y * width..(y + 1) * width], &b[y * width..(y + 1) * width]);
-        let base = y * output_width;
+        let base = (y % WINDOW) * output_width;
         let mut x = 0;
         while x + LANES <= output_width {
             let mut moments = [Vector::splat(0.0); 5];
@@ -163,20 +167,17 @@ fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f
                 row[base + x] = sum;
             }
         }
-    }
-    let mut ssim = 0.0;
-    let mut cs = 0.0;
-    let (c1, c2) = (Vector::splat(C1), Vector::splat(C2));
-    let (zero, two) = (Vector::splat(0.0), Vector::splat(2.0));
-    for y in 0..output_height {
+        if y + 1 < WINDOW {
+            continue;
+        }
+        let offsets: [usize; WINDOW] = std::array::from_fn(|k| ((y + 1 + k) % WINDOW) * output_width);
         let mut x = 0;
         while x + LANES <= output_width {
             let mut moments = [zero; 5];
-            for (k, &weight) in weights.iter().enumerate() {
+            for (&offset, &weight) in offsets.iter().zip(weights) {
                 let weight = Vector::splat(weight);
-                let at = (y + k) * output_width + x;
                 for (sum, row) in moments.iter_mut().zip(&rows) {
-                    *sum += weight * Vector::from_slice(&row[at..]);
+                    *sum += weight * Vector::from_slice(&row[offset + x..]);
                 }
             }
             let [ma, mb, aa, bb, ab] = moments;
@@ -194,9 +195,9 @@ fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f
         }
         for x in x..output_width {
             let mut moments = [0.0; 5];
-            for (k, &weight) in weights.iter().enumerate() {
+            for (&offset, &weight) in offsets.iter().zip(weights) {
                 for (sum, row) in moments.iter_mut().zip(&rows) {
-                    *sum += weight * row[(y + k) * output_width + x];
+                    *sum += weight * row[offset + x];
                 }
             }
             let [ma, mb, aa, bb, ab] = moments;
@@ -348,7 +349,7 @@ mod tests {
     #[test]
     fn vector_statistics_match_scalar() {
         let weights = gaussian();
-        for (width, height) in [(11, 11), (12, 13), (15, 11), (20, 17), (31, 12)] {
+        for (width, height) in [(11, 11), (12, 13), (15, 11), (20, 17), (31, 39)] {
             let make = |seed: u64| -> Vec<[f64; 3]> {
                 (0..width * height).map(|i| std::array::from_fn(|c| ((i as u64 * 2654435761 + c as u64 * 97 + seed) % 1000) as f64 / 999.0)).collect()
             };
