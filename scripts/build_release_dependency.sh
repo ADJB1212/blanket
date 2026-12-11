@@ -75,18 +75,13 @@ bash scripts/collect_release_licenses.sh "$source_dir" "$prefix/share/blanket-li
 
 case "$name" in
 x265)
-	x265_neon_flag=()
-	if [[ $RUNNER_ARCH == "ARM64" ]]; then
-		x265_neon_flag=(-DHAVE_NEON=1)
-	fi
 	for depth in 12 10; do
 		main12=OFF
 		if [[ $depth == 12 ]]; then main12=ON; fi
 		cmake -S "$source_dir/source" -B "$source_dir/build-$depth" -G Ninja \
 			-DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 			-DHIGH_BIT_DEPTH=ON -DENABLE_HDR10_PLUS=ON -DMAIN12="$main12" \
-			-DEXPORT_C_API=OFF -DENABLE_SHARED=OFF -DBUILD_SHARED_LIBS=OFF -DENABLE_CLI=OFF \
-			"${x265_neon_flag[@]}"
+			-DEXPORT_C_API=OFF -DENABLE_SHARED=OFF -DBUILD_SHARED_LIBS=OFF -DENABLE_CLI=OFF
 		cmake --build "$source_dir/build-$depth" --parallel
 	done
 	cmake -S "$source_dir/source" -B "$source_dir/build" -G Ninja \
@@ -94,8 +89,7 @@ x265)
 		-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIB_INSTALL_DIR=lib \
 		-DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
 		-DHIGH_BIT_DEPTH=OFF -DLINKED_10BIT=ON -DLINKED_12BIT=ON \
-		-DEXTRA_LIB="$source_dir/build-10/libx265.a;$source_dir/build-12/libx265.a" \
-		"${x265_neon_flag[@]}"
+		-DEXTRA_LIB="$source_dir/build-10/libx265.a;$source_dir/build-12/libx265.a"
 	;;
 dav1d)
 	meson setup "$source_dir/build" "$source_dir" \
@@ -112,7 +106,7 @@ aom)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-		-DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_DOCS=OFF
+		-DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_DOCS=OFF -DENABLE_TOOLS=OFF -DENABLE_APPS=OFF
 	;;
 libde265)
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
@@ -133,13 +127,12 @@ libheif)
 		cmake --preset=release-noplugins -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-		-DWITH_DAV1D=ON \
 		-DENABLE_MULTITHREADING_SUPPORT=ON -DENABLE_PARALLEL_TILE_DECODING=ON \
 		-DWITH_LIBSHARPYUV=OFF -DWITH_X264=OFF -DBUILD_TESTING=OFF \
 		-DWITH_X265=ON -DWITH_X265_PLUGIN=OFF \
 		-DWITH_EXAMPLES=OFF -DBUILD_DOCUMENTATION=OFF \
 		-DWITH_EXAMPLE_HEIF_THUMB=OFF -DWITH_EXAMPLE_HEIF_VIEW=OFF \
-		-DWITH_GDK_PIXBUF=OFF \
+		-DWITH_GDK_PIXBUF=OFF -DWITH_DAV1D=ON \
 		-DLIBDE265_INCLUDE_DIR="$deps_dir/libde265/include" \
 		-DLIBDE265_LIBRARY="$deps_dir/libde265/lib/libde265.a" \
 		-DX265_INCLUDE_DIR="$x265_includedir" \
@@ -169,8 +162,7 @@ libjxl)
 
 	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DBUILD_TESTING=OFF \
-		-DCMAKE_INSTALL_LIBDIR=lib \
-		-DCMAKE_PROJECT_LIBJXL_INCLUDE="$PWD/scripts/release_jxl_cms.cmake" \
+		-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PROJECT_LIBJXL_INCLUDE="$PWD/scripts/release_jxl_cms.cmake" \
 		-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DJPEGXL_ENABLE_TOOLS=OFF \
 		-DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF \
 		-DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF \

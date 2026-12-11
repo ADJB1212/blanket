@@ -49,6 +49,7 @@ fn build_from_source() {
         .define("VVDEC_ENABLE_LINK_TIME_OPT", "OFF")
         .define("VVDEC_ENABLE_WERROR", "OFF")
         .define("VVDEC_TOPLEVEL_OUTPUT_DIRS", "OFF")
+        .define("VVDEC_LIBRARY_ONLY", "OFF")
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
