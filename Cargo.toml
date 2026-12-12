@@ -53,6 +53,7 @@ members = [
     "crates/video-vvenc",
     "third-party/de265-sys",
     "third-party/x265-sys",
+    "third-party/x264-sys",
     "third-party/aom-sys",
     "third-party/vvdec-sys",
     "third-party/vvenc-sys",

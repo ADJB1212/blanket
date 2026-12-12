@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+rust-version = "1.98"
+name = "x264-sys"
+version = "0.0.1"
+authors = ["Andrew Jaffe <adjaffeb@gmail.com>"]
+links = "x264"
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+publish = false
+description = "FFI bindings to libx264"
+
+[lib]
+name = "x264_sys"
+path = "src/lib.rs"
+doctest = false
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints]
+workspace = true
