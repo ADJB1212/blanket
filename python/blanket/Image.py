@@ -2209,7 +2209,10 @@ class Image:
             ```
 
         """
-        return image_tobytes(self._native, *_raw_args(self.mode, encoder_name, args))
+        native = self._native
+        if not args and encoder_name == "raw":
+            return image_tobytes(native)
+        return image_tobytes(native, *_raw_args(self.mode, encoder_name, args))
 
     def to_numpy(self, *, layout: str = "HWC", normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None, dtype: str = "float32") -> np.ndarray:
         """
