@@ -48,7 +48,7 @@ def _logical(image1: Image.Image, image2: Image.Image, operation: str) -> Image.
     if image1.mode != "1" or image2.mode != "1":
         raise ValueError("image has wrong mode")
     result = Image.Image(chops_binary(image1._native, image2._native, operation, 1.0, 0))
-    result.info.update(image1._metadata_info())
+    result._info = image1._metadata_info()
     return result
 
 
@@ -139,7 +139,7 @@ def _binary(image1: Image.Image, image2: Image.Image, operation: str, scale: flo
     first = image1._native
     second = first if image1 is image2 else image2._native
     result = Image.Image(chops_binary(first, second, operation, scale, offset))
-    result.info.update(image1._metadata_info())
+    result._info = image1._metadata_info()
     return result
 
 
@@ -495,7 +495,7 @@ def invert(image: Image.Image) -> Image.Image:
     """
     image._ensure_loaded()
     result = Image.Image(chops_invert(image._native))
-    result.info.update(image._metadata_info())
+    result._info = image._metadata_info()
     key = image.info.get("transparency")
     if key is not None and image.mode in ("1", "L", "RGB"):
         maximum = 1 if image.mode == "1" else (1 << image.bit_depth) - 1
@@ -528,7 +528,7 @@ def offset(image: Image.Image, xoffset: int, yoffset: int | None = None) -> Imag
     """
     image._ensure_loaded()
     result = Image.Image(chops_offset(image._native, xoffset, xoffset if yoffset is None else yoffset))
-    result.info.update(image._metadata_info())
+    result._info = image._metadata_info()
     return result
 
 

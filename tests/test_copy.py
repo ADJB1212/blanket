@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 from helpers import assert_image_properties, assert_pixels_equal, assert_raises
 
-from blanket import Image
+from blanket import Image, ImageChops, ImageEnhance
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,6 +33,18 @@ def test_copy_preserves_metadata_references_to_image(copier: Callable[[Image.Ima
     image.info["source"] = image
     result = copier(image)
     assert result.info["source"] is (result if copier is deepcopy else image)
+
+
+@pytest.mark.parametrize("operation", [ImageChops.invert, lambda im: ImageEnhance.Brightness(im).enhance(0.5)])
+def test_operation_copies_metadata_and_serializes_pending_exif(operation):
+    image = Image.new("RGB", (3, 2))
+    image.getexif()[305] = "pending"
+    assert operation(image).getexif()[305] == "pending"
+    image.info["keywords"] = ["source"]
+    result = operation(image)
+    result.info["keywords"].append("result")
+    assert image.info["keywords"] == ["source"]
+    assert result.getexif()[305] == "pending"
 
 
 def test_deepcopy_nested_metadata_is_independent() -> None:

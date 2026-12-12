@@ -64,7 +64,9 @@ class _Enhance:
         result = Image.Image(enhance_blend(self.degenerate._native, source._native, factor))
         if indexed:
             result = result.convert("PA")
-        result.info.update(self.image._metadata_info())
+            result.info.update(self.image._metadata_info())
+        else:
+            result._info = self.image._metadata_info()
         return result
 
 

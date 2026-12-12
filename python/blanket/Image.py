@@ -1423,7 +1423,7 @@ class Image:
             key = tuple(transparency) if isinstance(transparency, (tuple, list)) and len(transparency) == 3 else None
             native, converted_key = image_convert_matrix(self._native, mode, list(matrix), key)
             result = Image(native)
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             if converted_key is not None:
                 result.info["transparency"] = converted_key
             return result
@@ -1432,13 +1432,13 @@ class Image:
             return self.convert("RGB").convert(mode, dither=dither)
         if mode == "1" and self.mode in ("L", "RGB") and self.bit_depth == 8 and dither:
             result = Image(image_convert_dithered_bilevel(self._native))
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             return result
         transparency = self.info.get("transparency")
         if ((self.mode in ("1", "L") and mode in ("LA", "RGBA")) or (self.mode == "RGB" and mode in ("LA", "La", "RGBA", "RGBa", "RGBA;F"))) and transparency is not None:
             key = [transparency] if isinstance(transparency, int) else list(cast("Iterable[int]", transparency))
             result = Image(image_convert_transparent_alpha(self._native, mode, key, bit_depth))
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             result.info.pop("transparency", None)
             return result
         if self.mode == "P" and mode in ("La", "RGBa") and isinstance(transparency, (int, bytes)):
@@ -1449,7 +1449,7 @@ class Image:
                 result = Image(image_convert_palette_alpha(self._native, mode, index=transparency, bit_depth=bit_depth))
             else:
                 result = Image(image_convert_palette_alpha(self._native, mode, alpha=transparency, bit_depth=bit_depth))
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             result.info.pop("transparency", None)
             return result
         if mode == "PA" and self.mode != "PA":
@@ -1469,7 +1469,7 @@ class Image:
             result = Image(palette_to_pa(source._native, alpha._native if alpha is not None else None, table))
             if source.palette is not None:
                 result.palette = source.palette.copy()
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             result.info.pop("transparency", None)
             return result
         if mode == "PA" and self.mode == "PA":
@@ -1489,7 +1489,7 @@ class Image:
             return source.quantize(palette=reference, dither=dither)
         self._sync_palette()
         result = Image(image_convert(self._native, mode, bit_depth))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         self._conversion_transparency(result)
         return result
 
@@ -1554,7 +1554,7 @@ class Image:
         """
         self._sync_palette()
         result = Image(self._native.copy())
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def __copy__(self) -> Image:
@@ -1828,7 +1828,18 @@ class Image:
 
     def _metadata_info(self, memo: dict[int, object] | None = None) -> dict[object, object]:
         """Copy image metadata with any cached EXIF edits serialized."""
-        info = deepcopy(self.info, memo) if memo is not None else {key: value.copy() if isinstance(value, list) else value for key, value in self.info.items()}
+        source = self.info
+        if memo is not None:
+            info = deepcopy(source, memo)
+        elif type(source) is dict:
+            if not source and self._exif is None:
+                return {}
+            info = source.copy()
+            for key, value in info.items():
+                if isinstance(value, list):
+                    info[key] = value.copy()
+        else:
+            info = {key: value.copy() if isinstance(value, list) else value for key, value in source.items()}
         if self._exif is not None:
             info["exif"] = self._metadata_value("exif")
         return info
@@ -1943,7 +1954,7 @@ class Image:
         mapping, entries = palette_remap(entries, len(palette_mode), positions)
         result = Image(ops_remap_indices(self._native, mapping))
         result.putpalette(entries, palette_mode)
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         old_transparency = self.info.get("transparency")
         if isinstance(old_transparency, int):
             if old_transparency in positions:
@@ -2174,7 +2185,7 @@ class Image:
                 raise ValueError("quantization error")
         source = self.convert("RGBA" if indexed_alpha else "RGB") if self.mode == "P" else self
         result = Image(_native_quantize(source._native, colors, method, kmeans, None if palette is None else palette._native, index(dither)))
-        result.info.update(source._metadata_info())
+        result._info = source._metadata_info()
         if rgba:
             result.info.pop("transparency", None)
         elif self.mode == "RGB" or (self.mode == "L" and palette is None):
@@ -2389,7 +2400,7 @@ class Image:
         """
         self._ensure_loaded()
         result = Image(ops_spread(self._native, index(distance)))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def filter(self, filter: Filter | type[Filter]) -> Image:
@@ -2425,11 +2436,11 @@ class Image:
         neighborhood_filter = isinstance(operation, (RankFilter, ModeFilter)) and getattr(operation.filter, "__func__", None) in (RankFilter.filter, ModeFilter.filter)
         if self.mode in ("L", "I;16", "I;16L", "I;16B", "I;16N") or isinstance(operation, MultibandFilter) or neighborhood_filter:
             result = Image(apply_filter(self._native))
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             return result
         bands = [apply_filter(band._native) for band in self.split()]
         result = Image(filter_merge(self.mode, bands))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def paste(self, im: Image | str | int | tuple[int, ...], box: Image | tuple[int, ...] | None = None, mask: Image | None = None) -> None:
@@ -2686,7 +2697,7 @@ class Image:
         if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
             return self.copy()
         result = Image(self._native.getchannel(channel))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         if len(self.getbands()) > 1:
             result.info.pop("transparency", None)
         return result
@@ -2818,7 +2829,7 @@ class Image:
             if not callable(lut):
                 raise ValueError("point operation not supported for this mode")
             result = Image(self._native.point_float(lut))
-            result.info.update(self._metadata_info())
+            result._info = self._metadata_info()
             return result
         if callable(lut):
             values = [lut(i) for i in range(256)]
@@ -2831,7 +2842,7 @@ class Image:
         operation = ops_apply_tone_table if isinstance(values, bytes) else ops_point
         native, key = operation(self._native, values, self._lut_transparency())
         result = Image(native)
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         result._set_lut_transparency(key)
         return result
 
@@ -2929,7 +2940,7 @@ class Image:
         if box[2] <= box[0] or box[3] <= box[1]:
             raise ValueError("box can't be empty")
         result = Image(ops_reduce(self._native, factor, box))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def entropy(self, mask: Image | None = None, extrema: tuple[float, float] | None = None) -> float:
@@ -2988,7 +2999,7 @@ class Image:
             raise ValueError("No such transpose operation")
         self._ensure_loaded()
         result = Image(ops_transpose(self._native, (2, 4, 8, 3, 6, 5, 7)[method]))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def transform(
@@ -3073,7 +3084,7 @@ class Image:
                 mesh = [((0, 0, *size), coordinates(data, 8))]
             native = ops_warp(self._native, size, mesh, (resample, method == Transform.PERSPECTIVE), color if fillcolor is not None else None, isinstance(fillcolor, str))
         result = Image(native)
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def crop(self, box: tuple[float, float, float, float] | None = None) -> Image:
@@ -3115,7 +3126,7 @@ class Image:
                 left, upper, right, lower = round(left), round(upper), round(right), round(lower)
             native = ops_canvas(self._native, (right - left, lower - upper), (-left, -upper), [0] * (len(self._bands) * (4 if self.mode in ("F", "RGB;F", "RGBA;F") else 1)))
         result = Image(native)
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def resize(
@@ -3213,7 +3224,7 @@ class Image:
             else:
                 native = ops_resize(native, size, method, box, reducing_gap, report)
         result = Image(native)
-        result.info.update(source._metadata_info())
+        result._info = source._metadata_info()
         return result
 
     def remap(self, coordinates: Image, resample: int = Resampling.NEAREST, *, border: str = "constant", fillcolor: float | Sequence[float] = 0, premultiply_alpha: bool = True) -> Image:
@@ -3276,7 +3287,7 @@ class Image:
         channels = len(self.getbands())
         fill = [float(fillcolor)] * channels if isinstance(fillcolor, (int, float)) else [float(value) for value in fillcolor]
         result = Image(ops_remap(self._native, coordinates._native, resample, border, fill, premultiply_alpha, calibration))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def polar_map(self, size: tuple[int, int] | None = None, *, center: tuple[float, float] | None = None, radius: float | None = None, scaling: str = "linear") -> Image:
@@ -3547,7 +3558,7 @@ class Image:
         with progress_display(progress, show_progress=show_progress, description="Seam carving") as report:
             source = self if report is None else self.copy()
             result = Image(ops_seam_carve(source._native, (dimensions[0], dimensions[1]), report))
-        result.info.update(source._metadata_info())
+        result._info = source._metadata_info()
         return result
 
     def rotate(self, angle: float, resample: int = Resampling.NEAREST, expand: bool = False, center: tuple[float, float] | None = None, translate: tuple[float, float] | None = None, fillcolor: str | int | tuple[int, ...] | None = None) -> Image:
@@ -3602,7 +3613,7 @@ class Image:
             size, matrix = ops_rotation_geometry(self.size, angle, expand, center, translate)
             fill = list(struct.pack("<f", 0.0 if fillcolor is None else float(cast("FloatInput", fillcolor)))) if self.mode == "F" else color_pixel(fillcolor, self.mode)
             result = Image(ops_affine(self._native, size, matrix, resample, fill, isinstance(fillcolor, str)))
-        result.info.update(self._metadata_info())
+        result._info = self._metadata_info()
         return result
 
     def to_pillow(self) -> object:
@@ -4247,7 +4258,7 @@ def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, trans
         result = Image(ops_color_composite(first, second, linear_light and transfer == "srgb", blend_mode))
     else:
         result = Image(image_alpha_composite(first, second))
-    result.info.update(im1._metadata_info())
+    result._info = im1._metadata_info()
     return result
 
 
