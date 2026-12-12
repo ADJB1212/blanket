@@ -153,6 +153,28 @@ def test_fromarray_grayscale_alpha_matches_pillow(mode, strided):
     assert image.tobytes() == expected.tobytes()
 
 
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA", "I", "I;16", "I;16B", "F", "RGB;F", "RGBA;F"])
+def test_fromarray_image_snapshot_is_independent(mode):
+    source = Image.new(mode, (3, 2))
+    source.info["extra"] = "ignored"
+    original = source.tobytes()
+    result = Image.fromarray(source)
+    assert np.shares_memory(source.array_view(), result.array_view())
+    assert (result.mode, result.bit_depth, result.info, result.format) == (mode, source.bit_depth, {}, None)
+    assert result.tobytes() == original
+    source.putpixel((0, 0), 1 if len(source.getbands()) == 1 else (1,) * len(source.getbands()))
+    assert result.tobytes() == original
+    source.close()
+    assert result.tobytes() == original
+
+
+@pytest.mark.parametrize("mode,depth", [("P", 8), ("RGBX", 8), ("LAB", 8), ("L", 16), ("RGB", 10), ("RGBA", 12)])
+def test_fromarray_image_retains_array_inference(mode, depth):
+    data = bytes(6 * Image.getmodebands(mode) * (2 if depth > 8 else 1))
+    source = Image.frombytes(mode, (3, 2), data, bit_depth=depth)
+    assert Image.fromarray(source) == Image.fromarray(np.asarray(source))
+
+
 def test_fromarray_reads_array_interface_once():
     class Array:
         reads = 0

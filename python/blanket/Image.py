@@ -4982,6 +4982,16 @@ def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = N
         from ._buffer import from_array_view
 
         return from_array_view(obj, mode, bit_depth)
+    # Only share storage when array inference preserves both mode and depth.
+    if (
+        type(obj) is Image
+        and obj._decoded is not None
+        and mode is None
+        and bit_depth is None
+        and "tobytes" not in vars(obj)
+        and ((obj.bit_depth == 8 and obj.mode in ("L", "LA", "RGB", "RGBA")) or obj.mode in ("I", "I;16", "I;16B", "F", "RGB;F", "RGBA;F"))
+    ):
+        return Image(obj._native.copy())
     interface = getattr(obj, "__array_interface__", None)
     if interface is not None:
         if "typestr" not in interface:
