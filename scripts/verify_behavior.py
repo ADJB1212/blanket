@@ -730,7 +730,14 @@ def check_imageenhance() -> int:
         raw = pixels(mode)
         blanket = BlanketImage.frombytes(mode, (37, 29), raw)
         pillow = PillowImage.frombytes(mode, (37, 29), raw)
-        for name in BlanketEnhance.__all__:
+        if mode != "HSV":
+            adjusted = BlanketEnhance.auto(blanket)
+            assert (adjusted.mode, adjusted.size) == (mode, blanket.size)
+            assert BlanketEnhance.auto(blanket, 0).tobytes() == raw
+            if mode == "RGBA":
+                assert adjusted.getchannel("A").tobytes() == raw[3::4]
+            checks += 1
+        for name in ("Brightness", "Color", "Contrast", "Sharpness"):
             actual = getattr(BlanketEnhance, name)(blanket)
             expected = getattr(PillowEnhance, name)(pillow)
             assert actual.degenerate.tobytes() == expected.degenerate.tobytes(), f"{name} degenerate {mode}"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import inspect
+from random import Random
+from statistics import pstdev
 
 import pytest
 from helpers import assert_image_properties, assert_pillow_equal, image_pair, random_pair
@@ -10,6 +12,157 @@ from PIL import Image as PILImage, ImageEnhance as PILEnhance
 from pillow_helpers import assert_image_equal, hopper
 
 from blanket import Image, ImageEnhance
+
+ENHANCERS = [name for name in ImageEnhance.__all__ if inspect.isclass(getattr(ImageEnhance, name))]
+
+
+def test_auto_exposure_and_contrast():
+    dark = bytes(range(10, 81, 10))
+    bright = bytes(255 - value for value in dark)
+    for raw in (dark, bright):
+        image = Image.frombytes("L", (len(raw), 1), raw)
+        adjusted = ImageEnhance.auto(image).tobytes()
+        assert abs(sum(adjusted) / len(raw) - 127.5) < abs(sum(raw) / len(raw) - 127.5)
+        assert max(adjusted) - min(adjusted) > max(raw) - min(raw)
+        assert 0 < min(adjusted) < max(adjusted) < 255
+        assert image.tobytes() == raw
+    ramp = bytes(range(256))
+    assert ImageEnhance.auto(Image.frombytes("L", (256, 1), ramp)).tobytes() == ramp
+
+
+def test_auto_backlit_tones_preserve_endpoints():
+    raw = bytes((0, 10, 20, 30, 225, 235, 245, 255))
+    out = ImageEnhance.auto(Image.frombytes("L", (8, 1), raw)).tobytes()
+    assert out[0] == 0 and out[-1] == 255
+    assert out[2] > 20 and out[5] < 235
+    assert sorted(set(out)) == list(out)
+
+
+@pytest.mark.parametrize("mid", [(110, 100, 90), (90, 100, 110), (100, 110, 100)])
+def test_auto_consistent_cast_across_midtones_and_highlights(mid):
+    bright = tuple(2 * value for value in mid)
+    image = Image.frombytes("RGB", (3, 1), bytes((*mid, *bright, 128, 128, 128)))
+    result = ImageEnhance.auto(image).tobytes()
+    for before, after in ((mid, result[:3]), (bright, result[3:6])):
+        assert max(after) - min(after) < max(before) - min(before)
+    assert len(set(result[6:])) == 1
+
+
+def test_auto_conflicting_casts_preserve_color():
+    image = Image.frombytes("RGB", (2, 1), bytes((110, 100, 90, 180, 200, 220)))
+    r, _, b, red, _, blue = ImageEnhance.auto(image).tobytes()
+    assert r - b >= 20 and blue - red >= 40
+
+
+def test_auto_smooths_noise_without_softening_edges():
+    rng = Random(7)
+    raw = bytes(rng.randrange(120, 136) for _ in range(64 * 64))
+    denoised = ImageEnhance.auto(Image.frombytes("L", (64, 64), raw)).tobytes()
+    assert pstdev(denoised) < pstdev(raw)
+    for low, high in [(120, 140), (30, 220)]:
+        stripe = bytes((low, low, high, high)) * 16
+        row = ImageEnhance.auto(Image.frombytes("L", (64, 1), stripe)).tobytes()
+        field = ImageEnhance.auto(Image.frombytes("L", (64, 64), stripe * 64)).tobytes()
+        if low == 120:
+            assert field[66] - field[65] > row[2] - row[1]
+        else:
+            assert field == row * 64
+
+
+def test_auto_vibrance_strength_and_metadata():
+    raw = bytes((70, 60, 50, 128, 128, 128, 185, 175, 165))
+    image = Image.frombytes("RGB", (3, 1), raw)
+    image.info["label"] = "retained"
+    image.getexif()[305] = "edited"
+    full = ImageEnhance.auto(image)
+    assert full is not image and full.info is not image.info
+    assert full.info["label"] == "retained" and full.getexif()[305] == "edited"
+    r, g, b = full.tobytes()[:3]
+    assert r > g > b and r - b > 20
+    assert len(set(full.tobytes()[3:6])) == 1
+    half = ImageEnhance.auto(image, strength=0.5)
+    for before, after, middle in zip(raw, full.tobytes(), half.tobytes(), strict=True):
+        assert abs(middle - (before + after) / 2) <= 1
+    assert ImageEnhance.auto(image, 0).tobytes() == image.tobytes() == raw
+
+
+def test_auto_hidden_colors_do_not_affect_local_detail():
+    image = _half_transparent_image()
+    original = image.tobytes()
+    changed = image.copy()
+    changed.paste((255, 0, 255, 0), (image.width // 2, 0, image.width, image.height))
+    first = ImageEnhance.auto(image)
+    second = ImageEnhance.auto(changed)
+    visible = (0, 0, image.width // 2, image.height)
+    assert first.crop(visible).tobytes() == second.crop(visible).tobytes()
+    assert first.crop(visible).tobytes() != image.crop(visible).tobytes()
+    assert second.getpixel((image.width - 1, 0)) == (255, 0, 255, 0)
+    assert image.tobytes() == original
+
+
+@pytest.mark.parametrize("mode", ["LA", "RGBA"])
+def test_auto_ignores_hidden_pixels_and_weights_alpha(mode):
+    bands = len(mode) - 1
+    visible = b"".join(bytes([value] * bands + [alpha]) for value, alpha in [(30, 255), (60, 255), (255, 1)])
+    hidden = bytes([255] * bands + [0]) * 100
+    image = Image.frombytes(mode, (103, 1), visible + hidden)
+    result = ImageEnhance.auto(image)
+    assert result.mode == mode and result.size == image.size
+    assert result.tobytes() == ImageEnhance.auto(Image.frombytes(mode, (3, 1), visible)).tobytes() + hidden
+    assert result.tobytes()[0] > 30
+    assert result.getchannel("A").tobytes() == image.getchannel("A").tobytes()
+
+
+def test_auto_transparency_key_and_outliers():
+    raw = bytes((30, 50)) * 100
+    image = Image.frombytes("L", (201, 1), raw + b"\xff")
+    result = ImageEnhance.auto(image).tobytes()
+    assert result[-1] == 255 and result[0] > 30
+    image.info["transparency"] = 255
+    keyed = ImageEnhance.auto(image)
+    assert keyed.info["transparency"] == 255
+    assert keyed.tobytes() == ImageEnhance.auto(Image.frombytes("L", (200, 1), raw)).tobytes() + b"\xff"
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_auto_avoids_transparency_key_collision(mode):
+    raw = b"".join(bytes([v] * len(mode)) for v in range(20, 61, 10))
+    image = Image.frombytes(mode, (5, 1), raw)
+    key = ImageEnhance.auto(image).getpixel((0, 0))
+    image.info["transparency"] = key
+    adjusted = ImageEnhance.auto(image)
+    assert adjusted.info["transparency"] == key
+    assert all(adjusted.getpixel((i, 0)) != key for i in range(5))
+
+
+def test_auto_parallel_matches_repeated_small_image():
+    raw = bytes((31, 63, 91, 255, 61, 74, 104, 255, 112, 124, 141, 255, 0, 0, 0, 0))
+    small = Image.frombytes("RGBA", (4, 1), raw)
+    repeats = 512 * 512 // 4
+    large = Image.frombytes("RGBA", (512, 512), raw * repeats)
+    assert ImageEnhance.auto(large).tobytes() == ImageEnhance.auto(small).tobytes() * repeats
+
+
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
+@pytest.mark.parametrize("size", [(0, 0), (1, 1), (9, 7)])
+def test_auto_uniform(mode, size):
+    image = Image.frombytes(mode, size, bytes([42] * len(mode)) * (size[0] * size[1]))
+    assert ImageEnhance.auto(image).tobytes() == image.tobytes()
+
+
+@pytest.mark.parametrize("strength", [-0.1, 1.1, float("nan"), float("inf")])
+def test_auto_invalid_strength(strength):
+    with pytest.raises(ValueError, match="strength"):
+        ImageEnhance.auto(Image.new("L", (1, 1)), strength)
+
+
+def test_auto_invalid_image():
+    with pytest.raises(ValueError, match="grayscale or RGB"):
+        ImageEnhance.auto(Image.new("F", (2, 2)))
+    image = Image.new("RGB", (1, 1))
+    image.close()
+    with pytest.raises(ValueError, match="closed"):
+        ImageEnhance.auto(image)
 
 
 def _half_transparent_image() -> Image.Image:
@@ -42,7 +195,8 @@ def test_alpha(op: str) -> None:
 
 def test_public_classes_match_pillow() -> None:
     expected = {name for name, value in vars(PILEnhance).items() if not name.startswith("_") and inspect.isclass(value) and value.__module__ == PILEnhance.__name__}
-    assert set(ImageEnhance.__all__) == expected
+    assert set(ENHANCERS) == expected
+    assert set(ImageEnhance.__all__) == expected | {"auto"}
 
 
 @pytest.mark.parametrize("name", ["Brightness", "Sharpness"])
@@ -67,7 +221,7 @@ def test_hsv_enhancement_uses_luminance(name):
     assert enhancer.enhance(0.5).tobytes() == expected.enhance(0.5).tobytes()
 
 
-@pytest.mark.parametrize("name", ImageEnhance.__all__)
+@pytest.mark.parametrize("name", ENHANCERS)
 @pytest.mark.parametrize("factor", [0.0, 0.5, 1.0, 2.0])
 def test_indexed_alpha_enhancement_uses_palette_colors(name, factor):
     image = Image.frombytes("PA", (3, 3), bytes((0, 40, 1, 80, 2, 255)) * 3)
@@ -87,7 +241,7 @@ def test_indexed_alpha_enhancement_uses_palette_colors(name, factor):
 
 
 @pytest.mark.parametrize("mode", ["L", "RGB", "RGBA"])
-@pytest.mark.parametrize("name", ImageEnhance.__all__)
+@pytest.mark.parametrize("name", ENHANCERS)
 def test_small_images_match_pillow(mode: str, name: str, subtests: pytest.Subtests) -> None:
     channels = len(mode)
     for size in ((0, 0), (1, 1), (1, 4), (2, 2), (3, 2), (3, 3)):
@@ -101,7 +255,7 @@ def test_small_images_match_pillow(mode: str, name: str, subtests: pytest.Subtes
 
 
 @pytest.mark.parametrize("mode", ["L", "RGB", "RGBA"])
-@pytest.mark.parametrize("name", ImageEnhance.__all__)
+@pytest.mark.parametrize("name", ENHANCERS)
 def test_parallel_enhancers_match_pillow(mode: str, name: str) -> None:
     blanket, pillow = random_pair(mode, (521, 509), seed=84)
     actual = getattr(ImageEnhance, name)(blanket)
@@ -110,7 +264,7 @@ def test_parallel_enhancers_match_pillow(mode: str, name: str) -> None:
     assert_pillow_equal(actual.enhance(1.75), expected.enhance(1.75), tolerance=3)
 
 
-@pytest.mark.parametrize("name", ImageEnhance.__all__)
+@pytest.mark.parametrize("name", ENHANCERS)
 def test_enhance_returns_fresh_image_with_source_metadata(name: str) -> None:
     blanket, pillow = random_pair("RGBA", seed=84)
     blanket.info["custom"] = pillow.info["custom"] = "retained"
@@ -122,7 +276,7 @@ def test_enhance_returns_fresh_image_with_source_metadata(name: str) -> None:
     assert actual.info is not blanket.info
 
 
-@pytest.mark.parametrize("name", ImageEnhance.__all__)
+@pytest.mark.parametrize("name", ENHANCERS)
 def test_enhance_preserves_metadata_edits_after_construction(name: str) -> None:
     image = Image.new("RGB", (3, 3), (40, 80, 120))
     enhancer = getattr(ImageEnhance, name)(image)

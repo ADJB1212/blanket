@@ -10,17 +10,55 @@ Indexed-alpha enhancements process palette colors and quantize the result to PA.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from . import Image
-from ._blanket import enhance_blend, enhance_brightness, enhance_color, enhance_contrast, enhance_sharpness
+from ._blanket import enhance_auto, enhance_blend, enhance_brightness, enhance_color, enhance_contrast, enhance_sharpness
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ._blanket import _Image
 
-__all__ = ["Brightness", "Color", "Contrast", "Sharpness"]
+__all__ = ["Brightness", "Color", "Contrast", "Sharpness", "auto"]
+
+
+def auto(image: Image.Image, strength: float = 1.0) -> Image.Image:
+    """
+    Adjust tone, color balance, and detail from the visible image content.
+
+    Analyze shadows and highlights separately, look for consistent casts
+    across near-neutral tones, and estimate noise from small patches.
+    Smooth noisy areas and sharpen moderate detail away from hard edges.
+
+    Args:
+        image: L, LA, RGB, RGBA, or I;16 image, including unsigned high depths.
+        strength: Fraction of the automatic correction to apply, from 0 to 1.
+
+    Returns:
+        A new image with the original mode, depth, alpha, and metadata.
+        Transparent pixels are ignored and uniform images remain unchanged.
+
+    Raises:
+        ValueError: The mode is unsupported or strength is outside [0, 1].
+
+    Examples:
+        ```python
+        from blanket import Image, ImageEnhance
+
+        with Image.open("photo.jpg") as image:
+            enhanced = ImageEnhance.auto(image, strength=0.75)
+        ```
+
+    """
+    key = []
+    if image.mode in ("L", "RGB") and (value := image.info.get("transparency")) is not None:
+        with suppress(TypeError, ValueError):
+            key = Image._png_key_samples(image.mode, value, (1 << image.bit_depth) - 1)
+    result = Image.Image(enhance_auto(image._native, strength, key))
+    result._info = image._metadata_info()
+    return result
 
 
 class _Enhance:

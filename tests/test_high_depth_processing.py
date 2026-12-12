@@ -32,6 +32,42 @@ def samples(image):
 
 
 @pytest.mark.parametrize("mode, depth", FORMATS)
+def test_auto_retains_precision_and_alpha(mode, depth):
+    maximum = (1 << depth) - 1
+    channels = {"RGB": 3, "RGBA": 4}.get(mode, 1)
+    values = []
+    for i in range(17):
+        values.extend([maximum // 10 + i] * min(channels, 3))
+        if channels == 4:
+            values.append(maximum - i)
+    image = make_image(mode, depth, (17, 1), values)
+    result = ImageEnhance.auto(image)
+    assert (result.mode, result.bit_depth, result.size) == (mode, depth, image.size)
+    adjusted = samples(result)
+    assert max(adjusted) <= maximum and samples(image) == values
+    assert adjusted[0] > values[0]
+    assert len(set(adjusted[::channels])) == 17
+    if channels == 4:
+        assert adjusted[3::4] == values[3::4]
+
+
+@pytest.mark.parametrize("mode, depth", FORMATS)
+def test_auto_local_detail_at_native_depth(mode, depth):
+    maximum = (1 << depth) - 1
+    channels = {"RGB": 3, "RGBA": 4}.get(mode, 1)
+    values = []
+    for level in [120, 120, 140, 140] * 4:
+        values.extend([level * maximum // 255] * min(channels, 3))
+        if channels == 4:
+            values.append(maximum)
+    row = samples(ImageEnhance.auto(make_image(mode, depth, (16, 1), values)))
+    field = samples(ImageEnhance.auto(make_image(mode, depth, (16, 16), values * 16)))
+    assert field[18 * channels] - field[17 * channels] > row[2 * channels] - row[channels]
+    if channels == 4:
+        assert field[3::4] == [maximum] * 256
+
+
+@pytest.mark.parametrize("mode, depth", FORMATS)
 def test_brightness_black_preserves_only_alpha(mode, depth):
     image = make_image(mode, depth, size=(17, 1))
     raw = image.tobytes()
@@ -297,7 +333,7 @@ def test_wide_resize_with_reducing_gap_uses_full_precision(mode, depth):
 
 @pytest.mark.parametrize(("mode", "depth"), FORMATS)
 def test_enhancements_retain_precision_and_alpha(mode, depth, subtests: pytest.Subtests):
-    for name in ImageEnhance.__all__:
+    for name in ("Brightness", "Color", "Contrast", "Sharpness"):
         with subtests.test(mode=mode, depth=depth, name=name):
             image = make_image(mode, depth)
             original = samples(image)
@@ -434,9 +470,10 @@ def test_color_lut_and_merge_retain_low_bits(depth, mode):
 @pytest.mark.parametrize(("mode", "depth"), FORMATS)
 def test_empty_and_closed_images(mode, depth):
     empty = make_image(mode, depth, (0, 0))
+    assert ImageEnhance.auto(empty).tobytes() == b""
     for operation in (ImageFilter.Kernel((3, 3), [1] * 9), ImageFilter.MedianFilter(), ImageFilter.ModeFilter(), ImageFilter.BoxBlur(2), ImageFilter.GaussianBlur(2), ImageFilter.UnsharpMask()):
         assert empty.filter(operation).tobytes() == b""
-    for name in ImageEnhance.__all__:
+    for name in ("Brightness", "Color", "Contrast", "Sharpness"):
         assert getattr(ImageEnhance, name)(empty).enhance(0.5).tobytes() == b""
     statistics = ImageStat.Stat(empty)
     channels = len(empty.getbands())
