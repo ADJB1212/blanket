@@ -53,11 +53,17 @@ pub(crate) fn decode<'a>(data: &'a [u8], decoder: &str) -> PyResult<Cow<'a, [u8]
     Ok(Cow::Owned(output))
 }
 
+enum RowLayout {
+    Packed,
+    Bgr(usize),
+    Rgb(usize),
+}
+
 struct Layout {
     image_row: usize,
     raw_row: usize,
     stride: usize,
-    bgr_channels: Option<usize>,
+    kind: RowLayout,
 }
 
 impl Layout {
@@ -66,10 +72,12 @@ impl Layout {
             return Err(PyValueError::new_err("orientation must be 1 or -1"));
         }
         let rawmode = rawmode.unwrap_or(mode.as_str());
-        let bgr_channels = match (mode, rawmode, depth) {
-            (PixelMode::Rgb, "BGR", 8) => Some(3),
-            (PixelMode::Rgb, "BGRX", 8) | (PixelMode::Rgba, "BGRA", 8) => Some(4),
-            _ if rawmode == mode.as_str() || mode == PixelMode::L && rawmode == "P" => None,
+        let kind = match (mode, rawmode, depth) {
+            (PixelMode::Rgb, "BGR", 8) => RowLayout::Bgr(3),
+            (PixelMode::Rgb, "BGRX", 8) | (PixelMode::Rgba, "BGRA", 8) => RowLayout::Bgr(4),
+            (PixelMode::Rgb | PixelMode::Rgba, "RGBX", 8) => RowLayout::Rgb(4),
+            (PixelMode::Rgba | PixelMode::Rgbx, "RGB", 8) => RowLayout::Rgb(3),
+            _ if rawmode == mode.as_str() || mode == PixelMode::L && rawmode == "P" => RowLayout::Packed,
             _ => return Err(PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str()))),
         };
         let sample_bytes = if mode.is_float() {
@@ -86,19 +94,29 @@ impl Layout {
         } else {
             width.checked_mul(mode.channels() * sample_bytes).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?
         };
-        let raw_row = match bgr_channels {
-            Some(channels) => width.checked_mul(channels).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?,
-            None => image_row,
+        let raw_row = match kind {
+            RowLayout::Rgb(channels) | RowLayout::Bgr(channels) => {
+                width.checked_mul(channels).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?
+            }
+            RowLayout::Packed => image_row,
         };
         let stride = if stride == 0 { raw_row } else { stride };
         if stride < raw_row {
             return Err(PyValueError::new_err("stride must be at least the packed row size"));
         }
-        Ok(Self { image_row, raw_row, stride, bgr_channels })
+        Ok(Self { image_row, raw_row, stride, kind })
     }
 
     fn is_identity(&self, orientation: i8) -> bool {
-        self.bgr_channels.is_none() && self.stride == self.image_row && orientation == 1
+        matches!(self.kind, RowLayout::Packed) && self.stride == self.image_row && orientation == 1
+    }
+}
+
+type ConvertRow = fn(&[u8], &mut [u8]);
+
+fn opaque_row<const C: usize>(source: &[u8], target: &mut [u8]) {
+    for (pixel, out) in source.as_chunks::<C>().0.iter().zip(target.as_chunks_mut::<4>().0) {
+        *out = [pixel[0], pixel[1], pixel[2], 255];
     }
 }
 
@@ -110,7 +128,7 @@ struct Rows {
     height: usize,
     length: usize,
     reverse: bool,
-    swap_channels: Option<(usize, usize)>,
+    convert: Option<ConvertRow>,
 }
 
 impl Rows {
@@ -126,8 +144,25 @@ impl Rows {
             return Err(PyValueError::new_err("not enough image data"));
         }
         let length = output_stride.checked_mul(height).ok_or_else(|| PyValueError::new_err("raw buffer size overflow"))?;
-        let swap_channels = layout.bgr_channels.map(|c| if encode { (mode.channels(), c) } else { (c, mode.channels()) });
-        Ok(Self { input_row, input_stride, output_row, output_stride, height, length, reverse: orientation == -1, swap_channels })
+        use blanket_kernels::pixels::{rgba_channels, swap_red_blue};
+        let channels = |c| if encode { (mode.channels(), c) } else { (c, mode.channels()) };
+        let convert: Option<ConvertRow> = match layout.kind {
+            RowLayout::Packed => None,
+            RowLayout::Bgr(c) => Some(match channels(c) {
+                (3, 3) => swap_red_blue::<3, 3>,
+                (3, 4) => swap_red_blue::<3, 4>,
+                (4, 3) => swap_red_blue::<4, 3>,
+                (4, 4) => swap_red_blue::<4, 4>,
+                _ => unreachable!(),
+            }),
+            RowLayout::Rgb(c) => Some(match channels(c) {
+                (4, 3) => |src, dst| rgba_channels::<3>(src, dst, 0),
+                (3, 4) => opaque_row::<3>,
+                (4, 4) => opaque_row::<4>,
+                _ => unreachable!(),
+            }),
+        };
+        Ok(Self { input_row, input_stride, output_row, output_stride, height, length, reverse: orientation == -1, convert })
     }
 
     fn source_row<'a>(&self, data: &'a [u8], row: usize) -> &'a [u8] {
@@ -144,12 +179,8 @@ impl Rows {
             for (i, target) in rows.chunks_exact_mut(self.output_stride).enumerate() {
                 let source = self.source_row(data, band * 32 + i);
                 let target = &mut target[..self.output_row];
-                match self.swap_channels {
-                    Some((3, 3)) => blanket_kernels::pixels::swap_red_blue::<3, 3>(source, target),
-                    Some((3, 4)) => blanket_kernels::pixels::swap_red_blue::<3, 4>(source, target),
-                    Some((4, 3)) => blanket_kernels::pixels::swap_red_blue::<4, 3>(source, target),
-                    Some((4, 4)) => blanket_kernels::pixels::swap_red_blue::<4, 4>(source, target),
-                    Some(_) => unreachable!(),
+                match self.convert {
+                    Some(convert) => convert(source, target),
                     None => target.copy_from_slice(source),
                 }
             }
@@ -169,7 +200,7 @@ pub(crate) fn transform<'a>(
     }
     let rows = Rows::new(layout, mode, size.1 as usize, orientation, encode, data.len())?;
     let mut output = blanket_core::buffers::reserved(rows.length)?;
-    if rows.swap_channels.is_none() && rows.output_stride == rows.output_row {
+    if rows.convert.is_none() && rows.output_stride == rows.output_row {
         blanket_core::buffers::copy_rows(&mut output, rows.output_stride, rows.height, |row| rows.source_row(data, row));
     } else {
         output.resize(rows.length, 0);

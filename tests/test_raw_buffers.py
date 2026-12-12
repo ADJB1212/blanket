@@ -71,6 +71,7 @@ def test_extended_raw_encoders_preserve_rows(mode: str, rawmode: str, subtests: 
         ("RGB", "RGB;4B", 16),
         ("RGB", "YCC;P", 24),
         ("RGB", "CMYK", 32),
+        ("RGB", "RGBX", 32),
         ("RGBA", "LA;16B", 32),
         ("RGBA", "YCCA;P", 32),
         ("RGBA", "RGBa;16L", 64),
@@ -95,6 +96,23 @@ def test_extended_raw_decoders_clip_to_rows(mode: str, rawmode: str, bits: int, 
                 actual = Image.frombytes(mode, expected.size, raw, "raw", rawmode, stride, orientation)
                 assert actual.tobytes() == expected.tobytes()
                 assert_raises(ValueError, lambda: Image.frombytes(mode, expected.size, raw[:-1], "raw", rawmode, stride, orientation), match="not enough image data")
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "RGBX"])
+def test_raw_rgb_uses_opaque_fourth_channel(mode):
+    pixels = bytes(range(51))
+    image = Image.frombytes(mode, (17, 1), pixels, "raw", "RGB")
+    assert image.tobytes() == b"".join(pixels[i : i + 3] + b"\xff" for i in range(0, 51, 3))
+    assert image.tobytes("raw", "RGB") == pixels
+
+
+def test_raw_rgbx_replaces_alpha_in_both_directions():
+    pixels = bytes(range(68))
+    opaque = bytearray(pixels)
+    opaque[3::4] = b"\xff" * 17
+    image = Image.frombytes("RGBA", (17, 1), pixels)
+    assert image.tobytes("raw", "RGBX") == opaque
+    assert Image.frombytes("RGBA", image.size, pixels, "raw", "RGBX").tobytes() == opaque
 
 
 @pytest.mark.parametrize("mode,depth", [("L", 8), ("L", 16), ("RGB", 10), ("RGBA", 12), ("LAB", 8), ("I", 8), ("F", 8), ("I;16B", 8), ("RGB;F", 8)])
