@@ -19,6 +19,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::bit_planes::register(module)?;
     crate::procedural::register(module)?;
     crate::color_grade::register(module)?;
+    crate::white_balance::register(module)?;
     crate::color_transfer::register(module)?;
     crate::document::register(module)?;
     crate::geometry::register(module)?;

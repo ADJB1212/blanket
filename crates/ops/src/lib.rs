@@ -16,3 +16,4 @@ mod procedural;
 mod projective;
 mod scientific_color;
 pub mod smart_crop;
+mod white_balance;

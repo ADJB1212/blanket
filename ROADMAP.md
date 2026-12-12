@@ -522,8 +522,8 @@ with new processing semantics exposed explicitly.
 - [x] **OKLab and Oklch working conversions** — `ImageOps.adjust_oklch`
       scales chroma and rotates hue. `ImageOps.blend_oklab` interpolates in
       OKLab. Both reduce out-of-gamut chroma and retain the source sample depth.
-- [ ] **White balance** — temperature/tint or a sampled neutral, using a named
-      chromatic adaptation transform and a defined clip into the destination gamut
+- [x] **White balance** — `ImageOps.white_balance` adapts temperature/tint or a
+      sampled neutral to D65 with Bradford adaptation and clips in linear sRGB
 - [x] **Histogram matching and color transfer** — match per-channel or
       luminance histograms to a reference image, or apply a mean/variance
       transfer, without changing geometry (`ImageOps.match_histogram` and

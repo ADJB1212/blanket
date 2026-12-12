@@ -57,30 +57,34 @@ fn validate_offsets(name: &str, offsets: [f64; 3]) -> PyResult<()> {
 
 pub(super) fn grade(py: Python<'_>, image: &Image, transfer: &str, adjust: impl Fn([f64; 3]) -> [f64; 3] + Sync + Ungil) -> PyResult<Image> {
     let encoding = GradeEncoding::new(image, transfer)?;
-    let pixel_bytes = image.raw_bytes_per_pixel();
-    let color_bytes = 3 * encoding.sample_bytes;
+    grade_chunks(py, image, |chunk| encoding.adjust_pixels(chunk, image.raw_bytes_per_pixel(), &adjust))
+}
+
+pub(super) fn grade_chunks(py: Python<'_>, image: &Image, process: impl Fn(&mut [u8]) + Sync + Ungil) -> PyResult<Image> {
     py.detach(|| {
         let mut pixels = copy(image.raw_data()?)?;
-        chunks_mut(&mut pixels, CHUNK_PIXELS * pixel_bytes, |_, chunk| {
-            for pixel in chunk.chunks_exact_mut(pixel_bytes) {
-                let (color, alpha) = pixel.split_at_mut(color_bytes);
-                if !alpha.is_empty() && alpha.iter().all(|&byte| byte == 0) {
-                    continue;
-                }
-                encoding.write_rgb(color, adjust(encoding.read_rgb(color)));
-            }
-        });
+        chunks_mut(&mut pixels, CHUNK_PIXELS * image.raw_bytes_per_pixel(), |_, chunk| process(chunk));
         output(image, image.size(), pixels)
     })
 }
 
 pub(super) struct GradeEncoding {
-    srgb: bool,
+    pub(super) srgb: bool,
     pub(super) sample_bytes: usize,
-    maximum: f64,
+    pub(super) maximum: f64,
 }
 
 impl GradeEncoding {
+    pub(super) fn adjust_pixels(&self, pixels: &mut [u8], stride: usize, adjust: impl Fn([f64; 3]) -> [f64; 3]) {
+        for pixel in pixels.chunks_exact_mut(stride) {
+            let (color, alpha) = pixel.split_at_mut(3 * self.sample_bytes);
+            if !alpha.is_empty() && alpha.iter().all(|&byte| byte == 0) {
+                continue;
+            }
+            self.write_rgb(color, adjust(self.read_rgb(color)));
+        }
+    }
+
     pub(super) fn new(image: &Image, transfer: &str) -> PyResult<Self> {
         let srgb = match transfer {
             "srgb" => true,
@@ -103,11 +107,13 @@ impl GradeEncoding {
         sample.copy_from_slice(&mapped.to_le_bytes()[..self.sample_bytes]);
     }
 
+    pub(super) fn linearize(&self, sample: f64) -> f64 {
+        let value = sample / self.maximum;
+        if self.srgb { f64::from(srgb_transfer(value as f32, true)) } else { value }
+    }
+
     pub(super) fn read_rgb(&self, color: &[u8]) -> [f64; 3] {
-        std::array::from_fn(|i| {
-            let value = self.read_sample(&color[i * self.sample_bytes..]) / self.maximum;
-            if self.srgb { f64::from(srgb_transfer(value as f32, true)) } else { value }
-        })
+        std::array::from_fn(|i| self.linearize(self.read_sample(&color[i * self.sample_bytes..])))
     }
 
     pub(super) fn write_rgb(&self, color: &mut [u8], rgb: [f64; 3]) {

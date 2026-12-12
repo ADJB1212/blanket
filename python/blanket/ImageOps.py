@@ -52,6 +52,7 @@ from ._blanket import (
     ops_split_tone,
     ops_tone_lut,
     ops_transpose,
+    ops_white_balance,
     palette_lut,
 )
 from ._color import _rgb, color_pixel
@@ -100,6 +101,7 @@ __all__ = [
     "stitch",
     "trim_alpha",
     "trim_border",
+    "white_balance",
 ]
 
 Color = str | int | tuple[int, ...]
@@ -440,6 +442,54 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
     elif reference_key:
         reference = reference.convert("LA" if reference.mode == "L" and not reference_wide_gray else "RGBA")
     return _result(image, ops_reference_transfer(*Image._native_pair(image, reference), mode, method))
+
+
+def white_balance(image: Image.Image, *, temperature: float | None = None, tint: float = 0.0, neutral: tuple[int, int] | tuple[int, int, int] | None = None, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
+    """
+    Correct a color cast with Bradford chromatic adaptation to D65.
+
+    Specify the lighting temperature and tint, or choose a sample that
+    should appear gray. The sample keeps its linear luminance. Clip each
+    corrected linear sRGB channel to [0, 1] before encoding and rounding.
+    The current unsigned RGB or RGBA frame retains its depth, metadata
+    and alpha. RGB color keys expand to RGBA and hidden colors are preserved.
+
+    Args:
+        image: Source image at 8, 10, 12, or 16 bits per channel.
+        temperature: Source illuminant in kelvin from 2000 to 25000. The
+            default 6500 is neutral. Lower values cool the image.
+        tint: Correction from -1 (green) to +1 (magenta).
+        neutral: Pixel coordinates (x, y) or an RGB triple at the input
+            depth. Omit temperature and leave tint at zero when sampling.
+        transfer: Use "srgb" for encoded samples or "linear" for linear samples.
+
+    Returns:
+        A new image with the corrected colors.
+
+    Raises:
+        ValueError: The mode or controls are invalid, or the sample is
+            black or fully transparent.
+        IndexError: The sample coordinates are outside the image.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        image = Image.new("RGB", (8, 8), (160, 120, 80))
+        balanced = ImageOps.white_balance(image, neutral=(4, 4))
+        corrected = ImageOps.white_balance(image, temperature=3200, tint=0.1)
+        ```
+
+    """
+    source = _grading_source(image)
+    if neutral is not None and len(neutral) == 2:
+        pixel = source.getpixel(neutral)
+        if not isinstance(pixel, tuple) or len(pixel) < 3:
+            raise ValueError("white balance requires unsigned RGB or RGBA images")
+        if source.mode == "RGBA" and pixel[3] == 0:
+            raise ValueError("neutral cannot be fully transparent")
+        neutral = (pixel[0], pixel[1], pixel[2])
+    return _result(source, ops_white_balance(source._native, temperature, tint, neutral, transfer))
 
 
 def color_wheels(

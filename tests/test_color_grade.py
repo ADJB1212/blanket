@@ -1,9 +1,72 @@
-"""Linear-light split toning and lift/gamma/gain contracts."""
+"""Linear-light color grading contracts."""
 
 import pytest
 from helpers import image_buffer
 
 from blanket import Image, ImageOps
+
+
+def test_white_balance_bradford_preserves_sample_luminance_and_clips_linear_rgb():
+    image = Image.new("RGB", (5, 1))
+    image.putdata([(160, 120, 80), (50, 110, 190), (255, 255, 255), (255, 0, 0), (0, 0, 255)])
+    result = ImageOps.white_balance(image, neutral=(0, 0), transfer="linear")
+    assert list(result.getdata()) == [(126, 126, 126), (24, 113, 255), (187, 255, 255), (232, 2, 3), (0, 0, 255)]
+    assert ImageOps.white_balance(image, neutral=(160, 120, 80), transfer="linear").tobytes() == result.tobytes()
+    assert ImageOps.white_balance(image, neutral=(0, 0)).getpixel((0, 0)) == (128, 128, 128)
+
+
+@pytest.mark.parametrize(
+    "options, expected",
+    [({"temperature": 2000}, (0, 141, 255)), ({"temperature": 3000}, (72, 135, 218)), ({"temperature": 6500}, (128, 128, 128)), ({"temperature": 25000}, (146, 127, 93)), ({"tint": -1}, (120, 131, 120)), ({"tint": 1}, (135, 125, 136))],
+)
+def test_white_balance_temperature_and_tint(options, expected):
+    image = Image.new("RGB", (1, 1), (128, 128, 128))
+    assert ImageOps.white_balance(image, **options).getpixel((0, 0)) == expected
+
+
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+def test_white_balance_sample_depth_alpha_and_metadata(depth):
+    image = Image.new("RGBA", (2, 1)).convert("RGBA", bit_depth=depth)
+    maximum = (1 << depth) - 1
+    sample = (maximum, maximum // 2, maximum // 4)
+    image.putdata([(*sample, 1), (12, 34, 56, 0)])
+    image.info["custom"] = 42
+    before = image.tobytes()
+    assert ImageOps.white_balance(image).tobytes() == before
+    result = ImageOps.white_balance(image, neutral=sample)
+    assert result.tobytes() == ImageOps.white_balance(image, neutral=(0, 0)).tobytes()
+    assert (result.mode, result.size, result.bit_depth, result.info) == ("RGBA", (2, 1), depth, image.info)
+    r, g, b, alpha = result.getpixel((0, 0))
+    assert r == g == b and maximum // 2 < r < maximum and alpha == 1
+    assert result.getpixel((1, 0)) == (12, 34, 56, 0)
+    assert image.tobytes() == before
+    with pytest.raises(ValueError, match="transparent"):
+        ImageOps.white_balance(image, neutral=(1, 0))
+
+
+def test_white_balance_samples_the_current_lazy_frame():
+    first = Image.new("RGB", (2, 1), (0, 0, 0))
+    second = Image.new("RGB", (2, 1), (160, 120, 80))
+    stream = image_buffer(first, "PNG", save_all=True, append_images=[second], duration=20)
+    with Image.open(stream, lazy=True) as image:
+        image.seek(1)
+        result = ImageOps.white_balance(image, neutral=(0, 0))
+        assert result.getpixel((1, 0)) == (128, 128, 128)
+        assert image.tell() == 1
+        assert image.tobytes() == second.tobytes()
+
+
+def test_white_balance_color_key_and_sample_bounds():
+    image = Image.new("RGB", (2, 1), (40, 60, 80))
+    image.putpixel((1, 0), (160, 120, 80))
+    image.info["transparency"] = (40, 60, 80)
+    result = ImageOps.white_balance(image, neutral=(-1, 0))
+    assert list(result.getdata()) == [(40, 60, 80, 0), (128, 128, 128, 255)]
+    assert "transparency" not in result.info
+    with pytest.raises(ValueError, match="transparent"):
+        ImageOps.white_balance(image, neutral=(0, 0))
+    with pytest.raises(IndexError):
+        ImageOps.white_balance(image, neutral=(2, 0))
 
 
 def test_color_wheels_apply_lift_gamma_gain_in_order():
@@ -101,6 +164,17 @@ def test_split_tone_grades_only_the_current_lazy_frame():
         (ImageOps.split_tone, {"pivot": 1}, "pivot"),
         (ImageOps.split_tone, {"pivot": float("nan")}, "pivot"),
         (ImageOps.split_tone, {"transfer": "pq"}, "transfer"),
+        (ImageOps.white_balance, {"temperature": 1999}, "temperature"),
+        (ImageOps.white_balance, {"temperature": 25001}, "temperature"),
+        (ImageOps.white_balance, {"temperature": float("nan")}, "temperature"),
+        (ImageOps.white_balance, {"tint": float("inf")}, "tint"),
+        (ImageOps.white_balance, {"tint": -1.1}, "tint"),
+        (ImageOps.white_balance, {"neutral": (0, 0)}, "neutral"),
+        (ImageOps.white_balance, {"neutral": (-1, 1, 1)}, "neutral"),
+        (ImageOps.white_balance, {"neutral": (256, 1, 1)}, "neutral"),
+        (ImageOps.white_balance, {"neutral": (1, 1, 1), "temperature": 6500}, "neutral"),
+        (ImageOps.white_balance, {"neutral": (1, 1, 1), "tint": 0.1}, "neutral"),
+        (ImageOps.white_balance, {"transfer": "pq"}, "transfer"),
     ],
 )
 def test_grading_rejects_invalid_controls(operation, options, message):
@@ -108,7 +182,7 @@ def test_grading_rejects_invalid_controls(operation, options, message):
         operation(Image.new("RGB", (1, 1)), **options)
 
 
-@pytest.mark.parametrize("operation", [ImageOps.color_wheels, ImageOps.split_tone])
+@pytest.mark.parametrize("operation", [ImageOps.color_wheels, ImageOps.split_tone, ImageOps.white_balance])
 @pytest.mark.parametrize("mode", ["L", "P", "CMYK", "RGBa", "RGB;F"])
 def test_grading_requires_unsigned_rgb_or_rgba(operation, mode):
     with pytest.raises(ValueError, match="unsigned RGB or RGBA"):
