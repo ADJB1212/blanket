@@ -226,13 +226,18 @@ def match_homography(reference: Image.Image, image: Image.Image, *, threshold: f
     if not 4 <= max_features <= 512:
         raise ValueError("max_features must be in [4, 512]")
     scale = min(1.0, _FEATURE_SIDE / max(1, *reference.size, *image.size))
-    fixed, moving = _analysis_image(reference, scale), _analysis_image(image, scale)
+    fixed = _analysis_image(reference, scale)
+    moving = fixed if image is reference else _analysis_image(image, scale)
+    moving_pixels, fixed_pixels = Image._native_pair(moving, fixed)
 
     def points(frame: Image.Image) -> list[_Point]:
         normalized = Image.Image(ops_match_luminance(frame._native)) if frame.mode in ("F", "RGB;F", "RGBA;F") else frame
         return list(ImageFilter.corners(normalized, threshold=0.005)[:max_features])
 
-    pairs = ops_match_patches(moving._native, fixed._native, (points(moving), points(fixed)))
+    # Detect corners and sample patches from the same mapped snapshots.
+    moving_points = points(Image.Image(moving_pixels))
+    fixed_points = moving_points if moving is fixed else points(Image.Image(fixed_pixels))
+    pairs = ops_match_patches(moving_pixels, fixed_pixels, (moving_points, fixed_points))
     if len(pairs) < 4:
         raise ValueError("the images lack sufficient distinctive overlapping features")
     sx, sy = image.width / moving.width, image.height / moving.height
@@ -282,9 +287,11 @@ def stitch(reference: Image.Image, image: Image.Image, *, homography: Homography
     reference.load()
     image.load()
     if reference.mode == image.mode and reference.mode in ("L", "RGB") and (reference.has_transparency_data or image.has_transparency_data):
-        reference, image = reference.convert("RGBA"), image.convert("RGBA")
+        same = reference is image
+        reference = reference.convert("RGBA")
+        image = reference if same else image.convert("RGBA")
     canvas = ops_panorama_geometry(reference.size, image.size, matrix)
-    result = Image.Image(ops_stitch(reference._native, image._native, canvas, resample, feather))
+    result = Image.Image(ops_stitch(*Image._native_pair(reference, image), canvas, resample, feather))
     result.info.update(reference._metadata_info())
     return result
 

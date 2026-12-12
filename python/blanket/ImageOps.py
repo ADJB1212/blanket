@@ -337,7 +337,7 @@ def phase_correlate(reference: Image.Image, image: Image.Image, *, max_rotation:
     """
     if not isinstance(reference, Image.Image) or not isinstance(image, Image.Image):
         raise TypeError("reference and image must be Blanket Images")
-    return Alignment(*ops_phase_correlate(reference._native, image._native, max_rotation, rotation_step, window))
+    return Alignment(*ops_phase_correlate(*Image._native_pair(reference, image), max_rotation, rotation_step, window))
 
 
 def match_histogram(image: Image.Image, reference: Image.Image, *, mode: Literal["channels", "luminance"] = "channels") -> Image.Image:
@@ -432,11 +432,14 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
         if image.mode in ("RGB", "RGBA") or reference.mode in ("RGB", "RGBA"):
             raise ValueError("channel matching requires the same number of color channels")
         mode = "luminance"
+    same = image is reference
     if source_key:
         image = image.convert("LA" if image.mode == "L" and not source_wide_gray else "RGBA")
-    if reference_key:
+    if same:
+        reference = image
+    elif reference_key:
         reference = reference.convert("LA" if reference.mode == "L" and not reference_wide_gray else "RGBA")
-    return _result(image, ops_reference_transfer(image._native, reference._native, mode, method))
+    return _result(image, ops_reference_transfer(*Image._native_pair(image, reference), mode, method))
 
 
 def color_wheels(
@@ -602,13 +605,13 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
     if image.mode != other.mode:
         raise ValueError("blend images must have matching modes")
     left = _grading_source(image)
-    right = _grading_source(other)
+    right = left if other is image else _grading_source(other)
     if left.mode != right.mode:
         if left.mode == "RGB":
             left = left.convert("RGBA")
         else:
             right = right.convert("RGBA")
-    return _result(left, ops_blend_oklab(left._native, right._native, fraction, transfer))
+    return _result(left, ops_blend_oklab(*Image._native_pair(left, right), fraction, transfer))
 
 
 def _grading_source(image: Image.Image) -> Image.Image:

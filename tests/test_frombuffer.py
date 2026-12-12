@@ -130,6 +130,29 @@ def test_mapped_histograms_read_repeated_operand_once(monkeypatch):
     assert calls == 6
 
 
+def test_mapped_alignment_reuses_corner_snapshot(monkeypatch):
+    from random import Random
+
+    from blanket._buffer import BufferMap
+
+    image = Image.frombuffer("L", (96, 96), Random(42).randbytes(96 * 96))
+    snapshot = BufferMap.snapshot
+    calls = 0
+
+    def record(mapping, palette):
+        nonlocal calls
+        calls += 1
+        return snapshot(mapping, palette)
+
+    monkeypatch.setattr(BufferMap, "snapshot", record)
+    fit = ImageOps.match_homography(image, image, max_features=32)
+    assert fit.transform_points([(10, 10)])[0] == pytest.approx((10, 10))
+    assert calls == 1
+    ImageOps.phase_correlate(image, image)
+    ImageOps.color_transfer(image, image)
+    assert calls == 3
+
+
 @pytest.mark.parametrize("box", [None, (1, 1, 3, 2)])
 def test_mapped_resize_without_scaling_snapshots_once(monkeypatch, box):
     from blanket._buffer import BufferMap
