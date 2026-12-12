@@ -129,6 +129,23 @@ def test_packed_12_bit_raw_rows(mode, width):
     assert image.getdata() == values[:width] * 2
 
 
+@pytest.mark.parametrize("width", [1, 15, 16, 17, 33])
+@pytest.mark.parametrize("rawmode", ["ABGR", "ARGB", "GBAR", "BGRA"])
+def test_rgba_channel_permutations(width, rawmode):
+    pixels = bytes((i * 73) % 256 for i in range(width * 4))
+    image = Image.frombytes("RGBA", (width, 1), pixels)
+    expected = bytes(pixels[x * 4 + "RGBA".index(c)] for x in range(width) for c in rawmode)
+    assert image.tobytes("raw", rawmode) == expected
+    assert Image.frombytes("RGBA", image.size, expected, "raw", rawmode).tobytes() == pixels
+    assert image.tobytes("raw", "A") == pixels[3::4]
+
+
+def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
+    pixels = bytes(range(68))
+    image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")
+    assert image.tobytes() == b"".join(pixels[i + 1 : i + 4] + b"\xff" for i in range(0, 68, 4))
+
+
 def test_extended_raw_parallel_rows_match_pillow():
     size = (1025, 129)
     pixels = (bytes(range(256)) * 2067)[: size[0] * size[1] * 4]

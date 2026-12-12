@@ -125,7 +125,7 @@ impl<'a> Layout<'a> {
             _ if rawmode == mode.as_str() || mode == PixelMode::L && rawmode == "P" => RowLayout::Packed,
             _ => {
                 let kind = (depth <= 8 || mode.is_wide_scalar())
-                    .then(|| raw_kind(mode, rawmode))
+                    .then(|| raw_kind(mode, rawmode, encode))
                     .flatten()
                     .ok_or_else(|| PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str())))?;
                 if encode && matches!(kind, RawKind::Packed12 | RawKind::Bits { planes: true, .. }) {
@@ -324,6 +324,8 @@ pub(crate) fn encode<'py>(
 }
 
 enum RawKind {
+    Band(usize),
+    Reorder([usize; 4]),
     Bits { bits: usize, invert: bool, reverse: bool, planes: bool, scale: bool },
     Packed12,
     Numeric { bytes: usize, signed: bool, float: bool, big: bool },
@@ -352,7 +354,7 @@ fn bands(mode: PixelMode) -> &'static [&'static str] {
     }
 }
 
-fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
+fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
     if !rawmode.is_ascii() {
         return None;
     }
@@ -417,6 +419,13 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
     if source_bands.is_empty() || mode == PixelMode::One {
         return None;
     }
+    if encode
+        && source_bands.len() >= 2
+        && mode != PixelMode::Lab
+        && let Some(channel) = source_bands.iter().position(|&band| band == rawmode)
+    {
+        return Some(RawKind::Band(channel));
+    }
     let mut rest = base;
     let mut map = Vec::new();
     while !rest.is_empty() {
@@ -438,6 +447,26 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
     } else {
         return None;
     };
+    let premultiplied = base.contains('a') && mode == PixelMode::Rgba;
+    if suffix.is_empty()
+        && !premultiplied
+        && source_bands.len() == 4
+        && mode != PixelMode::Rgbx
+        && let [Some(a), Some(b), Some(c), Some(d)] = map.as_slice()
+    {
+        let order = [*a, *b, *c, *d];
+        if encode {
+            return Some(RawKind::Reorder(order));
+        }
+        // Repeated slots leave some channels at their default values.
+        let mut inverse = [usize::MAX; 4];
+        for (slot, channel) in order.into_iter().enumerate() {
+            inverse[channel] = slot;
+        }
+        if !inverse.contains(&usize::MAX) {
+            return Some(RawKind::Reorder(inverse));
+        }
+    }
     Some(RawKind::Channels {
         map,
         planar: suffix == "L",
@@ -445,7 +474,7 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
         reverse: suffix == "R",
         bytes,
         big: suffix.contains('B') || suffix.contains('N') && cfg!(target_endian = "big"),
-        premultiplied: base.contains('a') && mode == PixelMode::Rgba,
+        premultiplied,
     })
 }
 
@@ -476,6 +505,17 @@ fn luminance_alpha_to_rgba(source: &[u8], target: &mut [u8]) -> usize {
     done
 }
 
+fn select_channels<const I: usize, const O: usize>(source: &[u8], target: &mut [u8], order: [usize; O]) {
+    let end = source.len() / (16 * I) * 16;
+    for x in (0..end).step_by(16) {
+        let pixel = load::<I>(&source[x * I..]);
+        store::<O>(&mut target[x * O..], order.map(|c| pixel[c]));
+    }
+    for (src, dst) in source[end * I..].as_chunks::<I>().0.iter().zip(target[end * O..].as_chunks_mut::<O>().0) {
+        *dst = order.map(|c| src[c]);
+    }
+}
+
 fn unpack_12<const N: usize>(source: &[u8], target: &mut [u8], sample: impl Fn(u16) -> [u8; N]) {
     let (triples, last) = source.as_chunks::<3>();
     let (pairs, tail) = target.as_chunks_mut::<N>().0.as_chunks_mut::<2>();
@@ -492,6 +532,8 @@ impl RawKind {
     fn row_bytes(&self, width: usize) -> PyResult<usize> {
         let overflow = || PyValueError::new_err("raw row size overflow");
         let bytes = match self {
+            Self::Band(_) => 1,
+            Self::Reorder(_) => 4,
             Self::Bits { bits, planes: true, .. } => return width.div_ceil(8).checked_mul(*bits).ok_or_else(overflow),
             Self::Bits { bits, .. } => return Ok(width.checked_mul(*bits).ok_or_else(overflow)?.div_ceil(8)),
             Self::Packed12 => return Ok(width.checked_mul(12).ok_or_else(overflow)?.div_ceil(8)),
@@ -526,6 +568,13 @@ impl RawKind {
         let channels = mode.channels();
         let sample_bytes = if mode.is_wide_scalar() { mode.sample_bytes() } else { 1 };
         match self {
+            Self::Band(channel) => match channels {
+                2 => select_channels::<2, 1>(source, target, [*channel]),
+                3 => select_channels::<3, 1>(source, target, [*channel]),
+                4 => blanket_kernels::pixels::rgba_channels::<1>(source, target, *channel),
+                _ => unreachable!(),
+            },
+            Self::Reorder(order) => select_channels::<4, 4>(source, target, *order),
             RawKind::PhotoYcc { alpha } => {
                 for (input, pixel) in source.chunks_exact(if *alpha { 4 } else { 3 }).zip(target.chunks_exact_mut(channels)) {
                     let mut ycc = [input[0], input[1], input[2]];
