@@ -120,6 +120,15 @@ def test_raw_rgb_uses_opaque_fourth_channel(mode):
     assert image.tobytes("raw", "RGB") == pixels
 
 
+@pytest.mark.parametrize("mode", ["I;16", "I;16L", "I;16B", "I;16N", "I", "F"])
+@pytest.mark.parametrize("width", [1, 2, 31, 32, 33])
+def test_packed_12_bit_raw_rows(mode, width):
+    values = [0, 4095, 2048, 1, 2047] * 7
+    row = bytes.fromhex("".join(f"{value:03x}" for value in values[:width]) + ("f" if width % 2 else ""))
+    image = Image.frombytes(mode, (width, 2), row + b"!" + row, "raw", "I;12", len(row) + 1)
+    assert image.getdata() == values[:width] * 2
+
+
 def test_extended_raw_parallel_rows_match_pillow():
     size = (1025, 129)
     pixels = (bytes(range(256)) * 2067)[: size[0] * size[1] * 4]

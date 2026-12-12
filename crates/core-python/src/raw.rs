@@ -103,7 +103,7 @@ impl<'a> Layout<'a> {
                     .then(|| raw_kind(mode, rawmode))
                     .flatten()
                     .ok_or_else(|| PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str())))?;
-                if encode && matches!(kind, RawKind::Numeric { packed: true, .. } | RawKind::Bits { planes: true, .. }) {
+                if encode && matches!(kind, RawKind::Packed12 | RawKind::Bits { planes: true, .. }) {
                     return Err(PyValueError::new_err("unsupported packed raw encoder"));
                 }
                 RowLayout::Extended(kind, rawmode)
@@ -300,7 +300,8 @@ pub(crate) fn encode<'py>(
 
 enum RawKind {
     Bits { bits: usize, invert: bool, reverse: bool, planes: bool, scale: bool },
-    Numeric { bytes: usize, signed: bool, float: bool, big: bool, packed: bool },
+    Packed12,
+    Numeric { bytes: usize, signed: bool, float: bool, big: bool },
     Channels { map: Vec<Option<usize>>, planar: bool, invert: bool, reverse: bool, bytes: usize, big: bool, premultiplied: bool },
     PackedColor { bits: usize, bgr: bool },
     LuminanceAlpha { bytes: usize, big: bool },
@@ -360,12 +361,14 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
         {
             return None;
         }
+        if bits == 12 {
+            return Some(RawKind::Packed12);
+        }
         return Some(RawKind::Numeric {
             bytes: bits.div_ceil(8),
             signed: suffix.contains('S'),
             float: suffix.contains('F'),
             big: suffix.contains('B') || suffix.contains('N') && cfg!(target_endian = "big"),
-            packed: bits == 12,
         });
     }
     if matches!(mode, PixelMode::One | PixelMode::L) && matches!(base, "1" | "L" | "P") {
@@ -448,13 +451,25 @@ fn luminance_alpha_to_rgba(source: &[u8], target: &mut [u8]) -> usize {
     done
 }
 
+fn unpack_12<const N: usize>(source: &[u8], target: &mut [u8], sample: impl Fn(u16) -> [u8; N]) {
+    let (triples, last) = source.as_chunks::<3>();
+    let (pairs, tail) = target.as_chunks_mut::<N>().0.as_chunks_mut::<2>();
+    for (&[a, b, c], pair) in triples.iter().zip(pairs) {
+        pair[0] = sample(u16::from_be_bytes([a, b]) >> 4);
+        pair[1] = sample(u16::from_be_bytes([b & 15, c]));
+    }
+    if let [pixel] = tail {
+        *pixel = sample(u16::from_be_bytes([last[0], last[1]]) >> 4);
+    }
+}
+
 impl RawKind {
     fn row_bytes(&self, width: usize) -> PyResult<usize> {
         let overflow = || PyValueError::new_err("raw row size overflow");
         let bytes = match self {
             Self::Bits { bits, planes: true, .. } => return width.div_ceil(8).checked_mul(*bits).ok_or_else(overflow),
             Self::Bits { bits, .. } => return Ok(width.checked_mul(*bits).ok_or_else(overflow)?.div_ceil(8)),
-            Self::Numeric { packed: true, .. } => return Ok(width.checked_mul(12).ok_or_else(overflow)?.div_ceil(8)),
+            Self::Packed12 => return Ok(width.checked_mul(12).ok_or_else(overflow)?.div_ceil(8)),
             Self::Numeric { bytes, .. } => *bytes,
             Self::Channels { map, bytes, .. } => map.len().checked_mul(*bytes).ok_or_else(overflow)?,
             Self::PackedColor { .. } => 2,
@@ -582,7 +597,13 @@ impl RawKind {
                     }
                 }
             }
-            RawKind::Numeric { bytes, signed, float, big, packed } => {
+            RawKind::Packed12 => match mode {
+                PixelMode::F => unpack_12(source, target, |v| f32::from(v).to_le_bytes()),
+                PixelMode::I => unpack_12(source, target, |v| i32::from(v).to_le_bytes()),
+                _ if mode.is_big_endian() => unpack_12(source, target, u16::to_be_bytes),
+                _ => unpack_12(source, target, u16::to_le_bytes),
+            },
+            RawKind::Numeric { bytes, signed, float, big } => {
                 for x in 0..width {
                     if encode {
                         let pixel = &source[x * sample_bytes..(x + 1) * sample_bytes];
@@ -596,16 +617,11 @@ impl RawKind {
                         let packed = if *big { value.to_be_bytes() } else { value.to_le_bytes() };
                         target[x * bytes..(x + 1) * bytes].copy_from_slice(if *big { &packed[8 - bytes..] } else { &packed[..*bytes] });
                     } else {
-                        let value = if *packed {
-                            let offset = x * 12;
-                            (0..12).fold(0u64, |v, bit| (v << 1) | u64::from((source[(offset + bit) / 8] >> (7 - (offset + bit) % 8)) & 1))
+                        let pixel = &source[x * bytes..(x + 1) * bytes];
+                        let value = if *big {
+                            pixel.iter().fold(0u64, |v, &b| (v << 8) | u64::from(b))
                         } else {
-                            let pixel = &source[x * bytes..(x + 1) * bytes];
-                            if *big {
-                                pixel.iter().fold(0u64, |v, &b| (v << 8) | u64::from(b))
-                            } else {
-                                pixel.iter().rev().fold(0u64, |v, &b| (v << 8) | u64::from(b))
-                            }
+                            pixel.iter().rev().fold(0u64, |v, &b| (v << 8) | u64::from(b))
                         };
                         let value = if *float {
                             if *bytes == 4 { f32::from_bits(value as u32) as f64 } else { f64::from_bits(value) }
