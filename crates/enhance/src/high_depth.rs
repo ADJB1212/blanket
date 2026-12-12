@@ -5,7 +5,7 @@ use std::simd::{Select, Simd, ToBytes};
 #[cfg(test)]
 use blanket_core::color::{LUMA_BITS, LUMA_BLUE, LUMA_GREEN, LUMA_RED, LUMA_ROUND};
 use blanket_core::color::{luminance as sample_luminance, luminance_simd};
-use blanket_core::pixels::{Samples, load_samples, load_u16, store_sample_bytes};
+use blanket_core::pixels::{Samples, load_sample_bytes, load_samples, load_u16, store_sample_bytes};
 use blanket_core::{Image, samples};
 use pyo3::prelude::*;
 
@@ -18,49 +18,82 @@ pub(crate) fn degenerate(py: Python<'_>, image: &Image, operation: &str) -> PyRe
         let len = image.raw_data()?.len();
         return py.detach(|| samples::output_bytes(image, blanket_core::raster::alloc_pixels(len)?));
     }
-    let source = samples::view(image)?;
-    let luma = |pixel: &[u16]| -> u16 { if channels == 1 { pixel[0] } else { sample_luminance(pixel[0], pixel[1], pixel[2]) } };
     if operation == "sharpness" {
         return py.detach(|| {
+            let source = samples::view(image)?;
             samples::with_output(image, Some(&source), |values| {
                 smooth(&source, values, image.width() as usize, image.height() as usize, channels);
             })
         });
     }
-    let mean = py.detach(|| {
-        let end = source.len() / (channels * 16) * channels * 16;
-        if operation != "contrast" || source.is_empty() {
-            0
-        } else {
-            let mut sum = 0_u64;
-            for i in (0..end).step_by(channels * 16) {
-                let gray = match channels {
-                    1 => Samples::from_slice(&source[i..]).cast::<u32>(),
-                    3 => luminance(load_samples::<3>(&source[i..])).cast(),
-                    4 => luminance(load_samples::<4>(&source[i..])).cast(),
-                    _ => unreachable!(),
-                };
-                sum += u64::from(gray.reduce_sum());
-            }
-            sum += source[end..].chunks_exact(channels).map(|pixel| u64::from(luma(pixel))).sum::<u64>();
-            (sum as f64 / (source.len() / channels) as f64 + 0.5) as u16
-        }
-    });
-    let mut pixels = blanket_core::buffers::buffer(image.size(), channels * 2)?;
+    let source = image.raw_data()?;
     py.detach(|| {
+        let big_endian = image.pixel_mode().is_big_endian();
+        let mean = if operation == "contrast" {
+            match channels {
+                1 => contrast_mean::<1>(source, big_endian),
+                3 => contrast_mean::<3>(source, false),
+                4 => contrast_mean::<4>(source, false),
+                _ => unreachable!(),
+            }
+        } else {
+            0
+        };
         let chunk_size = blanket_core::parallel::CHUNK_PIXELS * channels * 2;
+        if operation == "contrast" && channels != 4 {
+            let mut pixels = blanket_core::raster::alloc_pixels(source.len())?;
+            let value = if big_endian { mean.to_be_bytes() } else { mean.to_le_bytes() };
+            blanket_core::parallel::chunks_mut(&mut pixels, chunk_size, |_, dst| dst.as_chunks_mut::<2>().0.fill(value));
+            return samples::output_bytes(image, pixels);
+        }
+        let source = samples::view(image)?;
+        let mut pixels = blanket_core::buffers::buffer(image.size(), channels * 2)?;
+        let gray = (operation != "color").then_some(mean);
         blanket_core::parallel::chunks_mut(&mut pixels, chunk_size, |chunk, dst| {
             let start = chunk * chunk_size / 2;
             let source = &source[start..start + dst.len() / 2];
             match channels {
-                1 => degenerate_bytes::<1>(source, dst, operation, mean, image.pixel_mode().is_big_endian()),
-                3 => degenerate_bytes::<3>(source, dst, operation, mean, false),
-                4 => degenerate_bytes::<4>(source, dst, operation, mean, false),
+                3 => degenerate_bytes::<3>(source, dst, gray),
+                4 => degenerate_bytes::<4>(source, dst, gray),
                 _ => unreachable!(),
             }
         });
-    });
-    samples::output_bytes(image, pixels)
+        samples::output_bytes(image, pixels)
+    })
+}
+
+fn contrast_mean<const C: usize>(source: &[u8], big_endian: bool) -> u16 {
+    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use rayon::prelude::*;
+
+    if source.is_empty() {
+        return 0;
+    }
+    let chunk = CHUNK_PIXELS * C * 2;
+    let sum = |bytes: &[u8]| {
+        let end = bytes.len() / (32 * C) * 32 * C;
+        let mut total = 0_u64;
+        for i in (0..end).step_by(32 * C) {
+            let gray = if C == 1 {
+                if big_endian { load_u16::<true>(&bytes[i..]) } else { load_u16::<false>(&bytes[i..]) }
+            } else {
+                luminance(load_sample_bytes::<C>(&bytes[i..]))
+            };
+            total += u64::from(gray.cast::<u32>().reduce_sum());
+        }
+        for pixel in bytes[end..].as_chunks::<2>().0.as_chunks::<C>().0 {
+            let value = if C == 1 {
+                if big_endian { u16::from_be_bytes(pixel[0]) } else { u16::from_le_bytes(pixel[0]) }
+            } else {
+                let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(u16::from_le_bytes);
+                sample_luminance(r, g, b)
+            };
+            total += u64::from(value);
+        }
+        total
+    };
+    let total: u64 = if should_parallel(source.len(), chunk, MIN_PARALLEL_BYTES) { source.par_chunks(chunk).map(sum).sum() } else { sum(source) };
+    (total as f64 / (source.len() / (2 * C)) as f64 + 0.5) as u16
 }
 
 pub(crate) fn blend(py: Python<'_>, first: &Image, second: &Image, factor: f32) -> PyResult<Image> {
@@ -82,24 +115,20 @@ fn luminance<const C: usize>(pixel: [Samples; C]) -> Samples {
     luminance_simd(pixel[0].cast(), pixel[1].cast(), pixel[2].cast()).cast()
 }
 
-fn degenerate_bytes<const C: usize>(source: &[u16], output: &mut [u8], operation: &str, mean: u16, big_endian: bool) {
+fn degenerate_bytes<const C: usize>(source: &[u16], output: &mut [u8], gray: Option<u16>) {
     let end = source.len() / (C * 16) * C * 16;
+    let constant = gray.map(Samples::splat);
     for i in (0..end).step_by(C * 16) {
         let mut pixel = load_samples::<C>(&source[i..]);
-        let gray = if operation == "color" { if C == 1 { pixel[0] } else { luminance(pixel) } } else { Samples::splat(mean) };
-        pixel[..C.min(3)].fill(gray);
+        let luma = constant.unwrap_or_else(|| luminance(pixel));
+        pixel[..3].fill(luma);
         store_sample_bytes::<C>(&mut output[i * 2..], pixel);
-        if big_endian {
-            for bytes in output[i * 2..(i + C * 16) * 2].as_chunks_mut::<2>().0 {
-                bytes.swap(0, 1);
-            }
-        }
     }
     for (pixel, dst) in source[end..].as_chunks::<C>().0.iter().zip(output[end * 2..].chunks_exact_mut(C * 2)) {
-        let gray = if operation == "color" { if C == 1 { pixel[0] } else { sample_luminance(pixel[0], pixel[1], pixel[2]) } } else { mean };
-        for (c, bytes) in dst.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let value = if c == 3 { pixel[c] } else { gray };
-            *bytes = if big_endian { value.to_be_bytes() } else { value.to_le_bytes() };
+        let luma = gray.unwrap_or_else(|| sample_luminance(pixel[0], pixel[1], pixel[2]));
+        dst[..6].as_chunks_mut::<2>().0.fill(luma.to_le_bytes());
+        if C == 4 {
+            dst[6..].copy_from_slice(&pixel[3].to_le_bytes());
         }
     }
 }
@@ -195,39 +224,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn direct_degenerate_output_preserves_endianness_alpha_tails_and_guards() {
+    fn contrast_matches_scalar_mean_across_chunks_and_byte_orders() {
+        fn check<const C: usize>(big_endian: bool) {
+            for count in [0, 1, 15, 16, 17, 16385, 131073] {
+                let mut storage = vec![173];
+                let mut total = 0_u64;
+                for i in 0..count {
+                    let pixel: [u16; C] = std::array::from_fn(|c| ((i * C + c) * 719) as u16);
+                    for value in pixel {
+                        storage.extend(if big_endian { value.to_be_bytes() } else { value.to_le_bytes() });
+                    }
+                    total += u64::from(if C == 1 { pixel[0] } else { sample_luminance(pixel[0], pixel[1], pixel[2]) });
+                }
+                let expected = if count == 0 { 0 } else { ((total + count as u64 / 2) / count as u64) as u16 };
+                assert_eq!(contrast_mean::<C>(&storage[1..], big_endian), expected);
+            }
+        }
+        for threads in [1, 4] {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                check::<1>(true);
+                check::<1>(false);
+                check::<3>(false);
+                check::<4>(false);
+            });
+        }
+    }
+
+    #[test]
+    fn direct_degenerate_output_preserves_alpha_tails_and_guards() {
         fn check<const C: usize>() {
             for count in [0, 1, 15, 16, 17, 16385, 131073] {
                 let storage: Vec<_> = (0..count * C + 1).map(|i| (i * 719) as u16).collect();
                 let source = &storage[1..];
-                for big_endian in [false, true] {
-                    for operation in ["color", "contrast", "brightness"] {
-                        let mut output = vec![173; count * C * 2 + 2];
-                        let mean = if operation == "brightness" { 0 } else { 33001 };
-                        degenerate_bytes::<C>(source, &mut output[1..count * C * 2 + 1], operation, mean, big_endian);
-                        for (src, dst) in source.as_chunks::<C>().0.iter().zip(output[1..count * C * 2 + 1].chunks_exact(C * 2)) {
-                            let gray = match operation {
-                                "contrast" | "brightness" => mean,
-                                _ if C == 1 => src[0],
-                                _ => {
-                                    ((u64::from(src[0]) * u64::from(LUMA_RED)
-                                        + u64::from(src[1]) * u64::from(LUMA_GREEN)
-                                        + u64::from(src[2]) * u64::from(LUMA_BLUE)
-                                        + u64::from(LUMA_ROUND))
-                                        >> LUMA_BITS) as u16
-                                }
-                            };
-                            for (c, &bytes) in dst.as_chunks::<2>().0.iter().enumerate() {
-                                let actual = if big_endian { u16::from_be_bytes(bytes) } else { u16::from_le_bytes(bytes) };
-                                assert_eq!(actual, if c == 3 { src[c] } else { gray });
-                            }
+                for gray in [None, Some(33001), Some(0)] {
+                    let mut output = vec![173; count * C * 2 + 2];
+                    degenerate_bytes::<C>(source, &mut output[1..count * C * 2 + 1], gray);
+                    for (src, dst) in source.as_chunks::<C>().0.iter().zip(output[1..count * C * 2 + 1].chunks_exact(C * 2)) {
+                        let gray = gray.unwrap_or_else(|| {
+                            ((u64::from(src[0]) * u64::from(LUMA_RED)
+                                + u64::from(src[1]) * u64::from(LUMA_GREEN)
+                                + u64::from(src[2]) * u64::from(LUMA_BLUE)
+                                + u64::from(LUMA_ROUND))
+                                >> LUMA_BITS) as u16
+                        });
+                        for (c, &bytes) in dst.as_chunks::<2>().0.iter().enumerate() {
+                            let actual = u16::from_le_bytes(bytes);
+                            assert_eq!(actual, if c == 3 { src[c] } else { gray });
                         }
-                        assert_eq!((output[0], output[count * C * 2 + 1]), (173, 173));
                     }
+                    assert_eq!((output[0], output[count * C * 2 + 1]), (173, 173));
                 }
             }
         }
-        check::<1>();
         check::<3>();
         check::<4>();
     }
