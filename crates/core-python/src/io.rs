@@ -348,6 +348,24 @@ fn copy_buffer_rows(
     Ok(pixels)
 }
 
+fn expand_half_array(raw: &[u8], decode: impl Fn([u8; 2]) -> f16 + Sync) -> PyResult<Vec<u8>> {
+    let (samples, tail) = raw.as_chunks::<2>();
+    if !tail.is_empty() {
+        return Err(PyValueError::new_err("float16 array requires an even byte count"));
+    }
+    let len = samples.len().checked_mul(4).ok_or_else(|| PyValueError::new_err("image dimensions are too large"))?;
+    let mut pixels = alloc_pixels(len)?;
+    const CHUNK: usize = 128 << 10;
+    blanket_core::parallel::chunks_mut(&mut pixels, CHUNK, |i, dst| {
+        let start = i * (CHUNK / 4);
+        let input = &samples[start..start + dst.len() / 4];
+        for (&sample, out) in input.iter().zip(dst.as_chunks_mut::<4>().0) {
+            *out = (decode(sample) as f32).to_le_bytes();
+        }
+    });
+    Ok(pixels)
+}
+
 #[pyfunction(signature = (obj, mode = None, bit_depth = None, interface = None))]
 pub(crate) fn fromarray(
     py: Python<'_>, obj: &Bound<'_, PyAny>, mode: Option<&str>, bit_depth: Option<u8>, interface: Option<Bound<'_, PyAny>>,
@@ -386,29 +404,16 @@ pub(crate) fn fromarray(
         let mut raw = array_bytes(obj)?;
         return py.detach(|| {
             let pixels = match typestr.as_str() {
-                "<f2" | "=f2" | ">f2" => {
-                    if !raw.len().is_multiple_of(2) {
-                        return Err(PyValueError::new_err("float16 array requires an even byte count"));
-                    }
-                    raw.as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|bytes| {
-                            let value = match typestr.as_str() {
-                                ">f2" => f16::from_be_bytes(*bytes),
-                                "=f2" => f16::from_ne_bytes(*bytes),
-                                _ => f16::from_le_bytes(*bytes),
-                            };
-                            (value as f32).to_le_bytes()
-                        })
-                        .collect::<Vec<_>>()
-                        .into_flattened()
-                }
+                "<f2" => expand_half_array(&raw, f16::from_le_bytes)?,
+                "=f2" => expand_half_array(&raw, f16::from_ne_bytes)?,
+                ">f2" => expand_half_array(&raw, f16::from_be_bytes)?,
                 "<f4" | "=f4" => raw,
                 ">f4" => {
-                    for bytes in raw.as_chunks_mut::<4>().0 {
-                        bytes.reverse();
-                    }
+                    blanket_core::parallel::chunks_mut(&mut raw, 128 << 10, |_, dst| {
+                        for bytes in dst.as_chunks_mut::<4>().0 {
+                            bytes.reverse();
+                        }
+                    });
                     raw
                 }
                 "<f8" | "=f8" => {

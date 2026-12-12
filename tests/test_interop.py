@@ -230,6 +230,20 @@ def test_float16_array_exchange(channels, mode, dtype, strided):
         Image.fromarray(values, copy=False)
 
 
+@pytest.mark.parametrize("dtype", ["<f2", ">f2", ">f4"])
+@pytest.mark.parametrize("count", [0, 1, 32767, 32768, 32769, 131073])
+def test_float_array_import_preserves_chunk_tails_and_special_values(dtype, count):
+    values = np.array([0.0, -0.0, 1.5, -2.25, 65504, 2**-24, np.inf, -np.inf, np.nan], dtype=dtype)
+    source = np.resize(values, count).astype(dtype).reshape(1, count)
+    expected = source.astype("<f4")
+    image = Image.fromarray(source)
+    source.fill(0)
+    actual = np.asarray(image)
+    finite = ~np.isnan(expected)
+    np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
+    np.testing.assert_array_equal(actual.view("<u4")[finite], expected.view("<u4")[finite])
+
+
 def test_float16_rounding_and_export_validation():
     values = np.array([[1 + 2**-11, 1 + 3 * 2**-11, 2**-25, -(2**-25), 65520]], dtype=np.float32)
     with np.errstate(over="ignore"):
