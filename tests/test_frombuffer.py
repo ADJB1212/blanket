@@ -76,6 +76,16 @@ def test_repeated_inputs_share_one_snapshot_per_operation(monkeypatch):
     for linear in (False, True):
         Image.alpha_composite(image, image, linear_light=linear)
     assert calls[2:] == ["RGBA"] * 4
+    target = Image.new("RGBA", image.size)
+    calls.clear()
+    target.paste(image, mask=image)
+    target.alpha_composite(image)
+    assert calls == ["RGBA", "RGBA"]
+    calls.clear()
+    image.paste(image, (1, 0), image)
+    assert calls == ["RGBA"]
+    assert image.readonly == 0
+    assert data[4] == 4
 
 
 def test_binary_operation_reuses_same_mapping(monkeypatch):

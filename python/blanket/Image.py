@@ -2476,7 +2476,7 @@ class Image:
         self._sync_palette()
         fill_size = None
         if isinstance(im, Image):
-            im.load()
+            im._ensure_loaded()
             if im.size != size:
                 raise ValueError("images do not match")
             depth = self.bit_depth if self.bit_depth > 8 and self.mode in ("L", "RGB", "RGBA") else None
@@ -2497,12 +2497,18 @@ class Image:
                 self._ensure_mutable()
                 image_fill(self._native, source._native, box[:2], size)
                 return
-        # Snapshot aliases before acquiring the native mutable destination borrow.
-        source = source.copy() if source is self or source._native is self._native else source
-        if mask is not None and (mask is self or mask._native is self._native):
-            mask = mask.copy()
+        # Each mapped operand creates a full snapshot on native access.
+        pixels = None if source is self else source._native
+        coverage = None if mask is None or mask is self or mask is source else mask._native
         self._ensure_mutable()
-        image_paste(self._native, source._native, box[:2], mask._native if mask is not None else None, not isinstance(im, Image), fill_size)
+        destination = self._native
+        if pixels is None or pixels is destination:
+            pixels = destination.copy()
+        if mask is source:
+            coverage = pixels
+        elif mask is self or coverage is destination:
+            coverage = destination.copy()
+        image_paste(destination, pixels, box[:2], coverage, not isinstance(im, Image), fill_size)
 
     def alpha_composite(self, im: Image, dest: tuple[int, int] = (0, 0), source: tuple[int, ...] = (0, 0), *, linear_light: bool = False, transfer: str = "srgb", blend_mode: str = "normal") -> None:
         """
@@ -2555,9 +2561,12 @@ class Image:
                 self.paste(alpha_composite(background, overlay, linear_light=linear_light, transfer=transfer, blend_mode=blend_mode), box)
             return
         if full_image or (self.mode == overlay.mode == "RGBA" and self.bit_depth == overlay.bit_depth == 8 and -(1 << 63) < dest[0] < (1 << 63) and -(1 << 63) < dest[1] < (1 << 63)):
-            overlay = overlay.copy() if overlay is self or overlay._native is self._native else overlay
+            pixels = None if overlay is self else overlay._native
             self._ensure_mutable()
-            image_alpha_composite_inplace(self._native, overlay._native, None if full_image else dest)
+            destination = self._native
+            if pixels is None or pixels is destination:
+                pixels = destination.copy()
+            image_alpha_composite_inplace(destination, pixels, None if full_image else dest)
             return
         self.paste(alpha_composite(self.crop(box), overlay), box)
 
