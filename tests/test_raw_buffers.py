@@ -192,6 +192,18 @@ def test_raw_byte_decoders(decoder: str, data: bytes) -> None:
     assert actual.tobytes() == expected.tobytes()
 
 
+@pytest.mark.parametrize("columns", [2, 31, 32, 33, 63, 64, 65])
+def test_wrapped_hex_blocks(columns: int) -> None:
+    pixels = bytes(range(256))
+    raw = pixels.hex().encode()
+    wrapped = b"\r\n ".join(raw[i : i + columns] for i in range(0, len(raw), columns))
+    assert Image.frombytes("L", (256, 1), wrapped, "hex").tobytes() == pixels
+    with pytest.raises(ValueError, match="invalid hex"):
+        Image.frombytes("L", (256, 1), wrapped + b"\nG", "hex")
+    with pytest.raises(ValueError, match="not enough image data"):
+        Image.frombytes("L", (256, 1), wrapped + b"\na", "hex")
+
+
 @pytest.mark.parametrize("position", [0, 1, 31, 32, 33, 63, 64])
 def test_hex_whitespace_and_invalid_digits(position):
     pixels = bytes(range(48))

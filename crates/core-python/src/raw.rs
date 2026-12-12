@@ -14,36 +14,62 @@ fn decode_hex(data: &[u8]) -> PyResult<Vec<u8>> {
 
     let mut data = data.trim_ascii();
     let mut output = blanket_core::buffers::reserved(data.len() / 2)?;
-    while let Some(block) = data.first_chunk::<32>() {
-        let ascii = Simd::from_array(*block);
-        let digits = ascii - Simd::splat(b'0');
-        let letters = (ascii | Simd::splat(0x20)) - Simd::splat(b'a');
-        let decimal = digits.simd_le(Simd::splat(9));
-        if !(decimal | letters.simd_le(Simd::splat(5))).all() {
-            break;
+    while !data.is_empty() {
+        while let Some(block) = data.first_chunk::<32>() {
+            let ascii = Simd::from_array(*block);
+            let digits = ascii - Simd::splat(b'0');
+            let letters = (ascii | Simd::splat(0x20)) - Simd::splat(b'a');
+            let decimal = digits.simd_le(Simd::splat(9));
+            if !(decimal | letters.simd_le(Simd::splat(5))).all() {
+                break;
+            }
+            let nibbles = decimal.select(digits, letters + Simd::splat(10)).to_array();
+            let (high, low) = Bytes::from_slice(&nibbles).deinterleave(Bytes::from_slice(&nibbles[16..]));
+            output.extend_from_slice(&((high << 4) | low).to_array());
+            data = &data[32..];
         }
-        let nibbles = decimal.select(digits, letters + Simd::splat(10)).to_array();
-        let (high, low) = Bytes::from_slice(&nibbles).deinterleave(Bytes::from_slice(&nibbles[16..]));
-        output.extend_from_slice(&((high << 4) | low).to_array());
-        data = &data[32..];
-    }
-    // Whitespace may split a byte between its two hex digits.
-    let mut high = None;
-    for &byte in data.iter().filter(|byte| !byte.is_ascii_whitespace()) {
-        let value = (byte as char).to_digit(16).ok_or_else(|| PyValueError::new_err("invalid hex image data"))? as u8;
-        if let Some(first) = high.take() {
-            output.push(first * 16 + value);
-        } else {
-            high = Some(value);
+        if data.first().is_some_and(u8::is_ascii_whitespace) {
+            data = data.trim_ascii_start();
+            continue;
         }
-    }
-    if high.is_some() {
-        return Err(PyValueError::new_err("not enough image data"));
+        // Consume one mixed block, finishing any byte split by whitespace.
+        let (mixed, rest) = data.split_at(data.len().min(32));
+        data = rest;
+        let mut digits = mixed.iter().copied().filter(|byte| !byte.is_ascii_whitespace());
+        while let Some(byte) = digits.next() {
+            let high = hex_digit(byte)?;
+            let low = if let Some(byte) = digits.next() {
+                byte
+            } else {
+                let (&byte, rest) = data.trim_ascii_start().split_first().ok_or_else(|| PyValueError::new_err("not enough image data"))?;
+                data = rest;
+                byte
+            };
+            output.push(high * 16 + hex_digit(low)?);
+        }
+        data = data.trim_ascii_start();
     }
     if output.len() < output.capacity() / 2 {
         output.shrink_to_fit();
     }
     Ok(output)
+}
+
+fn hex_digit(byte: u8) -> PyResult<u8> {
+    const DIGITS: [u8; 256] = {
+        let mut table = [u8::MAX; 256];
+        let mut i = 0;
+        while i < 16 {
+            table[b"0123456789abcdef"[i] as usize] = i as u8;
+            table[b"0123456789ABCDEF"[i] as usize] = i as u8;
+            i += 1;
+        }
+        table
+    };
+    match DIGITS[byte as usize] {
+        u8::MAX => Err(PyValueError::new_err("invalid hex image data")),
+        digit => Ok(digit),
+    }
 }
 
 pub(crate) fn decode<'a>(data: &'a [u8], decoder: &str) -> PyResult<Cow<'a, [u8]>> {
