@@ -13,6 +13,22 @@ from blanket import Image, ImageMetadata
 from blanket.Compressor import LosslessImageCompressor, LossyImageCompressor
 
 
+@pytest.mark.parametrize("bits", [1, 2, 4, 8])
+@pytest.mark.parametrize("width", [1, 7, 8, 9, 17, 256, 257])
+def test_packed_palette_png_rows(bits: int, width: int) -> None:
+    pixels = bytes((i * 37 + i // 7) % (1 << bits) for i in range(width * 5))
+    source = PillowImage.frombytes("P", (width, 5), pixels)
+    source.putpalette(bytes(range(256)) * 3)
+    output = BytesIO()
+    source.save(output, "PNG", bits=bits, transparency=0)
+    decoded = Image.decode(output.getvalue())
+    assert decoded.mode == "P"
+    assert decoded.tobytes() == pixels
+    assert decoded.info["transparency"] == 0
+    with PillowImage.open(output) as expected:
+        assert decoded.convert("RGBA").tobytes() == expected.convert("RGBA").tobytes()
+
+
 @pytest.mark.parametrize("seekable", [False, True])
 def test_stream_reads_preserve_binary_data_without_copying(seekable):
     from blanket._io import read_bytes

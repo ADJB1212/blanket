@@ -139,6 +139,35 @@ pub fn decode_png(data: &[u8]) -> Result<Image, DecodeError> {
     decode_png_with_progress(data, &Progress::default())
 }
 
+fn unpack_indices<const N: usize>(packed: &[u8], width: usize, stride: usize) -> Vec<u8> {
+    // PNG stores the leftmost index in the most significant bits.
+    let table = const {
+        let bits = 8 / N;
+        let mut table = [[0u8; N]; 256];
+        let mut byte = 0;
+        while byte < 256 {
+            let mut i = 0;
+            while i < N {
+                table[byte][i] = ((byte >> ((N - 1 - i) * bits)) & ((1 << bits) - 1)) as u8;
+                i += 1;
+            }
+            byte += 1;
+        }
+        table
+    };
+    let mut pixels = vec![0; width * (packed.len() / stride)];
+    for (src, dst) in packed.chunks_exact(stride).zip(pixels.chunks_exact_mut(width)) {
+        let (groups, tail) = dst.as_chunks_mut::<N>();
+        for (&byte, group) in src.iter().zip(groups.iter_mut()) {
+            *group = table[byte as usize];
+        }
+        if !tail.is_empty() {
+            tail.copy_from_slice(&table[src[groups.len()] as usize][..tail.len()]);
+        }
+    }
+    pixels
+}
+
 fn decode_png_with_progress(data: &[u8], progress: &Progress) -> Result<Image, DecodeError> {
     if let Some(image) = decode_bilevel_png(data, progress)? {
         return Ok(image);
@@ -151,18 +180,14 @@ fn decode_png_with_progress(data: &[u8], progress: &Progress) -> Result<Image, D
         let palette = reader.info().palette.as_deref().ok_or("missing PNG palette")?.to_vec();
         let mut packed = vec![0; reader.output_buffer_size().ok_or("image dimensions overflow addressable memory")?];
         let frame = read_frame(&mut reader, &mut packed, progress)?;
-        let bits = frame.bit_depth as usize;
-        let pixels = if bits == 8 {
-            packed.truncate(frame.buffer_size());
-            packed
-        } else {
-            let mut pixels = Vec::with_capacity(frame.width as usize * frame.height as usize);
-            for row in packed[..frame.buffer_size()].chunks_exact(frame.line_size) {
-                for x in 0..frame.width as usize {
-                    pixels.push((row[x * bits / 8] >> (8 - bits - x * bits % 8)) & ((1u16 << bits) - 1) as u8);
-                }
-            }
-            pixels
+        packed.truncate(frame.buffer_size());
+        let width = frame.width as usize;
+        let pixels = match frame.bit_depth {
+            png::BitDepth::One => unpack_indices::<8>(&packed, width, frame.line_size),
+            png::BitDepth::Two => unpack_indices::<4>(&packed, width, frame.line_size),
+            png::BitDepth::Four => unpack_indices::<2>(&packed, width, frame.line_size),
+            png::BitDepth::Eight => packed,
+            png::BitDepth::Sixteen => return Err("invalid indexed PNG depth".into()),
         };
         let mut image =
             Image::from_pixels(frame.width, frame.height, PixelMode::L, pixels, Some("PNG".into())).map_err(DecodeError::with_diagnostic_source)?;
