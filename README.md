@@ -182,9 +182,7 @@ images = [Image.frombytes("L", (2, 1), b"\x01\x02"), None, Image.new("L", (2, 1)
 frame = ImageArrow.to_polars(images, tensor=True).to_frame()
 image = pl.col("image")
 pixels = image.struct.field("pixels")
-flipped = frame.filter(image.struct.field("width") == 2).select(
-    image.struct.with_fields(pixels=pixels.arr.reverse())
-)
+flipped = frame.filter(image.struct.field("width") == 2).select(image.struct.with_fields(pixels=pixels.arr.reverse()))
 restored = list(ImageArrow.from_polars(flipped["image"]))
 
 relation = ImageArrow.to_duckdb(images, tensor=True)

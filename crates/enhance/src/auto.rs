@@ -1,10 +1,15 @@
 //! Estimate tone, color balance, and local detail from visible pixels.
 
+mod simd;
+#[cfg(test)]
+mod tests;
+
 use blanket_core::color::luminance;
 use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use simd::Sample;
 
 struct Adjustments {
     gain: f32,
@@ -67,13 +72,14 @@ fn coverage<T: Copy + Into<u16>>(pixel: &[T], maximum: u16, key: &[u16]) -> u16 
     }
 }
 
-fn analyze<T: Copy + Into<u16>>(source: &Frame<'_, T>, noise: f32) -> Option<Adjustments> {
+fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>, noise: f32) -> Option<Adjustments> {
     let Frame { data: pixels, channels, maximum, key, .. } = *source;
     let mut histogram = vec![0_u64; usize::from(maximum) + 1];
     let mut chroma = 0_u64;
     let mut neutrals = [Neutrals::default(), Neutrals::default()];
     let max = u32::from(maximum);
-    for pixel in pixels.chunks_exact(channels) {
+    let done = if VECTOR { simd::histogram::<T, C>(source, &mut histogram, &mut chroma, &mut neutrals) } else { 0 };
+    for pixel in pixels[done..].chunks_exact(channels) {
         let weight = u64::from(coverage(pixel, maximum, key));
         let gray = if channels >= 3 {
             let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(Into::into);
@@ -217,19 +223,32 @@ impl<T: Copy + Into<u16>> Frame<'_, T> {
     }
 }
 
-fn apply<T: Copy + Send + Sync + Into<u16>>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pack: impl Fn(u16) -> T + Sync + Send) {
+fn apply<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pack: impl Fn(u16) -> T + Sync + Send) {
+    match source.channels {
+        1 => apply_channels::<T, 1, true>(pixels, source, strength, pack),
+        2 => apply_channels::<T, 2, true>(pixels, source, strength, pack),
+        3 => apply_channels::<T, 3, true>(pixels, source, strength, pack),
+        4 => apply_channels::<T, 4, true>(pixels, source, strength, pack),
+        _ => unreachable!("validated auto enhancement mode"),
+    }
+}
+
+fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
+    pixels: &mut [T], source: Frame<'_, T>, strength: f32, pack: impl Fn(u16) -> T + Sync + Send,
+) {
     let Frame { channels, maximum, key, .. } = source;
     if strength == 0.0 || pixels.is_empty() {
         return;
     }
     let noise = source.noise();
-    let Some(settings) = analyze(&source, noise) else {
+    let Some(settings) = analyze::<T, C, VECTOR>(&source, noise) else {
         return;
     };
     let max = f32::from(maximum);
     let [r, g, b] = settings.balance;
     let cast_range = r.max(g).max(b) - r.min(g).min(b);
     let balance_limit = 0.75 / cast_range.max(f32::EPSILON);
+    let params = simd::Params { settings: &settings, balance_limit, strength, noise };
     let tone = |gray: f32| {
         let x = expose(gray / max, settings.gain);
         let delta = settings.contrast * (x - settings.pivot);
@@ -253,15 +272,26 @@ fn apply<T: Copy + Send + Sync + Into<u16>>(pixels: &mut [T], source: Frame<'_, 
         }
     };
     chunks_mut_above(pixels, CHUNK_PIXELS * channels, MIN_PARALLEL_BYTES, |chunk_index, chunk| {
-        for (offset, pixel) in chunk.chunks_exact_mut(channels).enumerate() {
+        let mut index = chunk_index * CHUNK_PIXELS;
+        let mut output = chunk;
+        while !output.is_empty() {
+            let x = index % source.width;
+            if VECTOR && output.len() >= C * 16 && x + 16 <= source.width && simd::process::<T, C>(&source, index, x, output, &params) {
+                index += 16;
+                output = &mut output[16 * C..];
+                continue;
+            }
+            let (pixel, rest) = output.split_at_mut(C);
+            output = rest;
+            let current = index;
+            index += 1;
             let opacity = coverage(pixel, maximum, key);
             if opacity == 0 {
                 continue;
             }
-            let index = chunk_index * CHUNK_PIXELS + offset;
             let adjust = |gray: f32| {
                 let y = tone(gray);
-                let detail = if opacity == maximum { source.detail(index, gray, noise) } else { 0.0 };
+                let detail = if opacity == maximum { source.detail(current, gray, noise) } else { 0.0 };
                 (y + detail * (4.0 * y / max * (1.0 - y / max))).clamp(0.0, max)
             };
             if channels < 3 {
