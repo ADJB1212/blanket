@@ -43,18 +43,22 @@ class _Operand:
         """Apply a native math operation to operands or scalars."""
         operand, value, reverse = (left, right, False) if isinstance(left, _Operand) else (right, left, True)
         if isinstance(operand, _Operand) and (operand.im.mode == "F" or isinstance(value, float)) and isinstance(value, (int, float)):
-            operand.im.load()
+            operand.im._ensure_loaded()
             return _Operand(Image.Image(math_apply(operation, operand.im._native, integer_output=integer_output, scalar=float(value), reverse=reverse)))
         if isinstance(operand, _Operand) and operand.im.mode in _INTEGER_MODES and isinstance(value, int):
-            operand.im.load()
+            operand.im._ensure_loaded()
             value = ((index(value) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
             return _Operand(Image.Image(math_apply(operation, operand.im._native, integer_output=integer_output, integer_scalar=value, reverse=reverse)))
         first = self._coerce(left)
         second = None if right is None else self._coerce(right)
-        first.load()
+        first._ensure_loaded()
         if second is not None:
-            second.load()
-        return _Operand(Image.Image(math_apply(operation, first._native, None if second is None else second._native, integer_output)))
+            if second is not first:
+                second._ensure_loaded()
+            lhs, rhs = Image._native_pair(first, second)
+        else:
+            lhs, rhs = first._native, None
+        return _Operand(Image.Image(math_apply(operation, lhs, rhs, integer_output)))
 
     def __bool__(self) -> bool:
         """Return True if any pixel in the operand is nonzero."""

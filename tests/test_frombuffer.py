@@ -9,7 +9,7 @@ import pytest
 from helpers import assert_image_properties, assert_pixels_equal, assert_raises
 from PIL import Image as PillowImage, ImageDraw as PillowDraw
 
-from blanket import Image, ImageChops, ImageDraw, ImageOps, ImageStat
+from blanket import Image, ImageChops, ImageDraw, ImageMath, ImageOps, ImageStat
 
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
@@ -104,6 +104,8 @@ def test_binary_operation_reuses_same_mapping(monkeypatch):
     assert ImageChops.difference(image, image).getbbox() is None
     assert data[0] == 1
     assert ImageChops.add(image, image).getpixel((0, 0)) == 2
+    assert ImageMath.lambda_eval(lambda args: args["x"] * args["x"], x=image).getpixel((0, 0)) == 4
+    assert data[0] == 3
 
 
 def test_mapped_histograms_read_repeated_operand_once(monkeypatch):
