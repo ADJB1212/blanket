@@ -29,6 +29,26 @@ def test_packed_palette_png_rows(bits: int, width: int) -> None:
         assert decoded.convert("RGBA").tobytes() == expected.convert("RGBA").tobytes()
 
 
+@pytest.mark.parametrize("mode,format", [("L", "PPM"), ("RGB", "PPM"), ("L", "PAM"), ("LA", "PAM"), ("RGB", "PAM"), ("RGBA", "PAM")])
+def test_binary_netpbm_raster_boundaries(mode: str, format: str) -> None:
+    pixels = (b"\n#\x00\xff\t" * 64)[: 17 * 3 * len(mode)]
+    source = Image.frombytes(mode, (17, 3), pixels)
+    data = source.encode(format)
+    decoded = Image.decode(data + b"extra")
+    assert decoded.mode == mode
+    assert decoded.tobytes() == pixels
+    if format == "PPM":
+        with PillowImage.open(BytesIO(data)) as expected:
+            assert expected.tobytes() == pixels
+    with pytest.raises(OSError, match="failed to fill whole buffer"):
+        Image.decode(data[:-1])
+
+
+@pytest.mark.parametrize("data", [b"P2\n3 1\n15\n0 5 15\n", b"P5\n3 1\n15\n\x00\x05\x0f"])
+def test_netpbm_nonstandard_maximum(data: bytes) -> None:
+    assert Image.decode(data).tobytes() == bytes([0, 85, 255])
+
+
 @pytest.mark.parametrize("seekable", [False, True])
 def test_stream_reads_preserve_binary_data_without_copying(seekable):
     from blanket._io import read_bytes

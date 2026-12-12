@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use blanket_codec_common::{DecodeError, codec_error, validate_dimensions};
-use blanket_codec_image::{LumaMode, color_type, decode_rust_image, decode_with_metadata};
+use blanket_codec_image::{LumaMode, color_type, decode_pixels, decode_rust_image, decode_with_metadata};
 use blanket_core::{Image, PixelMode};
 use image::{ColorType, ImageDecoder, ImageEncoder, ImageFormat};
 use pyo3::exceptions::PyOSError;
@@ -25,6 +25,25 @@ pub fn decode_pnm(data: &[u8]) -> Result<Image, DecodeError> {
         let source = source.get(..length).ok_or("truncated PBM pixels")?;
         let pixels = blanket_core::raster::unpack_bilevel_inverted(source, width as usize, height as usize);
         return Image::from_pixels(width, height, PixelMode::One, pixels, Some("PPM".into())).map_err(DecodeError::with_source);
+    }
+    if matches!(data.get(1), Some(b'5'..=b'7')) && decoder.header().maximal_sample() == 255 {
+        let mode = match color {
+            ColorType::L8 => Some(PixelMode::L),
+            ColorType::La8 => Some(PixelMode::La),
+            ColorType::Rgb8 => Some(PixelMode::Rgb),
+            ColorType::Rgba8 => Some(PixelMode::Rgba),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            let (source, _) = decoder.into_inner();
+            let length = width as usize * height as usize * mode.channels();
+            let Some(pixels) = source.get(..length) else {
+                // Preserve the decoder's diagnostic and cause for short input.
+                return decode_with_metadata(data, ImageFormat::Pnm, "PPM", None, LumaMode::Grayscale);
+            };
+            let pixels = blanket_core::buffers::copy(pixels).map_err(DecodeError::with_source)?;
+            return Image::from_pixels(width, height, mode, pixels, Some("PPM".into())).map_err(DecodeError::with_source);
+        }
     }
     if matches!(data.get(1), Some(b'5'..=b'7')) && decoder.header().maximal_sample() == 65535 {
         let mode = match color {
@@ -43,7 +62,7 @@ pub fn decode_pnm(data: &[u8]) -> Result<Image, DecodeError> {
         }
     }
     let luma = if matches!(data.get(1), Some(b'1' | b'4')) { LumaMode::Bilevel } else { LumaMode::Grayscale };
-    decode_with_metadata(data, ImageFormat::Pnm, "PPM", None, luma)
+    decode_pixels(decoder, "PPM", None, luma)
 }
 
 pub fn decode_tga(data: &[u8]) -> Result<Image, DecodeError> {
