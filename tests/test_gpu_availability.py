@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from helpers import assert_raises
@@ -11,7 +12,7 @@ from blanket import Image, ImageChops, ImageGpu, _blanket, _gpu_cuda
 
 @pytest.mark.parametrize("backend", ["metal", "cuda"])
 @pytest.mark.parametrize("compiled", [False, True])
-@pytest.mark.parametrize("operation", ["image", "stream", "plan", "async"])
+@pytest.mark.parametrize("operation", ["image", "stream", "plan", "async", "batch"])
 def test_unavailable_gpu_requests_raise_without_cpu_fallback(backend: str, compiled: bool, operation: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if backend == "metal":
         if compiled:
@@ -39,6 +40,9 @@ def test_unavailable_gpu_requests_raise_without_cpu_fallback(backend: str, compi
             ImageGpu.Stream(backend)
         elif operation == "plan":
             ImageGpu.ProcessingPlan(image.size, image.mode, [], backend=backend)
+        elif operation == "batch":
+            device = SimpleNamespace(type="mps" if backend == "metal" else "cuda", index=0)
+            ImageGpu.augment_batch(Mock(device=device), image.size)
         else:
             ImageGpu.from_image_async(image, backend=backend).result(timeout=10)
     assert ImageChops.invert(image).tobytes() == bytes([238] * 6)

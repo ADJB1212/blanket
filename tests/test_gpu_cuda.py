@@ -135,12 +135,9 @@ def test_precompiled_module_loads_without_source_compilation(monkeypatch):
     cuda_runtime.library.cache_clear()
     try:
         resolve = cuda_runtime.library(0)
-        assert len(names) == 11
-        assert resolve("finish_statistics")() == "finish_statistics"
-        assert resolve("tile_u8")() == "tile_u8"
-        assert resolve("tile_f32")() == "tile_f32"
-        assert resolve("image_f32")() == "image_f32"
-        assert resolve("convert_u8_f32")() == "convert_u8_f32"
+        assert sorted(names) == ["augment_f16", "augment_f32", "augment_u8", "convert_f32_f32", "convert_f32_u8", "convert_u8_f32", "convert_u8_u8", "finish_statistics", "image_f32", "image_u8", "reduce_f32", "reduce_u8", "tile_f32", "tile_u8"]
+        for name in names:
+            assert resolve(name)() == name
         assert all(not path.exists() for path in paths)
     finally:
         cuda_runtime.library.cache_clear()

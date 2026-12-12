@@ -35,6 +35,7 @@ _MODES = {"L": (1, False), "LA": (2, False), "RGB": (3, False), "RGBA": (4, Fals
 _FORMATS = tuple(_MODES)
 _MAX_PIXELS = 178_956_970
 _OPERATIONS = (
+    "augment_batch",
     "resize",
     "convolve",
     "crop",
@@ -364,6 +365,103 @@ def from_image_async(image: Image.Image, *, backend: str = "metal", runtime: str
             snapshot.close()
 
     return submit(upload, device=f"cuda:{device}" if backend == "cuda" else "metal")
+
+
+def _batch_controls(shape: tuple[int, int, int, int], boxes: Sequence[Sequence[int]] | None, affines: Sequence[Sequence[float]] | None, mean: Sequence[float] | None, std: Sequence[float] | None) -> list[float]:
+    count, height, width, channels = shape
+    if (boxes is not None and len(boxes) != count) or (affines is not None and len(affines) != count):
+        raise ValueError("provide one crop box and affine per batch item when specified")
+    mean = (0.0,) * channels if mean is None else tuple(mean)
+    std = (1.0,) * channels if std is None else tuple(std)
+    if len(mean) != channels or len(std) != channels:
+        raise ValueError("mean and std require one value per channel")
+    values: list[float] = []
+    for center, scale in zip(mean, std, strict=True):
+        scale = _scalar(scale)
+        if scale < 2**-126:
+            raise ValueError("std must be positive and at least the smallest normal float32")
+        values.extend((_scalar(center), scale))
+    if boxes is None and affines is None:
+        return [*values, 0, 0, width, height, 1, 0, 0, 0, 1, 0]
+    for i in range(count):
+        box = (0, 0, width, height) if boxes is None else tuple(boxes[i])
+        if len(box) != 4 or any(type(v) is not int for v in box) or not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height):
+            raise ValueError(f"invalid crop box at batch index {i}")
+        matrix = (1, 0, 0, 0, 1, 0) if affines is None else tuple(map(_scalar, affines[i]))
+        if len(matrix) != 6 or any(abs(v) > 1e20 for v in matrix):
+            raise ValueError("affines require six finite coefficients of magnitude at most 1e20")
+        values.extend(box)
+        values.extend(matrix)
+    return values
+
+
+def augment_batch(
+    tensor: Tensor,
+    size: tuple[int, int],
+    *,
+    layout: str = "NCHW",
+    output_layout: str = "NCHW",
+    boxes: Sequence[Sequence[int]] | None = None,
+    affines: Sequence[Sequence[float]] | None = None,
+    mean: Sequence[float] | None = None,
+    std: Sequence[float] | None = None,
+) -> Tensor:
+    """
+    Fuse crop, bilinear resize, affine sampling and normalization on the GPU.
+
+    Args:
+        tensor: MPS or CUDA uint8, float16 or float32 batch with 1-4 channels
+            and no gradients. Strided views are packed on device as needed.
+        size: Output (width, height).
+        layout: Input NCHW or NHWC.
+        output_layout: Output NCHW or NHWC.
+        boxes: One integer (left, top, right, bottom) per image, exclusive
+            of right and bottom. Defaults to the full image.
+        affines: One inverse (a, b, c, d, e, f) per image mapping output
+            pixel centers to (a*x+b*y+c, d*x+e*y+f) in resized coordinates.
+            Defaults to identity. Sampling clamps to the crop edges.
+        mean: Per-channel means, default zero. Bytes scale to [0, 1] first.
+        std: Positive per-channel standard deviations, default one.
+
+    Returns:
+        Independent contiguous float32 tensor on the input device.
+
+    """
+    device = getattr(tensor, "device", None)
+    if device is None or getattr(device, "type", None) not in ("mps", "cuda"):
+        raise ValueError("augment_batch requires an MPS or CUDA tensor")
+    backend = "cuda" if device.type == "cuda" else "metal"
+    _require(backend, device.index if backend == "cuda" else 0)
+    torch = _torch(backend)
+    names = {torch.uint8: "augment_u8", torch.float16: "augment_f16", torch.float32: "augment_f32"}
+    if not isinstance(tensor, torch.Tensor) or tensor.dtype not in names or tensor.requires_grad or tensor.ndim != 4 or tensor.layout != torch.strided:
+        raise ValueError("requires a strided 4D uint8, float16 or float32 batch without gradients")
+    if layout not in ("NCHW", "NHWC") or output_layout not in ("NCHW", "NHWC"):
+        raise ValueError("batch layouts must be NCHW or NHWC")
+    if layout == "NCHW":
+        count, channels, height, width = tensor.shape
+    else:
+        count, height, width, channels = tensor.shape
+    _validate((width, height), "L")
+    _validate(size, "L")
+    dw, dh = size
+    if not 1 <= channels <= 4 or count < 1 or max(width, height, dw, dh) > 2**23 or count * max(width * height, dw * dh) > _MAX_PIXELS:
+        raise ValueError("invalid GPU batch dimensions or channel count")
+    values = _batch_controls((count, height, width, channels), boxes, affines, mean, std)
+    transform_stride = 0 if boxes is None and affines is None else 10
+    parameters = [width, height, channels, dw, dh, count, int(layout == "NCHW"), int(output_layout == "NCHW"), transform_stride]
+    shape = (count, channels, dh, dw) if output_layout == "NCHW" else (count, dh, dw, channels)
+    source = tensor.resolve_neg().contiguous()
+    name = names[tensor.dtype]
+    if backend == "cuda":
+        from . import _gpu_cuda
+
+        return _gpu_cuda.augment_batch(source, name, shape, parameters, values)
+    output = torch.empty(shape, device=device, dtype=torch.float32)
+    controls = torch.tensor(values, device=device, dtype=torch.float32)
+    kernel = getattr(_library(), name)
+    kernel(source, output, parameters, controls, threads=count * dw * dh, arg_casts={2: "int32"})
+    return output
 
 
 def from_torch(tensor: Tensor, *, layout: str, mode: str | None = None, copy: bool = False, bit_depth: int | None = None, runtime: str = "torch") -> GpuImage | GpuUnsignedImage:

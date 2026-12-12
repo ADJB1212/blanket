@@ -17,6 +17,8 @@ pub const SHADERS: &str = concat!(
     include_str!("shaders/arithmetic.metal"),
     "\n",
     include_str!("shaders/kernels.metal"),
+    "\n",
+    include_str!("../../gpu/src/augment.h"),
 );
 pub const TILE_SHADERS: &str = include_str!("shaders/tiles.metal");
 

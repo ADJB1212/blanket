@@ -1,4 +1,9 @@
+#ifdef __CUDACC__
+#include <cuda_fp16.h>
+#endif
 #include "common.cuh"
+
+#include "../../gpu/src/augment.h"
 
 // Match CPU luminance conversion and fractional box-filter precision.
 const uint LUMA_RED = 19595, LUMA_GREEN = 38470, LUMA_BLUE = 7471, LUMA_BITS = 16;

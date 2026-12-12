@@ -114,6 +114,9 @@ jobs:
       - name: Verify native codec libraries
         run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2
 
+      - name: Install CUDA compiler
+        run: bash scripts/setup_cuda.sh
+
       - name: Run Rust Tests
         run: cargo test --tests --lib --workspace --profile ci --locked --features $BUILD_FEATURES
 

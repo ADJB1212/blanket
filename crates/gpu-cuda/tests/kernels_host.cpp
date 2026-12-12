@@ -54,6 +54,16 @@ template <typename T> bool statistics_match_serial() {
 
 int main() {
     {
+        uchar source[] = {0, 255, 255, 0};
+        float output[] = {-1, -1, -1, -1, -1};
+        uint parameters[] = {2, 1, 1, 2, 1, 2, 0, 1, 10};
+        float controls[] = {0.25f, 0.5f, 0, 0, 2, 1, 1, 0, 0.5f, 0, 1, 0, 1, 0, 2, 1, 1, 0, 0, 0, 1, 0};
+        for (uint i = 0; i < 5; ++i)
+            augment_pixel(source, output, parameters, controls, i);
+        if (output[0] != 0.5f || output[1] != 1.5f || output[2] != -0.5f || output[3] != -0.5f || output[4] != -1)
+            return 17;
+    }
+    {
         uchar source[18] = {20, 10, 20, 10, 20, 10, 20, 10, 150, 173, 20, 10, 20, 10, 20, 10, 20, 10};
         uchar output[18] = {};
         uint p[8] = {3, 3, 2, 3, 3, 10, 0, 0};

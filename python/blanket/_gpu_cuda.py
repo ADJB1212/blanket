@@ -124,7 +124,7 @@ def library(device: int) -> Callable[[str], Callable[..., None]]:
                 module = cp.RawModule(path=str(path))
                 # Resolve all entry points before removing the temporary file.
                 names = ("image_u8", "image_f32", "reduce_u8", "reduce_f32", "convert_u8_u8", "convert_u8_f32", "convert_f32_u8", "convert_f32_f32", "tile_u8", "tile_f32", "finish_statistics")
-                kernels = {name: module.get_function(name) for name in names}
+                kernels = {name: module.get_function(name) for name in (*names, "augment_u8", "augment_f16", "augment_f32")}
         except Exception as error:
             raise RuntimeError(f"CUDA kernel loading failed on device {device}; check NVIDIA driver and GPU architecture compatibility: {error}") from error
     return kernels.__getitem__
@@ -343,6 +343,29 @@ def upload(data: bytes, shape: tuple[int, int, int], floating: bool, device: int
         except Exception as error:
             cp.cuda.get_current_stream().synchronize()
             raise RuntimeError(f"CUDA upload/allocation failed on device {device}: {error}") from error
+
+
+def augment_batch(tensor: Tensor, name: str, shape: tuple[int, ...], parameters: list[int], values: list[float]) -> Tensor:
+    """Launch the validated fused batch kernel with DLPack stream ordering."""
+    from ._gpu_cuda_plan import cache
+
+    cp = cupy()
+    device = tensor.device.index
+    with cp.cuda.Device(device):
+        stream = cp.cuda.get_current_stream()
+        try:
+            source = cp.from_dlpack(tensor)
+            output = cp.empty(shape, dtype=cp.float32)
+            state = cache(device)
+            controls = state.control(parameters, "uint32")
+            weights = state.control(values, "float32")
+            kernel = library(device)(name)
+            count = output.size // parameters[2]
+            kernel(((count + 127) // 128,), (128,), (source, output, controls.array, weights.array), stream=stream)
+            return CudaImage(output, owners=(source, controls, weights, kernel)).to_torch()
+        except Exception as error:
+            stream.synchronize()
+            raise RuntimeError(f"CUDA batch augmentation failed on device {device}: {error}") from error
 
 
 def from_torch(tensor: Tensor, *, copy: bool = False) -> CudaImage:

@@ -824,9 +824,9 @@ for cache limits, ownership, completion, and error contracts.
 - [ ] Direct video and surface import — zero-copy ingestion of hardware video
       decoder frames and platform surfaces (such as Apple IOSurface, Linux DMA-BUF,
       or CUDA IPC pointers) directly into `ImageGpu`
-- [ ] Fused GPU batch augmentations — batched GPU transforms (crop, resize,
-      affine, normalize) for high-throughput PyTorch training ingestion directly
-      from device memory
+- [x] Fused GPU batch augmentations — `ImageGpu.augment_batch` combines crop,
+      bilinear resize, affine sampling, layout conversion, and normalization
+      in one kernel for resident PyTorch MPS and CUDA batches
 - [ ] Release-build benchmarks for cold/warm execution, CPU upload plus download,
       and already-resident tensor pipelines; publish measured crossover sizes
 

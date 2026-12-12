@@ -10,6 +10,7 @@ x86_64)
 		d6be2b3546fa93e5dec9e3d118d31f9540d0b7af5319ee3c6726f202dfc5b5d4
 		174ad29ab90c9301bd25f32f935345e65f19fbb0f39c15788daae25b0e924892
 		029fc2a43904a2208a83dfd5834c4c343394d1117279f849863ae94208a88b8a
+		a14f52d5cc8a00a22bccd6c0ab6b1427c7dde7e8251adf321e768a7fc47bb2a5
 	)
 	;;
 aarch64)
@@ -19,6 +20,7 @@ aarch64)
 		30d07b79d832b517cedced78a9e1aa63ebfaa8d71e4df6d1943cdf33fe563400
 		c7a8f385c86413bba4d2c522d32ec7750caed027cb82c121574f611abc808ef8
 		14eb9d4d180f8466b3eb25e6801f48b7790b614a19528b876ec5d1b98abf05a1
+		8f199ecf1746c7bcc8ee9cfa1b0e76af3935d67cc783563ecc1e448283edaaf2
 	)
 	;;
 *)
@@ -31,7 +33,7 @@ cuda_root="${RUNNER_TEMP:?RUNNER_TEMP must be set}/cuda-13.2"
 cuda_downloads=$(mktemp -d "$RUNNER_TEMP/cuda-downloads.XXXXXX")
 trap 'rm -rf -- "$cuda_downloads"' EXIT
 mkdir -p "$cuda_root"
-cuda_components=(cuda_nvcc cuda_cudart cuda_crt libnvvm)
+cuda_components=(cuda_nvcc cuda_cudart cuda_crt libnvvm cuda_cccl)
 for index in "${!cuda_components[@]}"; do
 	component="${cuda_components[$index]}"
 	archive="$component-$cuda_arch-13.2.86-archive.tar.xz"
