@@ -5,7 +5,7 @@ use std::simd::{Select, Simd, ToBytes};
 #[cfg(test)]
 use blanket_core::color::{LUMA_BITS, LUMA_BLUE, LUMA_GREEN, LUMA_RED, LUMA_ROUND};
 use blanket_core::color::{luminance as sample_luminance, luminance_simd};
-use blanket_core::pixels::{Samples, load_samples, store_sample_bytes};
+use blanket_core::pixels::{Samples, load_samples, load_u16, store_sample_bytes};
 use blanket_core::{Image, samples};
 use pyo3::prelude::*;
 
@@ -60,19 +60,17 @@ pub(crate) fn degenerate(py: Python<'_>, image: &Image, operation: &str) -> PyRe
 }
 
 pub(crate) fn blend(py: Python<'_>, first: &Image, second: &Image, factor: f32) -> PyResult<Image> {
-    first.raw_data()?;
-    second.raw_data()?;
+    let a = first.raw_data()?;
+    let b = second.raw_data()?;
     if std::ptr::eq(first, second) || factor == 0.0 {
         return first.copy(py);
     }
     if factor == 1.0 {
         return second.copy(py);
     }
-    let a = samples::view(first)?;
-    let b = samples::view(second)?;
     let maximum = samples::maximum(first);
-    let mut pixels = blanket_core::raster::alloc_pixels(a.len() * 2)?;
-    py.detach(|| blend_samples(&a, &b, &mut pixels, factor, maximum, first.pixel_mode().is_big_endian()));
+    let mut pixels = blanket_core::raster::alloc_pixels(a.len())?;
+    py.detach(|| blend_samples(a, b, &mut pixels, factor, maximum, first.pixel_mode().is_big_endian()));
     samples::output_bytes(first, pixels)
 }
 
@@ -156,12 +154,12 @@ fn smooth(source: &[u16], output: &mut [u16], width: usize, height: usize, chann
     });
 }
 
-fn blend_samples(a: &[u16], b: &[u16], output: &mut [u8], factor: f32, maximum: u16, big_endian: bool) {
+fn blend_samples(a: &[u8], b: &[u8], output: &mut [u8], factor: f32, maximum: u16, big_endian: bool) {
     const CHUNK: usize = 128 * 1024;
     blanket_core::parallel::chunks_mut_above(output, CHUNK, 1024 * 1024, |chunk, dst| {
-        let start = chunk * CHUNK / 2;
-        let a = &a[start..][..dst.len() / 2];
-        let b = &b[start..][..dst.len() / 2];
+        let start = chunk * CHUNK;
+        let a = &a[start..][..dst.len()];
+        let b = &b[start..][..dst.len()];
         if big_endian {
             blend_chunk::<true>(a, b, dst, factor, maximum);
         } else {
@@ -170,11 +168,11 @@ fn blend_samples(a: &[u16], b: &[u16], output: &mut [u8], factor: f32, maximum: 
     });
 }
 
-fn blend_chunk<const BIG_ENDIAN: bool>(a: &[u16], b: &[u16], output: &mut [u8], factor: f32, maximum: u16) {
-    let end = output.len() / 32 * 16;
-    for i in (0..end).step_by(16) {
-        let a = Samples::from_slice(&a[i..]).cast::<f32>();
-        let b = Samples::from_slice(&b[i..]).cast::<f32>();
+fn blend_chunk<const BIG_ENDIAN: bool>(a: &[u8], b: &[u8], output: &mut [u8], factor: f32, maximum: u16) {
+    let end = output.len() / 32 * 32;
+    for i in (0..end).step_by(32) {
+        let a = load_u16::<BIG_ENDIAN>(&a[i..]).cast::<f32>();
+        let b = load_u16::<BIG_ENDIAN>(&b[i..]).cast::<f32>();
         #[cfg(target_arch = "aarch64")]
         let value = {
             use std::simd::StdFloat;
@@ -184,10 +182,11 @@ fn blend_chunk<const BIG_ENDIAN: bool>(a: &[u16], b: &[u16], output: &mut [u8], 
         let value = a + Simd::splat(factor) * (b - a);
         let value = value.cast::<u16>().simd_min(Samples::splat(maximum));
         let bytes = if BIG_ENDIAN { value.to_be_bytes() } else { value.to_le_bytes() };
-        bytes.copy_to_slice(&mut output[i * 2..i * 2 + 32]);
+        bytes.copy_to_slice(&mut output[i..i + 32]);
     }
-    for ((&a, &b), dst) in a[end..].iter().zip(&b[end..]).zip(output[end * 2..].as_chunks_mut::<2>().0) {
-        let (a, b) = (f32::from(a), f32::from(b));
+    let decode = if BIG_ENDIAN { u16::from_be_bytes } else { u16::from_le_bytes };
+    for ((&a, &b), dst) in a[end..].as_chunks::<2>().0.iter().zip(b[end..].as_chunks::<2>().0).zip(output[end..].as_chunks_mut::<2>().0) {
+        let (a, b) = (f32::from(decode(a)), f32::from(decode(b)));
         #[cfg(target_arch = "aarch64")]
         let value = factor.mul_add(b - a, a);
         #[cfg(not(target_arch = "aarch64"))]
@@ -245,10 +244,13 @@ mod tests {
             for maximum in [1023, 4095, 65535] {
                 let a: Vec<_> = (0..count + 1).map(|i| ((i * 719) % (usize::from(maximum) + 1)) as u16).collect();
                 let b: Vec<_> = a.iter().rev().copied().collect();
-                for factor in [-2.0, 0.0, 0.1, 0.5, 1.0, 1.75, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-                    for big_endian in [false, true] {
+                for big_endian in [false, true] {
+                    let encode = if big_endian { u16::to_be_bytes } else { u16::to_le_bytes };
+                    let packed = |values: &[u16]| std::iter::once(173).chain(values[1..].iter().copied().flat_map(encode)).collect::<Vec<_>>();
+                    let (left, right) = (packed(&a), packed(&b));
+                    for factor in [-2.0, 0.0, 0.1, 0.5, 1.0, 1.75, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
                         let mut output = vec![173; count * 2 + 2];
-                        blend_samples(&a[1..], &b[1..], &mut output[1..count * 2 + 1], factor, maximum, big_endian);
+                        blend_samples(&left[1..], &right[1..], &mut output[1..count * 2 + 1], factor, maximum, big_endian);
                         for i in 0..count {
                             let (a, b) = (f32::from(a[i + 1]), f32::from(b[i + 1]));
                             #[cfg(target_arch = "aarch64")]
