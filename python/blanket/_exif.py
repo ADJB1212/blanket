@@ -27,6 +27,7 @@ from .ExifTags import Base
 _MAX_TEXT_BYTES = 1024 << 10
 _MAX_PNG_METADATA_BYTES = _MAX_TEXT_BYTES << 6
 _TIFF_MAGIC = 42
+_JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
 
 
 ORIENTATION_RE = re.compile(r'tiff:Orientation="([0-9])"|<tiff:Orientation>([0-9])</tiff:Orientation>')
@@ -90,8 +91,9 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
     info: dict[object, object] = {}
     if format == "JPEG":
         info.update(read_jpeg_metadata(data, jpeg_segments))
-        profiles: dict[int, bytes] = {}
-        exif_parts: list[bytes] = []
+        profiles: dict[int, memoryview] = {}
+        exif_parts: list[memoryview] = []
+        view = memoryview(data)
         profile_count = 0
         valid_profile = True
         size = len(data)
@@ -114,17 +116,16 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             if length < 2 or pos + length > size:
                 break
             if marker == 0xE1:
-                payload = data[pos + 2 : pos + length]
-                if payload.startswith(b"Exif\0\0"):
-                    exif_parts.append(payload[6:] if exif_parts else payload)
-                elif payload.startswith(b"http://ns.adobe.com/xap/1.0/\0"):
-                    info["xmp"] = payload.split(b"\0", 1)[1]
+                if data.startswith(b"Exif\0\0", pos + 2, pos + length):
+                    exif_parts.append(view[pos + (8 if exif_parts else 2) : pos + length])
+                elif data.startswith(_JPEG_XMP, pos + 2, pos + length):
+                    info["xmp"] = data[pos + 2 + len(_JPEG_XMP) : pos + length]
             elif marker == 0xE2 and data[pos + 2 : pos + 14] == b"ICC_PROFILE\0" and length >= 16:
                 part, count = data[pos + 14 : pos + 16]
                 if part in profiles or not 1 <= part <= count or profile_count not in (0, count):
                     valid_profile = False
                 profile_count = count
-                profiles[part] = data[pos + 16 : pos + length]
+                profiles[part] = view[pos + 16 : pos + length]
             elif 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
                 if valid_profile and profile_count and len(profiles) == profile_count:
                     info["icc_profile"] = b"".join(profiles[i] for i in range(1, profile_count + 1))

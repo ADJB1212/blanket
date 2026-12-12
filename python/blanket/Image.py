@@ -4649,8 +4649,13 @@ def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool
     image._declared_frames = declared_frames
 
     metadata = read_tiff_metadata(data, len(frames), decoded=True) if image.format == "TIFF" else None
+    parsed = None
+    if image.format == "JPEG":
+        from ._jpeg import segments
+
+        parsed = segments(data)
     if metadata is None:
-        image.info.update(read_metadata(data, image.format))
+        image.info.update(read_metadata(data, image.format, jpeg_segments=parsed))
     decoded = [image] if len(frames) == 1 else [Image(frame) for frame in frames]
     for frame, (duration, disposal, blend) in zip(decoded, controls, strict=True):
         if metadata is not None:
@@ -4678,7 +4683,7 @@ def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool
     if image.format == "JPEG":
         from ._jpeg import read_attributes
 
-        image.__dict__.update(read_attributes(data))
+        image.__dict__.update(read_attributes(data, parsed))
         image._draft_source = data
         if "mp" in image.info:
             try:
