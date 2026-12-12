@@ -55,6 +55,7 @@ pub(crate) fn decode<'a>(data: &'a [u8], decoder: &str) -> PyResult<Cow<'a, [u8]
 
 enum RowLayout {
     Packed,
+    Planar,
     Bgr(usize),
     Rgb(usize),
 }
@@ -77,6 +78,24 @@ impl Layout {
             (PixelMode::Rgb, "BGRX", 8) | (PixelMode::Rgba, "BGRA", 8) => RowLayout::Bgr(4),
             (PixelMode::Rgb | PixelMode::Rgba, "RGBX", 8) => RowLayout::Rgb(4),
             (PixelMode::Rgba | PixelMode::Rgbx, "RGB", 8) => RowLayout::Rgb(3),
+            _ if depth == 8
+                && matches!(
+                    mode,
+                    PixelMode::La
+                        | PixelMode::PremulLa
+                        | PixelMode::Pa
+                        | PixelMode::Rgb
+                        | PixelMode::Rgba
+                        | PixelMode::PremulRgba
+                        | PixelMode::Rgbx
+                        | PixelMode::Cmyk
+                        | PixelMode::YCbCr
+                        | PixelMode::Hsv
+                )
+                && rawmode.strip_suffix(";L") == Some(mode.as_str()) =>
+            {
+                RowLayout::Planar
+            }
             _ if rawmode == mode.as_str() || mode == PixelMode::L && rawmode == "P" => RowLayout::Packed,
             _ => return Err(PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str()))),
         };
@@ -98,7 +117,7 @@ impl Layout {
             RowLayout::Rgb(channels) | RowLayout::Bgr(channels) => {
                 width.checked_mul(channels).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?
             }
-            RowLayout::Packed => image_row,
+            RowLayout::Packed | RowLayout::Planar => image_row,
         };
         let stride = if stride == 0 { raw_row } else { stride };
         if stride < raw_row {
@@ -113,6 +132,29 @@ impl Layout {
 }
 
 type ConvertRow = fn(&[u8], &mut [u8]);
+
+fn planar_row<const C: usize, const ENCODE: bool>(source: &[u8], target: &mut [u8]) {
+    let width = source.len() / C;
+    let end = width / 16 * 16;
+    for x in (0..end).step_by(16) {
+        if ENCODE {
+            for (c, values) in load::<C>(&source[x * C..]).into_iter().enumerate() {
+                values.copy_to_slice(&mut target[c * width + x..]);
+            }
+        } else {
+            store::<C>(&mut target[x * C..], std::array::from_fn(|c| Bytes::from_slice(&source[c * width + x..])));
+        }
+    }
+    for x in end..width {
+        for c in 0..C {
+            if ENCODE {
+                target[c * width + x] = source[x * C + c];
+            } else {
+                target[x * C + c] = source[c * width + x];
+            }
+        }
+    }
+}
 
 fn opaque_row<const C: usize>(source: &[u8], target: &mut [u8]) {
     for (pixel, out) in source.as_chunks::<C>().0.iter().zip(target.as_chunks_mut::<4>().0) {
@@ -148,6 +190,15 @@ impl Rows {
         let channels = |c| if encode { (mode.channels(), c) } else { (c, mode.channels()) };
         let convert: Option<ConvertRow> = match layout.kind {
             RowLayout::Packed => None,
+            RowLayout::Planar => Some(match (mode.channels(), encode) {
+                (2, true) => planar_row::<2, true>,
+                (2, false) => planar_row::<2, false>,
+                (3, true) => planar_row::<3, true>,
+                (3, false) => planar_row::<3, false>,
+                (4, true) => planar_row::<4, true>,
+                (4, false) => planar_row::<4, false>,
+                _ => unreachable!(),
+            }),
             RowLayout::Bgr(c) => Some(match channels(c) {
                 (3, 3) => swap_red_blue::<3, 3>,
                 (3, 4) => swap_red_blue::<3, 4>,

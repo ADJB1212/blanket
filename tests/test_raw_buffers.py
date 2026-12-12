@@ -98,6 +98,20 @@ def test_extended_raw_decoders_clip_to_rows(mode: str, rawmode: str, bits: int, 
                 assert_raises(ValueError, lambda: Image.frombytes(mode, expected.size, raw[:-1], "raw", rawmode, stride, orientation), match="not enough image data")
 
 
+@pytest.mark.parametrize("mode", ["LA", "La", "PA", "RGB", "RGBA", "RGBa", "RGBX", "CMYK", "YCbCr", "HSV"])
+@pytest.mark.parametrize("width", [0, 15, 16, 17, 33])
+def test_planar_rows_preserve_channel_order(mode, width):
+    channels = Image.getmodebands(mode)
+    row = width * channels
+    pixels = bytes(i % 256 for i in range(row * 2))
+    rows = [pixels[row:], pixels[:row]]
+    planar = b"\0\0".join(b"".join(data[c::channels] for c in range(channels)) for data in rows)
+    args = ("raw", mode + ";L", row + 2, -1)
+    image = Image.frombytes(mode, (width, 2), pixels)
+    assert image.tobytes(*args) == planar + b"\0\0"
+    assert Image.frombytes(mode, image.size, planar, *args).tobytes() == pixels
+
+
 @pytest.mark.parametrize("mode", ["RGBA", "RGBX"])
 def test_raw_rgb_uses_opaque_fourth_channel(mode):
     pixels = bytes(range(51))
