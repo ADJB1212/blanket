@@ -35,6 +35,8 @@ impl Output {
 pub enum DecoderConfig {
     /// AV1 decoder configuration record (`av1C`).
     Av1(Vec<u8>),
+    /// AVC decoder configuration record (`avcC`).
+    H264(Vec<u8>),
     /// HEVC decoder configuration record (`hvcC`).
     Hevc(Vec<u8>),
     /// VVC decoder configuration box payload (`vvcC`), including the full-box header.
@@ -72,6 +74,7 @@ impl Mp4Writer {
                 container.compatible_brands.extend([FourCC(*b"iso6"), FourCC(*b"av01")]);
                 (TrackParams::video(Codec::Av1, width, height).av1_config(headers), "av1")
             }
+            DecoderConfig::H264(headers) => (TrackParams::video(Codec::H264, width, height).avc_config(headers), "h264"),
             DecoderConfig::Hevc(headers) => (TrackParams::video(Codec::H265, width, height).hevc_config(headers), "hevc"),
             DecoderConfig::Vvc(headers) => {
                 let tag = FourCC(*b"vvc1");

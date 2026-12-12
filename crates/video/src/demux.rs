@@ -14,6 +14,7 @@ const MAX_SAMPLE_COUNT: usize = 10_000_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoCodec {
     Av1,
+    H264,
     Hevc,
     Vvc,
 }
@@ -22,6 +23,7 @@ impl VideoCodec {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Av1 => "av1",
+            Self::H264 => "h264",
             Self::Hevc => "hevc",
             Self::Vvc => "vvc",
         }
@@ -237,6 +239,7 @@ fn parse_stsd(stbl: &[u8]) -> PyResult<TrackInfo> {
     let entry_tag = entry_tag?;
     let (codec, config_tag) = match &entry_tag {
         b"av01" => (VideoCodec::Av1, *b"av1C"),
+        b"avc1" | b"avc3" => (VideoCodec::H264, *b"avcC"),
         b"hvc1" | b"hev1" => (VideoCodec::Hevc, *b"hvcC"),
         b"vvc1" | b"vvi1" => (VideoCodec::Vvc, *b"vvcC"),
         other => {
@@ -431,7 +434,7 @@ fn read_u32_be(bytes: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(bytes.try_into().ok()?))
 }
 
-/// Iterate length-prefixed NAL units inside an MP4 sample for HEVC (`hvcC`) or VVC (`vvcC`).
+/// Iterate length-prefixed NAL units inside an AVC, HEVC or VVC MP4 sample.
 pub fn iter_length_prefixed_nals(mut data: &[u8], length_size: u8) -> impl Iterator<Item = PyResult<&[u8]>> {
     let len_bytes = usize::from(length_size);
     let mut done = !matches!(length_size, 1 | 2 | 4);

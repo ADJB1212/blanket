@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pytest
 
-from blanket import Image, OperationCancelledError, UnidentifiedImageError, UnsupportedCodecError, Video
+from blanket import CorruptImageError, Image, OperationCancelledError, UnidentifiedImageError, UnsupportedCodecError, Video
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-    from typing import Literal
+    from typing import Any, Literal
 
     from blanket._typing import ProgressCallback
 
@@ -118,7 +118,7 @@ def test_decode_does_not_require_numpy_or_ffmpeg(tmp_path: Path, monkeypatch: py
     Video.write([Image.new("RGB", (64, 64), (40, 120, 200))], path, codec=codec)
     real_import = builtins.__import__
 
-    def without_numpy(name: str, *args: object, **kwargs: object):
+    def without_numpy(name: str, *args: Any, **kwargs: Any):
         if name.partition(".")[0] == "numpy":
             raise ImportError("NumPy is unavailable")
         return real_import(name, *args, **kwargs)
@@ -132,16 +132,73 @@ def test_decode_does_not_require_numpy_or_ffmpeg(tmp_path: Path, monkeypatch: py
     assert frame.size == (64, 64)
 
 
-def test_decode_rejects_unsupported_codec(tmp_path: Path) -> None:
-    path = tmp_path / "avc.mp4"
-    data = bytes(Video.encode([Image.new("RGB", (64, 64), (10, 20, 30))], codec=Video.Codec.HEVC))
-    path.write_bytes(data.replace(b"hvc1", b"avc1", 1))
-    with pytest.raises(UnsupportedCodecError, match="unsupported MP4 video codec 'avc1'"):
+@pytest.mark.parametrize(("tag", "profile"), [("avc1", "baseline"), ("avc1", "main"), ("avc3", "high")])
+def test_decode_external_h264(tmp_path: Path, tag: str, profile: str) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("FFmpeg is required")
+    encoders = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, check=True, text=True, timeout=10).stdout
+    if not any(line.split()[1:2] == ["libx264"] for line in encoders.splitlines()):
+        pytest.skip("FFmpeg needs a libx264 encoder")
+    path = tmp_path / "external.mp4"
+    size = (66, 50)
+    levels = list(range(16, 236, 11))
+    pixels = b"".join(bytes([level]) * (66 * 50) + bytes([128]) * (66 * 25) for level in levels)
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "66x50", "-r", "24", "-i", "pipe:0", "-c:v", "libx264", "-tag:v", tag, "-profile:v", profile, "-crf", "12", "-movflags", "+faststart", str(path)],
+        input=pixels,
+        check=True,
+        timeout=30,
+    )
+    video = Video.decode(path)
+    assert (video.codec, video.size, video.fps) == ("h264", size, 24)
+    for frame, level in zip(video.frames, levels, strict=True):
+        expected = (level - 16) * 255 / 219
+        assert frame.getpixel((65, 49)) == pytest.approx((expected,) * 3, abs=3)
+
+
+def test_h264_rejects_invalid_parameters() -> None:
+    image = Image.new("RGB", (64, 64))
+    for crf in (0, 52):
+        with pytest.raises(ValueError, match="crf"):
+            Video.encode([image], codec="h264", crf=crf)
+    with pytest.raises(ValueError, match="bit_depth"):
+        Video.encode([image], codec="h264", bit_depth=10)
+    with pytest.raises(ValueError, match="even"):
+        Video.encode([Image.new("L", (65, 64))], codec="h264")
+
+
+def test_h264_rejects_malformed_mp4(tmp_path: Path) -> None:
+    path = tmp_path / "bad.mp4"
+    data = bytearray(bytes(Video.encode([Image.new("L", (64, 64))], codec="h264")))
+    config = data.index(b"avcC") + 4
+    data[config + 4] = 0xFE
+    path.write_bytes(data)
+    with pytest.raises(CorruptImageError, match="avcC"):
+        Video.decode(path)
+    data[config + 4] = 0xFF
+    broken = data.copy()
+    broken[config + 12 : config + 16] = bytes(4)
+    path.write_bytes(broken)
+    with pytest.raises(CorruptImageError, match="sequence parameter set"):
+        Video.decode(path)
+    sample = data.index(b"mdat") + 12
+    data[sample : sample + 4] = b"\xff" * 4
+    path.write_bytes(data)
+    with pytest.raises(CorruptImageError, match="NAL"):
         next(Video.iter_frames(path))
 
 
-@pytest.mark.parametrize(("codec", "box"), [("hevc", b"hvcC"), ("av1", b"av1C"), ("vvc", b"vvcC")])
-def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["hevc", "av1", "vvc"], box: bytes) -> None:
+def test_decode_rejects_unsupported_codec(tmp_path: Path) -> None:
+    path = tmp_path / "vp9.mp4"
+    data = bytes(Video.encode([Image.new("RGB", (64, 64), (10, 20, 30))], codec=Video.Codec.HEVC))
+    path.write_bytes(data.replace(b"hvc1", b"vp09", 1))
+    with pytest.raises(UnsupportedCodecError, match="unsupported MP4 video codec 'vp09'"):
+        next(Video.iter_frames(path))
+
+
+@pytest.mark.parametrize(("codec", "box"), [("h264", b"avcC"), ("hevc", b"hvcC"), ("av1", b"av1C"), ("vvc", b"vvcC")])
+def test_encode_returns_video_with_metadata(tmp_path: Path, codec: Literal["h264", "hevc", "av1", "vvc"], box: bytes) -> None:
     image = Image.new("L", (64, 64), 128)
     video = Video.encode((image for _ in range(6)), codec=codec)
     assert isinstance(video, Video.Video)
@@ -188,9 +245,9 @@ def test_encode_and_write_frame_arrays(codec: Video.Codec, dtype: str, shape: tu
         assert stream.getvalue() == bytes(written) == bytes(expected)
 
 
-@pytest.mark.parametrize(("codec", "tag"), [("hevc", "hvc1"), ("av1", "av01"), ("vvc", "vvc1")])
+@pytest.mark.parametrize(("codec", "tag"), [("h264", "avc1"), ("hevc", "hvc1"), ("av1", "av01"), ("vvc", "vvc1")])
 @pytest.mark.parametrize("rate", [29, Fraction(30_000, 1001)])
-def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "av1", "vvc"], tag: str, rate: int | Fraction) -> None:
+def test_encode_video_interoperability(tmp_path: Path, codec: Literal["h264", "hevc", "av1", "vvc"], tag: str, rate: int | Fraction) -> None:
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
     if ffmpeg is None or ffprobe is None:
@@ -222,7 +279,7 @@ def test_encode_video_interoperability(tmp_path: Path, codec: Literal["hevc", "a
     assert float(stream["start_time"]) == 0
     assert float(stream["duration"]) == pytest.approx(len(colors) / rate)
     assert [frame["pts"] for frame in info["frames"]] == [i * rate.denominator for i in range(len(colors))]
-    if codec == "hevc":
+    if codec in ("h264", "hevc"):
         assert any(frame["pict_type"] == "B" for frame in info["frames"])
     decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], capture_output=True, check=True, timeout=30).stdout
     frame_bytes = size[0] * size[1] * 3
@@ -276,7 +333,7 @@ def test_encode_hevc_rejects_invalid_input() -> None:
     with pytest.raises(ValueError, match="at least one"):
         Video.encode(np.zeros((0, 64, 64), dtype=np.uint8))
     with pytest.raises(TypeError, match="frame 1 must be a Blanket Image or pixel array"):
-        Video.encode([image, None])
+        Video.encode([image, cast("Image.Image", None)])
     with pytest.raises(ValueError, match="even dimensions"):
         Video.encode([Image.new("RGB", (65, 64))])
     with pytest.raises(ValueError, match="at least 64"):
@@ -358,7 +415,7 @@ def test_encode_progress_reports_submission_and_finalization(codec: Video.Codec)
     image = Image.new("RGB", (64, 64))
     checkpoints: list[int] = []
 
-    def frames() -> Iterator[Image]:
+    def frames() -> Iterator[Image.Image]:
         for position in range(3):
             assert checkpoints == list(range(position + 1))
             yield image
@@ -387,7 +444,7 @@ def test_write_streams_packets_to_disk_during_encoding(tmp_path: Path, codec: Vi
     path = tmp_path / "video.mp4"
     path.write_bytes(b"original")
 
-    def frames() -> Iterator[Image]:
+    def frames() -> Iterator[Image.Image]:
         for _ in range(160):
             yield image
         assert path.read_bytes() == b"original"
@@ -419,9 +476,9 @@ def test_video_progress_cancellation_and_errors_preserve_destination(tmp_path: P
     encoding: list[int] = []
     Video.encode([image], codec=Video.Codec.AV1, progress=encoding.append)
     for stop in (0, 1, 2, len(encoding)):
-        consumed: list[Image] = []
+        consumed: list[Image.Image] = []
 
-        def frames() -> Iterator[Image]:
+        def frames() -> Iterator[Image.Image]:
             consumed.append(image)
             yield image
 
@@ -468,6 +525,10 @@ def test_write_progress_can_cancel_between_chunks(tmp_path: Path) -> None:
     ("name", "codec"),
     [
         ("av1", Video.Codec.AV1),
+        ("h264", Video.Codec.H264),
+        ("H.264", Video.Codec.H264),
+        ("x264", Video.Codec.H264),
+        ("avc", Video.Codec.AVC),
         ("hevc", Video.Codec.HEVC),
         ("x265", Video.Codec.HEVC),
         ("h265", Video.Codec.HEVC),

@@ -37,6 +37,7 @@ blanket-draw.workspace = true
 blanket-video.workspace = true
 blanket-video-aom.workspace = true
 blanket-video-de265.workspace = true
+blanket-video-h264.workspace = true
 blanket-video-x265.workspace = true
 blanket-video-vvdec.workspace = true
 blanket-video-vvenc.workspace = true

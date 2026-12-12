@@ -20,12 +20,14 @@ pub trait CodecDecoder: Send + Ungil {
 pub type DecoderFactory = fn(&TrackInfo) -> PyResult<Box<dyn CodecDecoder>>;
 
 static AV1_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
+static H264_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
 static HEVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
 static VVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
 
 /// Register a native codec decoder backend for the given video codec.
 pub fn register_decoder(codec: VideoCodec, factory: DecoderFactory) {
     let slot = match codec {
+        VideoCodec::H264 => &H264_DECODER,
         VideoCodec::Av1 => &AV1_DECODER,
         VideoCodec::Hevc => &HEVC_DECODER,
         VideoCodec::Vvc => &VVC_DECODER,
@@ -35,6 +37,7 @@ pub fn register_decoder(codec: VideoCodec, factory: DecoderFactory) {
 
 fn create_codec_decoder(track: &TrackInfo) -> PyResult<Box<dyn CodecDecoder>> {
     let slot = match track.codec {
+        VideoCodec::H264 => &H264_DECODER,
         VideoCodec::Av1 => &AV1_DECODER,
         VideoCodec::Hevc => &HEVC_DECODER,
         VideoCodec::Vvc => &VVC_DECODER,

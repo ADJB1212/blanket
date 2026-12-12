@@ -1,0 +1,24 @@
+[package]
+name = "blanket-video-h264"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+blanket-codec-common.workspace = true
+blanket-core.workspace = true
+blanket-video.workspace = true
+pyo3.workspace = true
+x264-sys.workspace = true
+bitreader = { version = "0.3", default-features = false, features = ["std"] }
+openh264-sys2 = { version = "0.9.10", default-features = false, features = ["source"] }
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

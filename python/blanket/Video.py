@@ -1,5 +1,5 @@
 """
-Encode and decode HEVC, AV1, and VVC video in MP4 containers.
+Encode and decode H.264, HEVC, AV1, and VVC video in MP4 containers.
 
 Load a video with ``decode()`` to access its frames by index, or use
 ``iter_frames()`` to read frames one at a time. Decoding works without NumPy
@@ -19,7 +19,7 @@ from os import fspath
 from threading import Lock
 from typing import TYPE_CHECKING, cast
 
-from ._blanket import _encode_av1, _encode_hevc, _encode_vvc, _VideoDecoder, _VideoSource
+from ._blanket import _encode_av1, _encode_h264, _encode_hevc, _encode_vvc, _VideoDecoder, _VideoSource
 from ._progress import progress_display, validate_progress
 
 if TYPE_CHECKING:
@@ -44,12 +44,15 @@ class Codec(StrEnum):
     The codecs available for encoding video.
 
     Attributes:
+        H264: H.264/AVC (``"h264"``).
         HEVC: H.265 (``"hevc"``).
         AV1: AOMedia Video 1 (``"av1"``).
         VVC: H.266 (``"vvc"``).
 
     """
 
+    H264 = "h264"
+    AVC = H264
     HEVC = "hevc"
     AV1 = "av1"
     VVC = "vvc"
@@ -102,7 +105,7 @@ class Video:
 
     @property
     def codec(self) -> str:
-        """Return the encoded codec, ``"hevc"``, ``"av1"``, or ``"vvc"``."""
+        """Return the encoded codec, ``"h264"``, ``"hevc"``, ``"av1"``, or ``"vvc"``."""
         return self._codec
 
     @property
@@ -195,7 +198,7 @@ def iter_frames(path: FilePath) -> Generator[Image]:
     yielded images are still usable after closing it.
 
     Args:
-        path: Filesystem path to an MP4 with a HEVC, AV1, or VVC video track.
+        path: Filesystem path to an MP4 with an H.264, HEVC, AV1, or VVC video track.
 
     Yields:
         A Blanket ``Image.Image`` in ``RGB`` mode. Higher-depth video yields
@@ -235,7 +238,7 @@ def decode(path: FilePath) -> Video:
     and ``write()``.
 
     Args:
-        path: Filesystem path to an MP4 with a HEVC, AV1, or VVC video track.
+        path: Filesystem path to an MP4 with an H.264, HEVC, AV1, or VVC video track.
 
     Returns:
         A video whose ``frames`` tuple contains Blanket ``Image.Image``
@@ -281,9 +284,11 @@ def encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction = 30, crf: 
             layouts and sample types supported by ``Image.fromarray()``.
         fps: Positive integer or exact fraction, such as ``Fraction(30000, 1001)``.
             The numerator and denominator must each fit in 32 unsigned bits.
-        crf: Quality from 0 to 51 for HEVC or 0 to 63 for AV1 and VVC. Lower
-            values give higher quality. VVC uses this value as its base QP.
-        codec: A ``Codec`` member or a case-insensitive string. HEVC also
+        crf: Quality from 1 to 51 for H.264, 0 to 51 for HEVC, or 0 to 63 for
+            AV1 and VVC. Lower values give higher quality. VVC uses this value
+            as its base QP.
+        codec: A ``Codec`` member or a case-insensitive string. H.264 also accepts
+            ``"avc"``, ``"x264"``, and ``"h.264"``. HEVC also
             accepts ``"x265"``, ``"h265"``, and ``"h.265"``. VVC also accepts
             ``"vvenc"``, ``"libvvenc"``, ``"h266"``, and ``"h.266"``.
         bit_depth: Output sample depth. Defaults to 8. HEVC also accepts 10
@@ -325,11 +330,13 @@ def _encode(frames: Video | _Frames, *, fps: SupportsIndex | Fraction, crf: int,
     if not isinstance(codec, str):
         raise TypeError("codec must be a string")
     name = codec.lower().strip()
-    if name in ("x265", "h265", "h.265"):
+    if name in ("avc", "h264", "x264", "h.264"):
+        name = Codec.H264
+    elif name in ("x265", "h265", "h.265"):
         name = Codec.HEVC
     elif name in ("vvenc", "libvvenc", "h266", "h.266"):
         name = Codec.VVC
-    encoders = {Codec.HEVC: _encode_hevc, Codec.AV1: _encode_av1, Codec.VVC: _encode_vvc}
+    encoders = {Codec.H264: _encode_h264, Codec.HEVC: _encode_hevc, Codec.AV1: _encode_av1, Codec.VVC: _encode_vvc}
     if name not in encoders:
         raise ValueError(f"unsupported video codec {codec!r}")
     depth = index(bit_depth)

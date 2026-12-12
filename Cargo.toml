@@ -48,6 +48,7 @@ members = [
     "crates/video",
     "crates/video-aom",
     "crates/video-de265",
+    "crates/video-h264",
     "crates/video-x265",
     "crates/video-vvdec",
     "crates/video-vvenc",
@@ -125,11 +126,13 @@ blanket-histogram = { path = "crates/histogram" }
 blanket-video = { path = "crates/video" }
 blanket-video-aom = { path = "crates/video-aom" }
 blanket-video-de265 = { path = "crates/video-de265" }
+blanket-video-h264 = { path = "crates/video-h264" }
 blanket-video-x265 = { path = "crates/video-x265" }
 blanket-video-vvdec = { path = "crates/video-vvdec" }
 blanket-video-vvenc = { path = "crates/video-vvenc" }
 aom-sys = { path = "third-party/aom-sys" }
 de265-sys = { path = "third-party/de265-sys" }
+x264-sys = { path = "third-party/x264-sys" }
 x265-sys = { path = "third-party/x265-sys" }
 vvdec-sys = { path = "third-party/vvdec-sys" }
 vvenc-sys = { path = "third-party/vvenc-sys" }

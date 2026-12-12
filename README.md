@@ -80,11 +80,13 @@ runtime is missing. See setup and diagnostics in the
   `tile_size=(width, height)` for tiled output. LZW and Deflate support
   horizontal prediction for integer samples and floating-point prediction
   for float samples.
-- **Encode H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
+- **Encode H.264, H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
   a stacked pixel array to `Video.write(frames, "clip.mp4", fps=30)`. For a
   filesystem path, packets go to a temporary file during encoding. The finished
   MP4 replaces the destination on success.
   Stack arrays along the first axis in display order.
+  For H.264, use `codec=Video.Codec.H264` with positive even dimensions,
+  8-bit 4:2:0 output, and `crf` from 1 to 51. Lower values give higher quality.
   For 10-bit or 12-bit HEVC 4:2:0, pass `bit_depth=10` or `bit_depth=12`
   to `Video.encode()` or `Video.write()`. The linked x265 library must support
   the requested bit depth.
@@ -97,14 +99,16 @@ runtime is missing. See setup and diagnostics in the
   has a length. The encoded video's `write()` method also accepts
   `show_progress=True`. Pass `progress=callback` to
   receive checkpoints and return `False` to cancel. Source builds look up
-  x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 or newer via pkg-config. If
-  libvvenc or libaom is unavailable, the build fetches the pinned version with
+  x264 0.165.3222, x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 or newer via pkg-config.
+  If x264 is unavailable, the build fetches a pinned revision and builds it with Make.
+  If libvvenc or libaom is unavailable, the build fetches the pinned version with
   Git and compiles it with CMake and a C/C++ toolchain. The libaom source build
   also requires Perl and, on x86, NASM or Yasm.
 - **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
   Blanket images in display order, or load the video with
   `video = Video.decode("clip.mp4")` and access an image with `video.frames[0]`.
-  Native H.265, H.266, and AV1 decoding works without NumPy or `ffmpeg`.
+  Native H.264, H.265, H.266, and AV1 decoding works without NumPy or `ffmpeg`.
+  The bundled OpenH264 decoder handles 8-bit 4:2:0 AVC tracks (`avc1` and `avc3`).
   Higher-depth videos decode to 16-bit RGB.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.

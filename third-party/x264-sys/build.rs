@@ -34,7 +34,14 @@ fn build_from_source() {
         fs::rename(&staging, &source).expect("failed to move x264 source into place");
     }
 
-    run(Command::new("./configure").current_dir(&source).args(["--enable-static", "--enable-pic", "--disable-cli", "--disable-opencl"]));
+    run(Command::new("./configure").current_dir(&source).args([
+        "--enable-static",
+        "--enable-pic",
+        "--disable-cli",
+        "--disable-opencl",
+        "--disable-bashcompletion",
+        "--enable-strip",
+    ]));
     let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     run(Command::new("make").current_dir(&source).args(["-j", &jobs, "libx264.a"]));
 
