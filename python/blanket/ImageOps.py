@@ -732,12 +732,12 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
     if len(tails) == 2 and all(isinstance(value, (int, float)) and 0 <= value <= 100 for value in tails) and isinstance(ignored, (tuple, list)) and all(isinstance(value, int) and -256 <= value < 256 for value in ignored):
         native_tone = preserve_tone and image.mode == "RGB" and image.bit_depth == 8
         source = image.convert("L") if preserve_tone and image.mode != "L" and not native_tone else image
-        raster = image._native
-        native, key = ops_autocontrast(raster, raster if source is image else source._native, None if mask is None else mask._native, tails, ignored, native_tone, image._lut_transparency())
+        raster, coverage = Image._native_with_mask(image, mask)
+        native, key = ops_autocontrast(raster, raster if source is image else source._native, coverage, tails, ignored, native_tone, image._lut_transparency())
         return _tone_result(image, native, key)
     # Retain Python's permissive cutoff and index semantics outside the native fast path.
     source = image.convert("L") if preserve_tone and image.mode != "L" else image
-    histogram = ops_histogram(source._native, None if mask is None else mask._native)
+    histogram = ops_histogram(*Image._native_with_mask(source, mask))
     table = b"".join(ops_autocontrast_lut(histogram[offset : offset + 256], tails[:2] if cutoff else (), [index(value) for value in ignored]) for offset in range(0, len(histogram), 256))
     return _lut(image, table)
 
@@ -1033,7 +1033,7 @@ def equalize(image: Image.Image, mask: Image.Image | None = None) -> Image.Image
     """
     if image.mode == "P":
         image = image.convert("RGB")
-    native, key = ops_equalize(image._native, None if mask is None else mask._native, image._lut_transparency())
+    native, key = ops_equalize(*Image._native_with_mask(image, mask), image._lut_transparency())
     return _tone_result(image, native, key)
 
 

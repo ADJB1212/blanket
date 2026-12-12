@@ -52,7 +52,7 @@ def histogram2d(x: Image.Image, y: Image.Image, *, bins: tuple[int, int] = (256,
         ```
 
     """
-    return stat_histogram2d(x._native, y._native, bins, ranges)
+    return stat_histogram2d(*Image._native_pair(x, y), bins, ranges)
 
 
 def rgb_parade(image: Image.Image, *, columns: int = 256, bins: int = 256) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
@@ -170,10 +170,10 @@ class Stat:
                     mask._ensure_loaded()
                 if image_or_list.bit_depth in (10, 12, 16):
                     self._bins = 1 << image_or_list.bit_depth
-                self._histogram = stat_snapshot(image_or_list._native, mask._native if mask is not None else None)
+                self._histogram = stat_snapshot(*Image._native_with_mask(image_or_list, mask))
             elif image_or_list.bit_depth in (10, 12, 16):
                 self._bins = 1 << image_or_list.bit_depth
-                self.h = stat_histogram(image_or_list._native, mask._native if mask is not None else None)
+                self.h = stat_histogram(*Image._native_with_mask(image_or_list, mask))
             else:
                 self.h = image_or_list.histogram(mask)
         else:

@@ -9,7 +9,7 @@ import pytest
 from helpers import assert_image_properties, assert_pixels_equal, assert_raises
 from PIL import Image as PillowImage, ImageDraw as PillowDraw
 
-from blanket import Image, ImageChops, ImageDraw
+from blanket import Image, ImageChops, ImageDraw, ImageOps, ImageStat
 
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
@@ -104,6 +104,28 @@ def test_binary_operation_reuses_same_mapping(monkeypatch):
     assert ImageChops.difference(image, image).getbbox() is None
     assert data[0] == 1
     assert ImageChops.add(image, image).getpixel((0, 0)) == 2
+
+
+def test_mapped_histograms_read_repeated_operand_once(monkeypatch):
+    from blanket._buffer import BufferMap
+
+    image = Image.frombuffer("L", (16, 16), bytearray(range(256)))
+    snapshot = BufferMap.snapshot
+    calls = 0
+
+    def record(mapping, palette):
+        nonlocal calls
+        calls += 1
+        return snapshot(mapping, palette)
+
+    monkeypatch.setattr(BufferMap, "snapshot", record)
+    assert image.histogram(image) == [0] + [1] * 255
+    assert image.entropy(image) > 7
+    assert ImageStat.Stat(image, image).count == [255]
+    assert ImageStat.histogram2d(image, image)[20][20] == 1
+    ImageOps.equalize(image, image)
+    ImageOps.autocontrast(image, mask=image)
+    assert calls == 6
 
 
 @pytest.mark.parametrize("box", [None, (1, 1, 3, 2)])

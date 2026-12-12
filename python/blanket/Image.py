@@ -2735,7 +2735,7 @@ class Image:
                 raise ValueError("bad transparency mask")
         if self.mode in ("I", "F"):
             return wide_histogram(self._native, None, extrema)
-        return ops_histogram(self._native, None if mask is None else mask._native)
+        return ops_histogram(*_native_with_mask(self, mask))
 
     def getextrema(self) -> tuple[int | float, int | float] | tuple[tuple[int | float, int | float], ...] | None:
         """
@@ -2959,7 +2959,7 @@ class Image:
         self._ensure_loaded()
         if mask is not None:
             mask.load()
-        return ops_entropy(self._native, None if mask is None else mask._native, extrema)
+        return ops_entropy(*_native_with_mask(self, mask), extrema)
 
     def transpose(self, method: int) -> Image:
         """
@@ -3952,6 +3952,11 @@ def _native_pair(left: Image, right: Image) -> tuple[_Image, _Image]:
     """Read a repeated mapped operand only once per operation."""
     first = left._native
     return first, first if left is right else right._native
+
+
+def _native_with_mask(image: Image, mask: Image | None) -> tuple[_Image, _Image | None]:
+    """Share a single snapshot when an image masks itself."""
+    return (image._native, None) if mask is None else _native_pair(image, mask)
 
 
 def linear_gradient(mode: str) -> Image:
