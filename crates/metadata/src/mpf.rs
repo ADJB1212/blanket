@@ -21,7 +21,7 @@ struct MpImage<'a> {
     data: &'a [u8],
 }
 
-pub(super) fn auxiliary_images(data: &[u8]) -> PyResult<Vec<AuxiliaryImage>> {
+fn pictures(data: &[u8]) -> PyResult<Vec<(&'static str, u32, &[u8])>> {
     let segments = jpeg_segments(data)?;
     let mut indexes = segments.iter().filter(|segment| segment.marker == 0xe2 && data[segment.payload..segment.end].starts_with(b"MPF\0"));
     let Some(index) = indexes.next() else { return Ok(Vec::new()) };
@@ -69,7 +69,6 @@ pub(super) fn auxiliary_images(data: &[u8]) -> PyResult<Vec<AuxiliaryImage>> {
         images.push(MpImage { id: 1, offset: 0, attributes: primary_attributes, data: &data[..primary_end] });
     }
     images.sort_unstable_by_key(|image| image.id);
-    let mut total = 0;
     let mut result = Vec::new();
     for MpImage { id, offset, attributes, data: encoded } in images {
         let kind_code = attributes & MP_TYPE_MASK;
@@ -84,6 +83,41 @@ pub(super) fn auxiliary_images(data: &[u8]) -> PyResult<Vec<AuxiliaryImage>> {
         if kind == "preview" {
             continue;
         }
+        result.push((kind, id, encoded));
+    }
+    Ok(result)
+}
+
+pub(super) fn gain_map(data: &[u8]) -> PyResult<(blanket_core::Image, blanket_core::Image, Vec<u8>)> {
+    let mut maps = pictures(data)?.into_iter().filter(|entry| entry.0 == "gain_map");
+    let (_, _, encoded) = maps.next().ok_or_else(|| invalid("missing JPEG MPF gain map"))?;
+    if maps.next().is_some() {
+        return Err(invalid("ambiguous JPEG gain maps"));
+    }
+    let mut metadata = None;
+    for segment in jpeg_segments(encoded)? {
+        if segment.marker == 0xe2
+            && let Some(payload) = encoded[segment.payload..segment.end].strip_prefix(ISO_GAIN_MAP)
+            && metadata.replace(payload).is_some()
+        {
+            return Err(invalid("duplicate ISO gain map metadata"));
+        }
+    }
+    let metadata = metadata.ok_or_else(|| invalid("missing ISO 21496-1 metadata"))?;
+    let mut total = 0;
+    for input in [data, encoded] {
+        let header = blanket_codec_jpeg::inspect(input).map_err(jpeg_error)?;
+        validate_frame_budget(&mut total, header.width, header.height).map_err(jpeg_error)?;
+    }
+    let primary = blanket_codec_jpeg::decode_jpeg(data).map_err(|err| err.into_pyerr(Some("JPEG")))?;
+    let image = blanket_codec_jpeg::decode_jpeg(encoded).map_err(|err| err.into_pyerr(Some("JPEG")))?;
+    Ok((primary, image, metadata.to_vec()))
+}
+
+pub(super) fn auxiliary_images(data: &[u8]) -> PyResult<Vec<AuxiliaryImage>> {
+    let mut total = 0;
+    let mut result = Vec::new();
+    for (kind, id, encoded) in pictures(data)? {
         let header = blanket_codec_jpeg::inspect(encoded).map_err(jpeg_error)?;
         validate_frame_budget(&mut total, header.width, header.height).map_err(jpeg_error)?;
         let image =

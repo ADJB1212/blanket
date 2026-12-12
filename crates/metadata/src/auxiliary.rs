@@ -10,33 +10,43 @@ use crate::tiff::{invalid, slice};
 pub fn _container_auxiliary(py: Python<'_>, data: &[u8], format: &str) -> PyResult<Vec<AuxiliaryImage>> {
     py.detach(|| match format {
         "JPEG" => crate::mpf::auxiliary_images(data),
-        "HEIF" | "AVIF" => auxiliary_images(data, format, linked_images(data)?).map_err(|err| err.into_pyerr(Some(format))),
+        "HEIF" | "AVIF" => auxiliary_images(data, format, linked_images(data)?.links).map_err(|err| err.into_pyerr(Some(format))),
         _ => Ok(Vec::new()),
     })
 }
 
-fn linked_images(mut data: &[u8]) -> PyResult<Vec<LinkedImage>> {
+#[derive(Default)]
+struct Items<'a> {
+    links: Vec<LinkedImage>,
+    maps: Vec<(u32, u32, u32)>,
+    locations: &'a [u8],
+    inline: &'a [u8],
+}
+
+fn linked_images(mut data: &[u8]) -> PyResult<Items<'_>> {
     while !data.is_empty() {
         let (kind, payload) = take_box(&mut data)?;
         if kind == b"meta" {
             return meta_links(slice(payload, 4, payload.len().saturating_sub(4))?);
         }
     }
-    Ok(Vec::new())
+    Ok(Items::default())
 }
 
-fn meta_links(mut data: &[u8]) -> PyResult<Vec<LinkedImage>> {
+fn meta_links(mut data: &[u8]) -> PyResult<Items<'_>> {
     let mut primary = None;
     let mut tone_maps = HashSet::new();
     let mut references = None;
-    let mut links = Vec::new();
+    let mut items = Items::default();
     while !data.is_empty() {
         let (kind, payload) = take_box(&mut data)?;
         match kind {
             b"pitm" => primary = Some(item_id(payload, 4, payload.first() == Some(&1))?),
             b"iinf" => read_tone_map_ids(payload, &mut tone_maps)?,
             b"iref" => references = Some(payload),
-            b"grpl" => read_stereo_pairs(payload, &mut links)?,
+            b"grpl" => read_stereo_pairs(payload, &mut items.links)?,
+            b"iloc" => items.locations = payload,
+            b"idat" => items.inline = payload,
             _ => {}
         }
     }
@@ -65,11 +75,84 @@ fn meta_links(mut data: &[u8]) -> PyResult<Vec<LinkedImage>> {
             let base = item_id(payload, width + 2, wide)?;
             let gain = item_id(payload, 2 * width + 2, wide)?;
             if base == primary || derived == primary {
-                links.push(("gain_map", gain, None));
+                items.links.push(("gain_map", gain, None));
+                items.maps.push((derived, base, gain));
             }
         }
     }
-    Ok(links)
+    Ok(items)
+}
+
+#[pyfunction]
+pub fn _gain_map(py: Python<'_>, data: &[u8], format: &str) -> PyResult<(blanket_core::Image, blanket_core::Image, Vec<u8>)> {
+    py.detach(|| {
+        if format == "JPEG" {
+            return crate::mpf::gain_map(data);
+        }
+        if !matches!(format, "HEIF" | "AVIF") {
+            return Err(invalid("expected a gain-map JPEG, HEIF or AVIF"));
+        }
+        let items = linked_images(data)?;
+        let &[(derived, base, gain)] = items.maps.as_slice() else {
+            return Err(invalid("expected one HEIF tone-map item"));
+        };
+        let payload = tone_map_data(data, items.locations, items.inline, derived)?;
+        let metadata = payload.strip_prefix(&[0]).ok_or_else(|| invalid("unsupported HEIF tone-map version"))?;
+        let (base, gain) = blanket_codec_heif::gain_map_images(data, format, base, gain).map_err(|err| err.into_pyerr(Some(format)))?;
+        Ok((base, gain, metadata.to_vec()))
+    })
+}
+
+fn number(input: &mut &[u8], bytes: usize) -> PyResult<usize> {
+    if bytes > 8 {
+        return Err(invalid("invalid HEIF item field width"));
+    }
+    let mut buf = [0; 8];
+    buf[8 - bytes..].copy_from_slice(slice(input, 0, bytes)?);
+    *input = &input[bytes..];
+    usize::try_from(u64::from_be_bytes(buf)).map_err(|_| invalid("HEIF item field overflow"))
+}
+
+fn tone_map_data(file: &[u8], mut locations: &[u8], inline: &[u8], id: u32) -> PyResult<Vec<u8>> {
+    let version = number(&mut locations, 4)? >> 24;
+    if version > 2 {
+        return Err(invalid("unsupported HEIF item location version"));
+    }
+    let sizes = number(&mut locations, 2)?;
+    let offset_size = sizes >> 12;
+    let length_size = (sizes >> 8) & 15;
+    let base_size = (sizes >> 4) & 15;
+    let index_size = if version == 0 { 0 } else { sizes & 15 };
+    let width = if version == 2 { 4 } else { 2 };
+    for _ in 0..number(&mut locations, width)? {
+        let item = number(&mut locations, width)?;
+        let method = if version == 0 { 0 } else { number(&mut locations, 2)? & 15 };
+        let reference = number(&mut locations, 2)?;
+        let base = number(&mut locations, base_size)?;
+        let count = number(&mut locations, 2)?;
+        if item != id as usize {
+            let skip = count * (index_size + offset_size + length_size);
+            locations = locations.get(skip..).ok_or_else(|| invalid("truncated HEIF item extents"))?;
+            continue;
+        }
+        let data = match (reference, method) {
+            (0, 0) => file,
+            (0, 1) => inline,
+            _ => return Err(invalid("unsupported HEIF tone-map location")),
+        };
+        let mut result = Vec::new();
+        for _ in 0..count {
+            number(&mut locations, index_size)?;
+            let start = base.checked_add(number(&mut locations, offset_size)?).ok_or_else(|| invalid("HEIF tone-map offset overflow"))?;
+            let length = number(&mut locations, length_size)?;
+            if length == 0 || length > 65535 - result.len() {
+                return Err(invalid("invalid HEIF tone-map payload length"));
+            }
+            result.extend_from_slice(slice(data, start, length)?);
+        }
+        return Ok(result);
+    }
+    Err(invalid("missing HEIF tone-map location"))
 }
 
 fn read_tone_map_ids(data: &[u8], ids: &mut HashSet<u32>) -> PyResult<()> {

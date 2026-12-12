@@ -544,9 +544,9 @@ with new processing semantics exposed explicitly.
 
 #### Gain Maps and Auxiliary Images
 
-- [ ] **Ultra HDR gain maps** — decode an ISO 21496-1 gain map plus its base
-      JPEG or HEIF into float HDR, and write a gain-map JPEG from an HDR source
-      using the existing tone-mapping operators as the SDR base
+- [x] **Ultra HDR gain maps** — `ImageHdr.open_ultra_hdr` reconstructs linear
+      float RGB from ISO 21496-1 JPEG and HEIF/AVIF gain maps.
+      `ImageHdr.save_ultra_hdr` writes a gain-map JPEG with a tone-mapped SDR base
 - [x] **Auxiliary image access** — open HEIF, AVIF, and JPEG MPF depth maps,
       gain maps, alpha planes, and stereo pairs as their own images, distinct
       from embedded preview blobs

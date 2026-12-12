@@ -9,11 +9,64 @@ import pytest
 from helpers import assert_raises, encode_image, float_samples, image_buffer
 from PIL import Image as PillowImage
 
-from blanket import Image, ImageHdr, PngImagePlugin
+from blanket import Image, ImageHdr, ImageMetadata, PngImagePlugin
 from blanket._exif import read_metadata
 from blanket._hdr import decode_chunk, encode_chunk
 
 MASTERING = (0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290, 1000.0, 0.0005)
+
+
+@pytest.mark.parametrize("operator", ["reinhard", "aces", "filmic"])
+def test_ultra_hdr_jpeg_legacy_and_float_roundtrip(operator):
+    colors = [(0.0, 0.0, 0.0), (0.125, 0.4, 0.8), (1.0, 2.5, 5.0), (10.0, 3.0, 0.25)]
+    row = b"".join(struct.pack("<3f", *color) * 16 for color in colors)
+    image = Image.frombytes("RGB;F", (64, 16), row * 16)
+    stream = BytesIO()
+    ImageHdr.save_ultra_hdr(image, stream, operator=operator, quality=100, gain_quality=100)
+    assert image.tobytes() == row * 16
+    assert not stream.closed
+    stream.seek(5)
+    result = ImageHdr.open_ultra_hdr(stream)
+    assert stream.tell() == 5
+    assert (result.mode, result.size, result.info["cicp"]) == ("RGB;F", image.size, (1, 8, 0, 1))
+    (gain,) = ImageMetadata.get_auxiliary_images(stream)
+    assert (gain.kind, gain.image.mode, gain.image.size) == ("gain_map", "RGB", image.size)
+    expected = ImageHdr.tone_map(image, operator)
+    assert ImageHdr.tone_map(result).mode == "RGB"
+    with PillowImage.open(stream) as legacy:
+        assert legacy.mode == "RGB"
+        for i, color in enumerate(colors):
+            point = (i * 16 + 8, 7)
+            assert legacy.getpixel(point) == pytest.approx(expected.getpixel(point), abs=3)
+            assert result.getpixel(point) == pytest.approx(color, rel=0.055, abs=0.01)
+
+
+def test_ultra_hdr_pq_and_float_grayscale(tmp_path):
+    path = tmp_path / "hdr.jpg"
+    image = Image.new("RGB", (16, 16), (192, 192, 192))
+    image.info["cicp"] = (9, 16, 0, 1)
+    ImageHdr.save_ultra_hdr(image, path)
+    pixel = ImageHdr.open_ultra_hdr(path).getpixel((0, 0))
+    assert isinstance(pixel, tuple) and min(pixel) > 4
+    ImageHdr.save_ultra_hdr(Image.new("F", (16, 16), 3.0), path, exposure=-1)
+    assert ImageHdr.open_ultra_hdr(path).getpixel((0, 0)) == pytest.approx((3.0,) * 3, abs=0.05)
+    for boost in [0, float("nan"), float("inf")]:
+        with pytest.raises(ValueError, match="display_boost"):
+            ImageHdr.open_ultra_hdr(path, display_boost=boost)
+
+
+def test_ultra_hdr_rejects_invalid_inputs_before_writing():
+    stream = BytesIO()
+    with pytest.raises(ValueError, match="alpha"):
+        ImageHdr.save_ultra_hdr(Image.new("RGBA", (4, 4)), stream)
+    source = Image.new("F", (4, 4))
+    with pytest.raises(ValueError):
+        ImageHdr.save_ultra_hdr(source, stream, quality=0)
+    with pytest.raises(ValueError):
+        ImageHdr.save_ultra_hdr(source, stream, gain_quality=101)
+    with pytest.raises(ValueError):
+        ImageHdr.save_ultra_hdr(source, stream, operator="unknown")
+    assert stream.getvalue() == b""
 
 
 def test_png_hdr_wire_rounding_and_density_limits() -> None:
@@ -46,8 +99,9 @@ def test_tone_map_preserves_color_key_as_alpha(mode, depth, output_depth):
     target = "LA" if mode == "L" and depth == output_depth == 8 else "RGBA"
     expected = ImageHdr.tone_map(source.convert(target), bit_depth=output_depth)
     assert result.tobytes() == expected.tobytes()
-    assert result.getpixel((0, 0))[-1] == 0
-    assert result.getpixel((1, 0))[-1] == (1 << output_depth) - 1
+    hidden, visible = result.getpixel((0, 0)), result.getpixel((1, 0))
+    assert isinstance(hidden, tuple) and hidden[-1] == 0
+    assert isinstance(visible, tuple) and visible[-1] == (1 << output_depth) - 1
     assert "transparency" not in result.info
     assert source.info["transparency"] == key
 

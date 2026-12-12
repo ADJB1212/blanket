@@ -82,6 +82,23 @@ fn color_mode(handle: &libheif_rs::ImageHandle) -> PixelMode {
 pub type AuxiliaryImage = (&'static str, u32, Option<u32>, Image);
 pub type LinkedImage = (&'static str, u32, Option<u32>);
 
+pub fn gain_map_images(data: &[u8], format: &str, base: u32, gain: u32) -> Result<(Image, Image), DecodeError> {
+    use libheif_rs::{ColorSpace, HeifContext};
+
+    let _library = &*HEIF_LIBRARY;
+    let mut context = HeifContext::read_from_bytes(data).map_err(DecodeError::with_source)?;
+    if deterministic() {
+        context.set_max_decoding_threads(0);
+    }
+    let base = context.image_handle(base).map_err(DecodeError::with_source)?;
+    let gain = context.image_handle(gain).map_err(DecodeError::with_source)?;
+    let mut total = 0;
+    validate_frame_budget(&mut total, base.width(), base.height())?;
+    validate_frame_budget(&mut total, gain.width(), gain.height())?;
+    let mode = if matches!(gain.preferred_decoding_colorspace(), Ok(ColorSpace::Monochrome)) { PixelMode::L } else { PixelMode::Rgb };
+    Ok((decode_item(&base, format, PixelMode::Rgb)?, decode_item(&gain, format, mode)?))
+}
+
 pub fn auxiliary_images(data: &[u8], format: &str, links: Vec<LinkedImage>) -> Result<Vec<AuxiliaryImage>, DecodeError> {
     use libheif_rs::{AuxiliaryImagesFilter, ColorSpace, HeifContext};
 

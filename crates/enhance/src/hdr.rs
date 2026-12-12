@@ -4,20 +4,24 @@ use std::simd::num::SimdFloat;
 use std::simd::{Select, Simd, StdFloat};
 
 use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
-use blanket_core::raster::{Image, PixelMode, alloc_pixels};
+use blanket_core::raster::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-fn color_map(values: [f64; 4], bt2020: bool, exposure: f64, operator: &str) -> [f64; 4] {
+fn linear_rgb(values: [f64; 4], bt2020: bool, exposure: f64) -> Simd<f64, 4> {
     let mut v = Simd::from_array(values);
     if bt2020 {
         v = Simd::splat(values[0]) * Simd::from_array([1.660491, -0.124550, -0.018151, 0.0])
             + Simd::splat(values[1]) * Simd::from_array([-0.587641, 1.132900, -0.100579, 0.0])
             + Simd::splat(values[2]) * Simd::from_array([-0.072850, -0.008350, 1.118730, 0.0]);
     }
+    (v * Simd::splat(exposure)).simd_max(Simd::splat(0.0))
+}
+
+fn color_map(values: [f64; 4], bt2020: bool, exposure: f64, operator: &str) -> [f64; 4] {
     let zero = Simd::splat(0.0);
     let one = Simd::splat(1.0);
-    v = (v * Simd::splat(exposure)).simd_max(zero);
+    let mut v = linear_rgb(values, bt2020, exposure);
     let finite = v.is_finite();
     v = v.simd_min(Simd::splat(1e20));
     let result = match operator {
@@ -35,11 +39,14 @@ fn color_map(values: [f64; 4], bt2020: bool, exposure: f64, operator: &str) -> [
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(hdr_linear, module)?)?;
+    module.add_function(wrap_pyfunction!(crate::gain_map::hdr_encode_gain, module)?)?;
+    module.add_function(wrap_pyfunction!(crate::gain_map::hdr_apply_gain, module)?)?;
     module.add_function(wrap_pyfunction!(hdr_tone_map, module)?)?;
     Ok(())
 }
 
-fn linearize(value: f64, transfer: &str, reference_white: f64) -> f64 {
+pub(crate) fn linearize(value: f64, transfer: &str, reference_white: f64) -> f64 {
     let value = if value.is_nan() { 0.0 } else { value.clamp(0.0, 1e30) };
     match transfer {
         "pq" => {
@@ -80,13 +87,24 @@ fn srgb(value: f64) -> f64 {
 }
 
 #[pyfunction]
+fn hdr_linear(py: Python<'_>, image: &Image, transfer: &str, primaries: &str, reference_white: f64, peak: f64) -> PyResult<Image> {
+    render(py, image, "", transfer, primaries, 0.0, reference_white, peak, 32)
+}
+
+#[pyfunction]
 fn hdr_tone_map(
     py: Python<'_>, image: &Image, operator: &str, transfer: &str, primaries: &str, exposure: f64, reference_white: f64, peak: f64, bit_depth: u8,
 ) -> PyResult<Image> {
-    if !matches!(operator, "reinhard" | "aces" | "filmic")
-        || !matches!(transfer, "linear" | "srgb" | "pq" | "hlg")
-        || !matches!(primaries, "srgb" | "bt2020")
-    {
+    if !matches!(operator, "reinhard" | "aces" | "filmic") || !matches!(bit_depth, 8 | 16) {
+        return Err(PyValueError::new_err("unsupported HDR operator or output depth"));
+    }
+    render(py, image, operator, transfer, primaries, exposure, reference_white, peak, bit_depth)
+}
+
+fn render(
+    py: Python<'_>, image: &Image, operator: &str, transfer: &str, primaries: &str, exposure: f64, reference_white: f64, peak: f64, bit_depth: u8,
+) -> PyResult<Image> {
+    if !matches!(transfer, "linear" | "srgb" | "pq" | "hlg") || !matches!(primaries, "srgb" | "bt2020") {
         return Err(PyValueError::new_err("unsupported HDR operator, transfer, or primaries"));
     }
     if !exposure.is_finite()
@@ -95,12 +113,13 @@ fn hdr_tone_map(
         || reference_white <= 0.0
         || !peak.is_finite()
         || peak <= 0.0
-        || !matches!(bit_depth, 8 | 16)
     {
         return Err(PyValueError::new_err("invalid HDR exposure, luminance, or output depth"));
     }
     let mode = match image.pixel_mode() {
         PixelMode::L | PixelMode::La | PixelMode::Rgb | PixelMode::Rgba => image.pixel_mode(),
+        PixelMode::RgbF => PixelMode::Rgb,
+        PixelMode::RgbaF => PixelMode::Rgba,
         PixelMode::F | PixelMode::I16 | PixelMode::I16L | PixelMode::I16B | PixelMode::I16N => PixelMode::L,
         _ => return Err(PyValueError::new_err("tone mapping requires L, LA, RGB, RGBA, F, or I;16 pixels")),
     };
@@ -110,15 +129,15 @@ fn hdr_tone_map(
     let source = image.raw_data()?;
     let channels = mode.channels();
     let input_bytes = image.raw_bytes_per_pixel();
-    let output_bytes = channels * usize::from(bit_depth / 8);
-    let mut output = alloc_pixels(source.len() / input_bytes * output_bytes)?;
-    let maximum = if image.pixel_mode() == PixelMode::F { 1.0 } else { ((1_u64 << image.bit_depth()) - 1) as f64 };
+    let output_bytes = if bit_depth == 32 { 12 } else { channels * usize::from(bit_depth / 8) };
+    let mut output = blanket_core::buffers::buffer(image.size(), output_bytes)?;
+    let maximum = if image.pixel_mode().is_float() { 1.0 } else { ((1_u64 << image.bit_depth()) - 1) as f64 };
     let exposure_scale = exposure.exp2();
     let colors = if matches!(mode, PixelMode::La | PixelMode::Rgba) { channels - 1 } else { channels };
     let gamma = 1.2 + 0.42 * (peak / 1000.0).log10();
     py.detach(|| {
         let table_size = 1_usize << image.bit_depth().min(16);
-        let table = if image.pixel_mode() != PixelMode::F && transfer != "linear" && source.len() / input_bytes * colors >= table_size * 2 {
+        let table = if !image.pixel_mode().is_float() && transfer != "linear" && source.len() / input_bytes * colors >= table_size * 2 {
             (0..table_size).map(|value| linearize(value as f64 / maximum, transfer, reference_white).min(1e30)).collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -141,7 +160,7 @@ fn hdr_tone_map(
                         continue;
                     }
                     *value = match image.pixel_mode() {
-                        PixelMode::F => f64::from(f32::from_le_bytes(data.try_into().unwrap())),
+                        mode if mode.is_float() => f64::from(f32::from_le_bytes(data[c * 4..c * 4 + 4].try_into().unwrap())),
                         mode if mode.is_big_endian() => f64::from(u16::from_be_bytes(data.try_into().unwrap())) / maximum,
                         _ if image.bit_depth() > 8 => f64::from(u16::from_le_bytes([data[c * 2], data[c * 2 + 1]])) / maximum,
                         _ => f64::from(data[c]) / maximum,
@@ -166,6 +185,13 @@ fn hdr_tone_map(
                         *value = (*value * factor * peak / reference_white).min(1e30);
                     }
                 }
+                if bit_depth == 32 {
+                    let rgb = if colors == 3 { linear_rgb(values, primaries == "bt2020", 1.0).to_array() } else { [values[0]; 4] };
+                    for (dst, value) in pixel.as_chunks_mut::<4>().0.iter_mut().zip(rgb) {
+                        dst.copy_from_slice(&(value as f32).to_le_bytes());
+                    }
+                    continue;
+                }
                 let mapped = if colors == 3 {
                     color_map(values, primaries == "bt2020", exposure_scale, operator)
                 } else {
@@ -189,7 +215,9 @@ fn hdr_tone_map(
             }
         });
     });
-    if bit_depth == 8 {
+    if bit_depth == 32 {
+        Image::from_color_float_bytes(image.width(), image.height(), PixelMode::RgbF, output)
+    } else if bit_depth == 8 {
         Image::from_pixels(image.width(), image.height(), mode, output, None)
     } else {
         Image::from_sample_bytes(image.width(), image.height(), mode, output, bit_depth, None)

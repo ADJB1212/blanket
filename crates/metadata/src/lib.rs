@@ -22,7 +22,7 @@ mod resolution;
 mod rewrite;
 mod sidecar;
 mod tiff;
-pub use auxiliary::_container_auxiliary;
+pub use auxiliary::{_container_auxiliary, _gain_map};
 pub use c2pa::{C2PAReport, inspect_c2pa};
 pub use capture::{_get_capture_time, _get_gps, _set_capture_time, _set_gps};
 pub use geometry::_get_geometry;

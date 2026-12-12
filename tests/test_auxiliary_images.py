@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from helpers import encode_image
 
-from blanket import Image, ImageMetadata
+from blanket import Image, ImageHdr, ImageMetadata
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -125,8 +125,9 @@ def test_avif_stereo_group() -> None:
     assert images[2].image.tobytes() == images[0].image.tobytes()
 
 
-def test_avif_tone_map_gain_item() -> None:
+def _tone_map_container(metadata: bytes | None = None) -> bytes:
     data = encode_image(Image.new("RGBA", (32, 32), (40, 60, 80, 100)), "AVIF", quality=100, effort=1)
+    metadata_offset = len(data) + 8
 
     def update(meta: bytes) -> bytes:
         result = meta[:4]
@@ -141,10 +142,66 @@ def test_avif_tone_map_gain_item() -> None:
                 content = content[:4] + struct.pack(">H", 3) + content[6:secondary] + hidden_entry + tone_map
             elif kind == b"iref":
                 content = content[:4] + _box(b"dimg", struct.pack(">4H", 3, 2, 1, 2))
+            elif kind == b"iloc" and metadata is not None:
+                assert content[:6] == b"\0\0\0\0\x44\0"
+                content = content[:6] + struct.pack(">H", 3) + content[8:] + struct.pack(">HHHII", 3, 0, 1, metadata_offset, len(metadata))
             result += _box(kind, content)
             pos += size
         return result
 
-    (result,) = ImageMetadata.get_auxiliary_images(BytesIO(_replace_meta(data, update)))
+    if metadata is not None:
+        data += _box(b"mdat", metadata)
+    return _replace_meta(data, update)
+
+
+def test_avif_tone_map_gain_item() -> None:
+    (result,) = ImageMetadata.get_auxiliary_images(BytesIO(_tone_map_container()))
     assert (result.kind, result.item_id, result.image.size, result.image.bit_depth) == ("gain_map", 2, (32, 32), 8)
     assert result.image.getpixel((0, 0)) == 100
+
+
+def _iso_gain(channels: list[tuple[int, int, int, int, int]]) -> bytes:
+    flags = 0x40 if len(channels) == 1 else 0xC0
+    data = struct.pack(">HHBIIII", 0, 0, flags, 0, 1, 2, 1)
+    return data + b"".join(struct.pack(">iI", value, 64) for channel in channels for value in channel)
+
+
+def test_ldr_avif_gain_reconstruction() -> None:
+    data = _tone_map_container(b"\0" + _iso_gain([(0, 128, 64, 0, 0)]))
+    result = ImageHdr.open_ultra_hdr(BytesIO(data))
+    assert result.mode == "RGB;F"
+    base = Image.open(BytesIO(data)).getpixel((0, 0))
+    assert isinstance(base, tuple)
+    expected = [((v / 255 + 0.055) / 1.055) ** 2.4 * 2 ** (2 * 100 / 255) for v in base[:3]]
+    assert result.getpixel((0, 0)) == pytest.approx(expected, abs=1e-5)
+
+
+def _gain_jpeg(metadata: bytes) -> bytes:
+    base = encode_image(Image.new("RGB", (8, 4), (128, 128, 128)), "JPEG", quality=100)
+    gain = encode_image(Image.frombytes("L", (2, 1), bytes((0, 255))), "JPEG", quality=100)
+    gain = gain[:2] + _segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0" + metadata) + gain[2:]
+    return _attach_mpf(base, [(0, gain)], "<")
+
+
+@pytest.mark.parametrize("boost", [1, 2, 4, 8, None])
+def test_iso_gain_per_channel_gamma_offsets_and_interpolation(boost):
+    metadata = _iso_gain([(-64, 64, 64, 1, 1), (0, 128, 128, 0, 0), (0, 64, 32, 2, 2)])
+    data = _gain_jpeg(metadata)
+    result = ImageHdr.open_ultra_hdr(BytesIO(data), display_boost=boost)
+    assert result.size == (8, 4)
+    linear = ((128 / 255 + 0.055) / 1.055) ** 2.4
+    weight = {1: 0, 2: 0.5}.get(boost, 1)
+    for x in range(8):
+        t = min(1, max(0, (x + 0.5) / 4 - 0.5))
+        stops = (-1 + 2 * t, 2 * t**0.5, t**2)
+        expected = [(linear + offset) * 2 ** (gain * weight) - offset for gain, offset in zip(stops, [1 / 64, 0, 2 / 64], strict=True)]
+        assert result.getpixel((x, 1)) == pytest.approx(expected, abs=1e-5)
+
+
+def test_invalid_gain_map_metadata():
+    valid = _iso_gain([(0, 64, 64, 0, 0)])
+    for data in [b"", valid[:-1], b"\0\1" + valid[2:], valid[:-4] + bytes(4), _iso_gain([(0, 64, 0, 0, 0)]), _iso_gain([(64, 0, 64, 0, 0)])]:
+        with pytest.raises(ValueError):
+            ImageHdr.open_ultra_hdr(BytesIO(_gain_jpeg(data)))
+    with pytest.raises(ValueError, match="gain map"):
+        ImageHdr.open_ultra_hdr(BytesIO(encode_image(Image.new("RGB", (2, 2)), "JPEG")))

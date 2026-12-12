@@ -9,6 +9,7 @@ license = { workspace = true }
 publish = false
 
 [dependencies]
+blanket-core.workspace = true
 blanket-codec-common.workspace = true
 blanket-codec-png.workspace = true
 blanket-codec-heif.workspace = true
@@ -23,7 +24,6 @@ roxmltree.workspace = true
 
 [dev-dependencies]
 blanket-codecs.workspace = true
-blanket-core.workspace = true
 
 [lib]
 doctest = false

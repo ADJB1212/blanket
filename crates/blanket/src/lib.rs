@@ -45,6 +45,7 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_rewrite_metadata, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_container_previews, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_container_auxiliary, module)?)?;
+    module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_gain_map, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_resolve_resolution, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_get_gps, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_set_gps, module)?)?;
