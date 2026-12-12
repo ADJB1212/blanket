@@ -14,7 +14,7 @@ from blanket.Compressor import LosslessImageCompressor, LossyImageCompressor
 
 
 @pytest.mark.parametrize("seekable", [False, True])
-def test_stream_reads_preserve_binary_data_and_avoid_seekable_copy(seekable):
+def test_stream_reads_preserve_binary_data_without_copying(seekable):
     from blanket._io import read_bytes
 
     class Stream(BytesIO):
@@ -28,8 +28,7 @@ def test_stream_reads_preserve_binary_data_and_avoid_seekable_copy(seekable):
     data = read_bytes(stream)
     assert data == payload
     assert stream.tell() == len(payload)
-    if seekable:
-        assert data is payload
+    assert data is payload
 
 
 if TYPE_CHECKING:

@@ -36,40 +36,15 @@ def read_bytes(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryI
 
 
 def _read_stream(stream: BinaryIO) -> bytes:
-    """Read binary stream contents, including streams without sized reads."""
-    try:
+    """Read once so nonseekable streams need no prefix reconstruction."""
+    with contextlib.suppress(AttributeError, OSError):
         stream.seek(0)
-    except (AttributeError, OSError):
-        rewind = False
-    else:
-        rewind = True
-    try:
-        head = stream.read(16)
-    except TypeError:
-        data = stream.read()
-        if not isinstance(data, bytes):
-            raise ValueError("binary data must be used to open an image") from None
-        return data
-    if not isinstance(head, bytes):
+    data = stream.read()
+    if not isinstance(data, bytes):
         raise ValueError("binary data must be used to open an image")
-    if rewind:
-        try:
-            stream.seek(0)
-        except (AttributeError, OSError):
-            pass
-        else:
-            data = stream.read()
-            if not isinstance(data, bytes):
-                raise ValueError("binary data must be used to open an image")
-            if head.startswith(b"\xff\xff") and data[128:132] != b"DICM":
-                raise UnidentifiedImageError("cannot identify image file")
-            return data
-    rest = stream.read()
-    if not isinstance(rest, bytes):
-        raise ValueError("binary data must be used to open an image")
-    if head.startswith(b"\xff\xff") and rest[112:116] != b"DICM":
+    if data.startswith(b"\xff\xff") and data[128:132] != b"DICM":
         raise UnidentifiedImageError("cannot identify image file")
-    return head + rest
+    return data
 
 
 def write_bytes(fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | Writable, data: bytes) -> None:
