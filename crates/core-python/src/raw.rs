@@ -8,26 +8,51 @@ use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+fn decode_hex(data: &[u8]) -> PyResult<Vec<u8>> {
+    use std::simd::Select;
+    use std::simd::cmp::SimdPartialOrd;
+
+    let mut data = data.trim_ascii();
+    let mut output = blanket_core::buffers::reserved(data.len() / 2)?;
+    while let Some(block) = data.first_chunk::<32>() {
+        let ascii = Simd::from_array(*block);
+        let digits = ascii - Simd::splat(b'0');
+        let letters = (ascii | Simd::splat(0x20)) - Simd::splat(b'a');
+        let decimal = digits.simd_le(Simd::splat(9));
+        if !(decimal | letters.simd_le(Simd::splat(5))).all() {
+            break;
+        }
+        let nibbles = decimal.select(digits, letters + Simd::splat(10)).to_array();
+        let (high, low) = Bytes::from_slice(&nibbles).deinterleave(Bytes::from_slice(&nibbles[16..]));
+        output.extend_from_slice(&((high << 4) | low).to_array());
+        data = &data[32..];
+    }
+    // Whitespace may split a byte between its two hex digits.
+    let mut high = None;
+    for &byte in data.iter().filter(|byte| !byte.is_ascii_whitespace()) {
+        let value = (byte as char).to_digit(16).ok_or_else(|| PyValueError::new_err("invalid hex image data"))? as u8;
+        if let Some(first) = high.take() {
+            output.push(first * 16 + value);
+        } else {
+            high = Some(value);
+        }
+    }
+    if high.is_some() {
+        return Err(PyValueError::new_err("not enough image data"));
+    }
+    if output.len() < output.capacity() / 2 {
+        output.shrink_to_fit();
+    }
+    Ok(output)
+}
+
 pub(crate) fn decode<'a>(data: &'a [u8], decoder: &str) -> PyResult<Cow<'a, [u8]>> {
     if decoder == "raw" {
         return Ok(Cow::Borrowed(data));
     }
     let mut output = Vec::new();
     match decoder {
-        "hex" => {
-            let mut high = None;
-            for &byte in data.iter().filter(|byte| !byte.is_ascii_whitespace()) {
-                let value = (byte as char).to_digit(16).ok_or_else(|| PyValueError::new_err("invalid hex image data"))? as u8;
-                if let Some(first) = high.take() {
-                    output.push(first * 16 + value);
-                } else {
-                    high = Some(value);
-                }
-            }
-            if high.is_some() {
-                return Err(PyValueError::new_err("not enough image data"));
-            }
-        }
+        "hex" => return decode_hex(data).map(Cow::Owned),
         "packbits" => {
             let mut position = 0;
             while position < data.len() {
@@ -709,6 +734,21 @@ impl RawKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_blocks_preserve_unaligned_input_case_and_tails() {
+        for prefix in 0..16 {
+            for length in 0..=65 {
+                let pixels: Vec<_> = (0..length).map(|i| (i * 79) as u8).collect();
+                let mut text = "!".repeat(prefix);
+                for &pixel in &pixels {
+                    text.push_str(&format!("{:X}{:x}", pixel >> 4, pixel & 15));
+                }
+                text.push('!');
+                assert_eq!(decode_hex(&text.as_bytes()[prefix..text.len() - 1]).unwrap(), pixels);
+            }
+        }
+    }
 
     #[test]
     fn padded_unaligned_bgr_rows_ignore_guards_and_final_padding() {

@@ -175,6 +175,18 @@ def test_raw_byte_decoders(decoder: str, data: bytes) -> None:
     assert actual.tobytes() == expected.tobytes()
 
 
+@pytest.mark.parametrize("position", [0, 1, 31, 32, 33, 63, 64])
+def test_hex_whitespace_and_invalid_digits(position):
+    pixels = bytes(range(48))
+    raw = pixels.hex().encode()
+    prefix, suffix = raw[:position], raw[position:]
+    assert Image.frombytes("L", (48, 1), prefix + b" \n\t" + suffix, "hex").tobytes() == pixels
+    with pytest.raises(ValueError, match="invalid hex"):
+        Image.frombytes("L", (48, 1), prefix + b"G" + suffix, "hex")
+    with pytest.raises(ValueError, match="not enough image data"):
+        Image.frombytes("L", (48, 1), prefix + suffix[1:], "hex")
+
+
 @pytest.mark.parametrize("decoder,data", [("hex", b"010203"), ("packbits", bytes([2, 1, 2, 3]))])
 def test_layered_raw_decoders_reject_truncated_planes(decoder: str, data: bytes) -> None:
     image = Image.new("P", (9, 1))
