@@ -152,12 +152,7 @@ impl Image {
                 return Err(PyValueError::new_err("band index out of range"));
             }
             let data = self.raw_data()?;
-            let pixels = py.detach(|| {
-                data.chunks_exact(self.raw_bytes_per_pixel())
-                    .map(|p| <[u8; 4]>::try_from(&p[channel * 4..channel * 4 + 4]).unwrap())
-                    .collect::<Vec<_>>()
-                    .into_flattened()
-            });
+            let pixels = py.detach(|| super::pixels::float_channel(data, self.mode.channels(), channel));
             return Self::from_float_bytes(self.width, self.height, pixels);
         }
         if self.mode.is_wide_scalar() {

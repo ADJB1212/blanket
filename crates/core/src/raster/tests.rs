@@ -4,6 +4,23 @@ use super::packing::lab_raw_bytes_mut;
 use super::queries::{extrema, sample_extrema};
 
 #[test]
+fn float_channels_preserve_unaligned_words_and_tails() {
+    for channels in [3, 4] {
+        for count in [0, 1, 15, 16, 17, 31, 32, 33, 257] {
+            let words = [0x8000_0000_u32, 0x7fc0_0042, 0xff80_0000, 0x7f80_0000, 1];
+            let mut data = vec![91];
+            data.extend(words.into_iter().cycle().take(count * channels).flat_map(u32::to_le_bytes));
+            data.push(92);
+            let input = &data[1..data.len() - 1];
+            for channel in 0..channels {
+                let expected: Vec<_> = words.into_iter().cycle().skip(channel).step_by(channels).take(count).flat_map(u32::to_le_bytes).collect();
+                assert_eq!(super::pixels::float_channel(input, channels, channel), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn float_ranges_keep_raster_order_across_chunks() {
     use crate::parallel::CHUNK_PIXELS;
 

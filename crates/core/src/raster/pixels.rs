@@ -145,6 +145,19 @@ pub(super) fn put_pixels<const C: usize>(pixels: &mut [u8], data: &Bound<'_, PyA
     Ok(())
 }
 
+pub(super) fn float_channel(data: &[u8], channels: usize, channel: usize) -> Vec<u8> {
+    fn extract<const C: usize>(data: &[u8], channel: usize) -> Vec<u8> {
+        assert!(channel < C);
+        let words = data.as_chunks::<4>().0;
+        words.as_chunks::<C>().0.iter().map(|pixel| pixel[channel]).collect::<Vec<_>>().into_flattened()
+    }
+    match channels {
+        3 => extract::<3>(data, channel),
+        4 => extract::<4>(data, channel),
+        _ => unreachable!(),
+    }
+}
+
 pub(super) fn float_value(bytes: &[u8]) -> f32 {
     f32::from_le_bytes(bytes.try_into().unwrap())
 }
