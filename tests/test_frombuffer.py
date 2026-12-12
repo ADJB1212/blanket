@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import operator
 import tracemalloc
 import weakref
 
@@ -50,6 +51,31 @@ def test_packed_export_skips_native_snapshot(monkeypatch, mode, padding, orienta
     data[1] = 99
     assert before == original
     assert image.tobytes() == expected()
+
+
+def test_repeated_inputs_share_one_snapshot_per_operation(monkeypatch):
+    from blanket._buffer import BufferMap
+
+    data = bytearray(range(24))
+    image = Image.frombuffer("RGBA", (3, 2), data)
+    gray = Image.frombuffer("L", (3, 2), data)
+    other = Image.frombuffer("L", (3, 2), memoryview(data)[6:])
+    snapshot = BufferMap.snapshot
+    calls = []
+
+    def record(mapping, palette):
+        calls.append(mapping.mode)
+        return snapshot(mapping, palette)
+
+    monkeypatch.setattr(BufferMap, "snapshot", record)
+    assert Image.merge("RGBA", (gray, other, gray, other)).getpixel((0, 0)) == (0, 6, 0, 6)
+    assert calls == ["L", "L"]
+    data[0] = 99
+    assert Image.blend(image, image, 0.5).getpixel((0, 0)) == (99, 1, 2, 3)
+    assert operator.eq(image, image)
+    for linear in (False, True):
+        Image.alpha_composite(image, image, linear_light=linear)
+    assert calls[2:] == ["RGBA"] * 4
 
 
 def test_binary_operation_reuses_same_mapping(monkeypatch):

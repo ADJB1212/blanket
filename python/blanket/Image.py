@@ -3930,7 +3930,16 @@ class Image:
         """
         if not isinstance(other, Image) or type(self) is not type(other):
             return False
-        return self.mode == other.mode and self.size == other.size and self.bit_depth == other.bit_depth and self.info == other.info and self.getpalette() == other.getpalette() and self._native.pixels_equal(other._native)
+        if not (self.mode == other.mode and self.size == other.size and self.bit_depth == other.bit_depth and self.info == other.info and self.getpalette() == other.getpalette()):
+            return False
+        first, second = _native_pair(self, other)
+        return first.pixels_equal(second)
+
+
+def _native_pair(left: Image, right: Image) -> tuple[_Image, _Image]:
+    """Read a repeated mapped operand only once per operation."""
+    first = left._native
+    return first, first if left is right else right._native
 
 
 def linear_gradient(mode: str) -> Image:
@@ -4085,7 +4094,11 @@ def merge(mode: str, bands: Sequence[Image]) -> Image:
         return bands[0].copy()
     if any(band.mode != "L" for band in bands):
         raise ValueError("mode mismatch")
-    return Image(filter_merge(mode, [band._native for band in bands]))
+    snapshots: dict[int, _Image] = {}
+    for band in bands:
+        if id(band) not in snapshots:
+            snapshots[id(band)] = band._native
+    return Image(filter_merge(mode, [snapshots[id(band)] for band in bands]))
 
 
 def blend(im1: Image, im2: Image, alpha: float) -> Image:
@@ -4126,10 +4139,12 @@ def blend(im1: Image, im2: Image, alpha: float) -> Image:
         if alpha in (0, 1):
             result = (im1 if alpha == 0 else im2).copy()
         else:
-            first, second = im1.convert("RGBA"), im2.convert("RGBA")
+            first = im1.convert("RGBA")
+            second = first if im1 is im2 else im2.convert("RGBA")
             result = Image(enhance_blend(first._native, second._native, alpha)).convert("PA")
     else:
-        result = Image(enhance_blend(im1._native, im2._native, alpha))
+        first_native, second_native = _native_pair(im1, im2)
+        result = Image(enhance_blend(first_native, second_native, alpha))
     result._info = im1._metadata_info()
     return result
 
@@ -4205,10 +4220,12 @@ def alpha_composite(im1: Image, im2: Image, *, linear_light: bool = False, trans
     """
     if transfer not in ("srgb", "linear"):
         raise ValueError("transfer must be 'srgb' or 'linear'")
-    if linear_light or im1.mode == "RGBA;F" or blend_mode != "normal":
-        result = Image(ops_color_composite(im1._native, im2._native, linear_light and transfer == "srgb", blend_mode))
+    extended = linear_light or im1.mode == "RGBA;F" or blend_mode != "normal"
+    first, second = _native_pair(im1, im2)
+    if extended:
+        result = Image(ops_color_composite(first, second, linear_light and transfer == "srgb", blend_mode))
     else:
-        result = Image(image_alpha_composite(im1._native, im2._native))
+        result = Image(image_alpha_composite(first, second))
     result.info.update(im1._metadata_info())
     return result
 
