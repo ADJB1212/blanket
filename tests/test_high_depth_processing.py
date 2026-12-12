@@ -31,6 +31,17 @@ def samples(image):
     return list(struct.unpack(f"{'>' if image.mode == 'I;16B' else '<'}{len(raw) // 2}H", raw))
 
 
+@pytest.mark.parametrize("mode, depth", FORMATS)
+def test_brightness_black_preserves_only_alpha(mode, depth):
+    image = make_image(mode, depth, size=(17, 1))
+    raw = image.tobytes()
+    expected = bytearray(len(raw))
+    if mode == "RGBA":
+        expected[6::8] = raw[6::8]
+        expected[7::8] = raw[7::8]
+    assert ImageEnhance.Brightness(image).degenerate.tobytes() == expected
+
+
 @pytest.mark.parametrize("depth", [10, 12, 16])
 @pytest.mark.parametrize("resample", [Image.Resampling.BOX, Image.Resampling.BICUBIC])
 def test_rgba_resize_box_at_native_size_preserves_wide_samples(depth, resample):
