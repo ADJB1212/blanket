@@ -103,8 +103,12 @@ pub fn yuv_to_rgb_image(frame: &YuvFrame<'_>) -> PyResult<Image> {
     let subsampled = matches!(frame.chroma, ChromaFormat::Yuv420 | ChromaFormat::Yuv422);
     if frame.bit_depth == 8 {
         let coeffs = CoeffsI32::new(frame.matrix, frame.full_range);
-        let convert = if subsampled { convert_8::<true> } else { convert_8::<false> };
-        process_rows(frame, output, sample_bytes, |rows, dst| convert(coeffs, identity, rows, dst));
+        if frame.chroma == ChromaFormat::Yuv420 {
+            process_420(frame, output, coeffs);
+        } else {
+            let convert = if subsampled { convert_8::<true> } else { convert_8::<false> };
+            process_rows(frame, output, sample_bytes, |rows, dst| convert(coeffs, identity, rows, dst));
+        }
     } else {
         let coeffs = CoeffsI64::new(frame.matrix, frame.full_range, frame.bit_depth);
         let convert = if subsampled { convert_wide::<true> } else { convert_wide::<false> };
@@ -232,8 +236,9 @@ impl CoeffsI64 {
     }
 }
 
+const ROWS_PER_BAND: usize = 16;
+
 fn process_rows(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], sample_bytes: usize, convert: impl Fn([&[u8]; 3], &mut [MaybeUninit<u8>]) + Sync) {
-    const ROWS_PER_BAND: usize = 16;
     let width = frame.width as usize;
     let row_bytes = width * 3 * sample_bytes;
     let chroma_width = match frame.chroma {
@@ -260,6 +265,71 @@ type Lanes = Simd<i32, 16>;
 #[inline(always)]
 fn duplicate<T: std::simd::SimdElement>(values: Simd<T, 8>) -> Simd<T, 16> {
     simd_swizzle!(values, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7])
+}
+
+fn process_420(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], coeffs: CoeffsI32) {
+    let width = frame.width as usize;
+    let row_bytes = width * 3;
+    let convert = if frame.full_range { convert_420_pair::<true> } else { convert_420_pair::<false> };
+    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
+        for (index, pair) in dst.chunks_mut(row_bytes * 2).enumerate() {
+            let y = band * ROWS_PER_BAND + index * 2;
+            let luma = |row: usize| &frame.planes[0][row * frame.strides[0]..][..width];
+            let [cb, cr] = [1, 2].map(|p| &frame.planes[p][y / 2 * frame.strides[p]..][..width.div_ceil(2)]);
+            let (top, bottom) = pair.split_at_mut(row_bytes);
+            if bottom.is_empty() {
+                convert_8::<true>(coeffs, false, [luma(y), cb, cr], top);
+            } else {
+                convert(coeffs, [luma(y), luma(y + 1)], cb, cr, [top, bottom]);
+            }
+        }
+    });
+}
+
+#[inline(always)]
+fn store_rgb(out: &mut [MaybeUninit<u8>; 48], rgb: [Simd<u8, 16>; 3]) {
+    for (dst, samples) in out.as_chunks_mut::<16>().0.iter_mut().zip(interleave_rgb(rgb)) {
+        dst.write_copy_of_slice(&samples.to_array());
+    }
+}
+
+fn convert_420_pair<const FULL: bool>(c: CoeffsI32, [y0, y1]: [&[u8]; 2], cb: &[u8], cr: &[u8], [top, bottom]: [&mut [MaybeUninit<u8>]; 2]) {
+    let (top, tail0) = top.as_chunks_mut::<48>();
+    let (bottom, tail1) = bottom.as_chunks_mut::<48>();
+    let done = top.len() * 16;
+    for (i, (a, b)) in top.iter_mut().zip(bottom).enumerate() {
+        let x = i * 16;
+        let center = |p: &[u8]| Simd::<u8, 8>::from_slice(&p[x / 2..]).cast::<i32>() - Simd::splat(c.c_offset);
+        let (u, v) = (center(cb), center(cr));
+        let offsets = [Simd::splat(c.cr_r) * v, Simd::splat(c.cb_g) * u + Simd::splat(c.cr_g) * v, Simd::splat(c.cb_b) * u];
+        // Full-range luma is integral, so round each shared chroma term just once.
+        if FULL {
+            let delta = offsets.map(|d| duplicate(((d + Simd::splat(CoeffsI32::HALF)) >> CoeffsI32::SHIFT as i32).cast::<i16>()));
+            for (row, out) in [(y0, a), (y1, b)] {
+                let y = Simd::<u8, 16>::from_slice(&row[x..]).cast::<i16>();
+                store_rgb(out, delta.map(|d| (y + d).simd_clamp(Simd::splat(0), Simd::splat(255)).cast()));
+            }
+        } else {
+            let delta = offsets.map(duplicate);
+            for (row, out) in [(y0, a), (y1, b)] {
+                let y = Simd::<u8, 16>::from_slice(&row[x..]).cast::<i32>();
+                let yy = y * Lanes::splat(c.cy) + Lanes::splat(CoeffsI32::HALF - c.cy * c.y_offset);
+                store_rgb(
+                    out,
+                    delta.map(|d| {
+                        let value = ((yy + d) >> CoeffsI32::SHIFT as i32).cast::<i16>();
+                        value.simd_clamp(Simd::splat(0), Simd::splat(255)).cast()
+                    }),
+                );
+            }
+        }
+    }
+    for (row, tail) in [(y0, tail0), (y1, tail1)] {
+        for (i, out) in tail.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let x = done + i;
+            out.write_copy_of_slice(&c.rgb(row[x].into(), cb[x / 2].into(), cr[x / 2].into()));
+        }
+    }
 }
 
 fn convert_8<const SUBSAMPLED: bool>(coeffs: CoeffsI32, identity: bool, [y, cb, cr]: [&[u8]; 3], dst: &mut [MaybeUninit<u8>]) {
@@ -290,9 +360,7 @@ fn convert_8<const SUBSAMPLED: bool>(coeffs: CoeffsI32, identity: bool, [y, cb, 
                 ]
             }
         };
-        for (dst, samples) in out.as_chunks_mut::<16>().0.iter_mut().zip(interleave_rgb(rgb)) {
-            dst.write_copy_of_slice(&samples.to_array());
-        }
+        store_rgb(out, rgb);
     }
     let single = |v| ((coeffs.cy * (i32::from(v) - coeffs.y_offset) + CoeffsI32::HALF) >> CoeffsI32::SHIFT).clamp(0, 255) as u8;
     for (x, (&y, out)) in y[done..].iter().zip(tail.as_chunks_mut::<3>().0).enumerate() {
@@ -415,11 +483,13 @@ mod tests {
                 for (chroma, matrix) in [
                     (ChromaFormat::Mono, ColorMatrix::Bt601),
                     (ChromaFormat::Yuv420, ColorMatrix::Bt709),
+                    (ChromaFormat::Yuv420, ColorMatrix::Bt601),
+                    (ChromaFormat::Yuv420, ColorMatrix::Bt2020),
                     (ChromaFormat::Yuv422, ColorMatrix::Bt2020),
                     (ChromaFormat::Yuv444, ColorMatrix::Bt601),
                     (ChromaFormat::Yuv444, ColorMatrix::Identity),
                 ] {
-                    let height = 5_usize;
+                    let height = if depth == 8 && chroma == ChromaFormat::Yuv420 { 19 } else { 5_usize };
                     let sx = if matches!(chroma, ChromaFormat::Yuv420 | ChromaFormat::Yuv422) { 2 } else { 1 };
                     let sy = if chroma == ChromaFormat::Yuv420 { 2 } else { 1 };
                     let sizes = [(width, height), (width.div_ceil(sx), height.div_ceil(sy)), (width.div_ceil(sx), height.div_ceil(sy))];

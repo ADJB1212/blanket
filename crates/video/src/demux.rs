@@ -545,6 +545,7 @@ mod tests {
 
     #[test]
     fn length_prefixed_nal_iterator_validates_boundaries() {
+        Python::initialize();
         let data = [0, 0, 0, 2, 0xaa, 0xbb, 0, 0, 0, 1, 0xcc];
         let nals: Vec<&[u8]> = iter_length_prefixed_nals(&data, 4).collect::<PyResult<Vec<_>>>().unwrap();
         assert_eq!(nals, vec![&[0xaa, 0xbb][..], &[0xcc][..]]);

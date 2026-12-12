@@ -527,26 +527,24 @@ fn bt601_y_u8_16(r: Simd<u8, 16>, g: Simd<u8, 16>, b: Simd<u8, 16>) -> Simd<u8, 
 fn bt601_chroma_pair_u8_16(
     tr: Simd<u8, 16>, tg: Simd<u8, 16>, tb: Simd<u8, 16>, br: Simd<u8, 16>, bg: Simd<u8, 16>, bb: Simd<u8, 16>,
 ) -> ([u8; 8], [u8; 8]) {
-    let sum_2x2 = |t: Simd<u8, 16>, b: Simd<u8, 16>| -> Simd<i32, 8> {
-        let te = simd_swizzle!(t, [0, 2, 4, 6, 8, 10, 12, 14]).cast::<u16>();
-        let to = simd_swizzle!(t, [1, 3, 5, 7, 9, 11, 13, 15]).cast::<u16>();
-        let be = simd_swizzle!(b, [0, 2, 4, 6, 8, 10, 12, 14]).cast::<u16>();
-        let bo = simd_swizzle!(b, [1, 3, 5, 7, 9, 11, 13, 15]).cast::<u16>();
-        (te + to + be + bo).cast::<i32>()
+    let sum_2x2 = |t: Simd<u8, 16>, b: Simd<u8, 16>| -> Simd<i16, 8> {
+        let te = simd_swizzle!(t, [0, 2, 4, 6, 8, 10, 12, 14]).cast::<i16>();
+        let to = simd_swizzle!(t, [1, 3, 5, 7, 9, 11, 13, 15]).cast::<i16>();
+        let be = simd_swizzle!(b, [0, 2, 4, 6, 8, 10, 12, 14]).cast::<i16>();
+        let bo = simd_swizzle!(b, [1, 3, 5, 7, 9, 11, 13, 15]).cast::<i16>();
+        te + to + be + bo
     };
     let r_sum = sum_2x2(tr, br);
     let g_sum = sum_2x2(tg, bg);
     let b_sum = sum_2x2(tb, bb);
-    let cb = (Simd::splat(128)
-        + ((r_sum * Simd::splat(-22) + g_sum * Simd::splat(-42) + (b_sum << Simd::splat(6)) + Simd::splat(256)) >> Simd::splat(9)))
-    .simd_clamp(Simd::splat(0), Simd::splat(255))
-    .cast::<u8>()
-    .to_array();
-    let cr = (Simd::splat(128)
-        + (((r_sum << Simd::splat(6)) + g_sum * Simd::splat(-54) + b_sum * Simd::splat(-10) + Simd::splat(256)) >> Simd::splat(9)))
-    .simd_clamp(Simd::splat(0), Simd::splat(255))
-    .cast::<u8>()
-    .to_array();
+    // Halving the weights bounds the sum at +/-32640. Saturating the bias
+    // clips the positive endpoint (32768) to chroma 255 instead of 256.
+    let chroma = |sum: Simd<i16, 8>| {
+        let rounded = sum.saturating_add(Simd::splat(128)) >> 8;
+        (rounded + Simd::splat(128)).cast::<u8>().to_array()
+    };
+    let cb = chroma((b_sum << 5) - r_sum * Simd::splat(11) - g_sum * Simd::splat(21));
+    let cr = chroma((r_sum << 5) - g_sum * Simd::splat(27) - b_sum * Simd::splat(5));
     (cb, cr)
 }
 
@@ -884,6 +882,36 @@ mod tests {
             assert_eq!(ay, ey.as_slice(), "y mismatch at {width}x{height}");
             assert_eq!(acb, ecb.as_slice(), "cb mismatch at {width}x{height}");
             assert_eq!(acr, ecr.as_slice(), "cr mismatch at {width}x{height}");
+        }
+    }
+
+    #[test]
+    fn rgb8_chroma_matches_scalar_at_saturation_and_vector_boundaries() {
+        for width in [14, 16, 18, 32, 34] {
+            let mut src = vec![0; 1 + width * 6];
+            let mut y = vec![0; width * 2];
+            let mut cb = vec![99; width / 2 + 2];
+            let mut cr = cb.clone();
+            for color in [Some([255, 0, 0]), Some([0, 0, 255]), Some([0, 255, 255]), Some([255, 255, 0]), None] {
+                for (i, px) in src[1..].as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    px.copy_from_slice(&color.unwrap_or([(i * 3) as u8, (i * 71) as u8, (i * 137) as u8]));
+                }
+                let end = width / 2 + 1;
+                pack_rgb8::<3, _>(&src[1..], width, &mut y, &mut cb[1..end], &mut cr[1..end]);
+                assert_eq!([cb[0], cb[end], cr[0], cr[end]], [99; 4]);
+                for x in 0..width / 2 {
+                    let mut u = 0;
+                    let mut v = 0;
+                    for i in [0, 1, width, width + 1] {
+                        let offset = 1 + (2 * x + i) * 3;
+                        let [r, g, b] = src[offset..].first_chunk::<3>().unwrap().map(i32::from);
+                        u += -22 * r - 42 * g + 64 * b;
+                        v += 64 * r - 54 * g - 10 * b;
+                    }
+                    let expected = [u, v].map(|sum| (128 + ((sum + 256) >> 9)).clamp(0, 255) as u8);
+                    assert_eq!([cb[x + 1], cr[x + 1]], expected);
+                }
+            }
         }
     }
 
