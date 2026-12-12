@@ -3646,7 +3646,12 @@ class Image:
             from PIL import Image as PillowImage
         except ImportError as error:
             raise ImportError("Pillow is required for to_pillow(); install pyblanket[test] or Pillow") from error
-        result = PillowImage.frombytes(self.mode, self.size, self.tobytes())
+        mode, size = self.mode, self.size
+        if type(self) is Image and mode not in ("1", "LAB") and "tobytes" not in vars(self):
+            with image_buffer_view(self._native) as pixels:
+                result = PillowImage.frombytes(mode, size, pixels)
+        else:
+            result = PillowImage.frombytes(mode, size, self.tobytes())
         if self.palette is not None:
             result.putpalette(self.palette.tobytes(), self.palette.mode)
         cast("dict[object, object]", result.info).update(self._metadata_info())

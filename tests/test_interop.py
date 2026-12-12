@@ -51,6 +51,32 @@ def test_from_pillow_shares_and_detaches(mode, color, new_color):
     assert len(view) == 8 * 2 * (4 if mode in ("RGBA", "F") else 2 if mode == "I;16" else 1)
 
 
+@pytest.mark.parametrize("mode", ["L", "P", "LA", "RGB", "RGBA", "RGBX", "CMYK", "I", "F", "I;16", "I;16B"])
+def test_to_pillow_copies_directly_from_storage(mode, monkeypatch):
+    source = Image.new(mode, (17, 3))
+    if mode == "P":
+        source.putpalette(bytes(range(256)) * 3)
+    source.info["keywords"] = ["source"]
+    expected = source.tobytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(Image, "image_tobytes", lambda *args: pytest.fail("unexpected bytes allocation"))
+        result = source.to_pillow()
+    source.close()
+    assert result.tobytes() == expected
+    assert not result.readonly
+    assert result.info["keywords"] == ["source"]
+    if mode == "P":
+        assert result.getpalette() == list(range(256)) * 3
+
+
+def test_to_pillow_preserves_mapped_row_order():
+    data = bytearray(range(12))
+    source = Image.frombuffer("L", (3, 3), data, "raw", "L", 4, -1)
+    result = source.to_pillow()
+    data[:] = bytes(12)
+    assert result.tobytes() == bytes([8, 9, 10, 4, 5, 6, 0, 1, 2])
+
+
 def test_from_pillow_copy_and_stride_fallback():
     data = bytearray(range(24))
     source = PillowImage.frombuffer("L", (3, 3), data, "raw", "L", 8, -1)
