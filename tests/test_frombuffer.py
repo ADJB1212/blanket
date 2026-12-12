@@ -53,6 +53,24 @@ def test_packed_export_skips_native_snapshot(monkeypatch, mode, padding, orienta
     assert image.tobytes() == expected()
 
 
+@pytest.mark.parametrize("mode", MAPPED_MODES)
+@pytest.mark.parametrize("orientation", [1, -1])
+def test_snapshot_skips_padding_and_accepts_unpadded_final_row(mode, orientation):
+    width = 17 * (2 if mode.startswith("I;16") else Image.getmodebands(mode))
+    stride = width + 13
+    data = bytearray((i * 37) % 256 for i in range(1 + 3 * stride))
+    view = memoryview(data)[1:]
+    expected = b"".join(view[y * stride : y * stride + width] for y in range(3)[::orientation])
+    mapped = Image.frombuffer(mode, (17, 3), view, "raw", mode, stride, orientation)
+    snapshot = mapped.copy()
+    packed = Image.frombytes(mode, (17, 3), view[:-13], "raw", mode, stride, orientation)
+    with pytest.raises(ValueError, match="not enough image data"):
+        Image.frombytes(mode, (17, 3), view[:-14], "raw", mode, stride, orientation)
+    data[1] ^= 255
+    assert snapshot.tobytes() == packed.tobytes() == expected
+    assert mapped.tobytes() != expected
+
+
 def test_repeated_inputs_share_one_snapshot_per_operation(monkeypatch):
     from blanket._buffer import BufferMap
 

@@ -317,6 +317,17 @@ impl<'a> Rows<'a> {
     }
 }
 
+pub(crate) fn packed_input_rows(
+    mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8, len: usize,
+) -> PyResult<Option<(usize, usize)>> {
+    let layout = Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation, false)?;
+    if !matches!(layout.kind, RowLayout::Packed) || layout.is_identity(orientation) {
+        return Ok(None);
+    }
+    let rows = Rows::new(layout, mode, size, orientation, false, len)?;
+    Ok(Some((rows.input_row, rows.input_stride)))
+}
+
 pub(crate) fn transform<'a>(
     data: &'a [u8], mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8, encode: bool,
 ) -> PyResult<Cow<'a, [u8]>> {

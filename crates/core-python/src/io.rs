@@ -63,6 +63,23 @@ pub(crate) fn frombuffer_copy(
     py: Python<'_>, mode: &str, size: (u32, u32), data: &Bound<'_, PyAny>, bit_depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8,
 ) -> PyResult<Image> {
     let mode = PixelMode::parse(mode)?;
+    if (stride != 0 || orientation != 1)
+        && let Ok(view) = data.cast_exact::<PyMemoryView>()
+        && let Ok(buffer) = PyBuffer::<u8>::get(view)
+        && buffer.dimensions() == 1
+        && buffer.is_c_contiguous()
+        && let Some((width, stride)) = crate::raw::packed_input_rows(mode, size, bit_depth, rawmode, stride, orientation, buffer.len_bytes())?
+    {
+        let height = size.1 as usize;
+        let exporter = view.getattr("obj")?;
+        let pixels = with_critical_section(&exporter, || {
+            copy_buffer_rows(py, &buffer, height, width, |y| {
+                let row = if orientation == -1 { height - 1 - y } else { y };
+                row * stride
+            })
+        })?;
+        return py.detach(|| from_raw_input(mode, size, std::borrow::Cow::Owned(pixels), bit_depth, None, 0, 1));
+    }
     let input = std::borrow::Cow::Owned(array_bytes(data)?);
     py.detach(|| from_raw_input(mode, size, input, bit_depth, rawmode, stride, orientation))
 }
@@ -249,7 +266,7 @@ fn array_bytes(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
         }
         let buffer = PyUntypedBuffer::get(&view)?;
         if let Some((rows, row_bytes)) = contiguous_inner_rows(&buffer) {
-            return with_critical_section(&exporter, || copy_buffer_rows(obj.py(), &buffer, rows, row_bytes));
+            return with_critical_section(&exporter, || copy_buffer_rows(obj.py(), &buffer, rows, row_bytes, |y| y));
         }
         if let Ok(bytes) = buffer.as_typed::<u8>() {
             return with_critical_section(&exporter, || bytes.to_vec(obj.py()));
@@ -311,13 +328,19 @@ unsafe fn copy_contiguous(py: Python<'_>, source: *mut std::ffi::c_void, destina
     Ok(())
 }
 
-fn copy_buffer_rows(py: Python<'_>, buffer: &PyUntypedBuffer, rows: usize, row_bytes: usize) -> PyResult<Vec<u8>> {
-    let len = buffer.len_bytes();
+fn copy_buffer_rows(
+    py: Python<'_>, buffer: &PyUntypedBuffer, rows: usize, row_bytes: usize, row_index: impl Fn(usize) -> usize,
+) -> PyResult<Vec<u8>> {
+    let len = rows.checked_mul(row_bytes).ok_or_else(|| PyValueError::new_err("raw buffer size overflow"))?;
+    if len == 0 {
+        return Ok(Vec::new());
+    }
     let mut pixels = blanket_core::buffers::reserved::<u8>(len)?;
     let mut indices = vec![0; buffer.dimensions()];
     for i in 0..rows {
-        indices[0] = i;
-        // SAFETY: The parent export retains this contiguous row. Its disjoint destination is within reserved storage.
+        indices[0] = row_index(i);
+        // SAFETY: packed_input_rows or contiguous_inner_rows validated each row in the live export.
+        // The destination is disjoint and within the checked allocation.
         unsafe { copy_contiguous(py, buffer.get_ptr(&indices), pixels.as_mut_ptr().add(i * row_bytes), row_bytes)? };
     }
     // SAFETY: Each row copy initialized all of its destination bytes.
