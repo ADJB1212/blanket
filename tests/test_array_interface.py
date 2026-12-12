@@ -109,11 +109,15 @@ def test_fromarray_snapshots_buffer_without_tobytes(dtype, strided):
 
     class ArrayBuffer:
         __array_interface__ = values.__array_interface__
+        exports = 0
 
         def __buffer__(self, flags):
+            self.exports += 1
             return memoryview(values)
 
-    image = Image.fromarray(ArrayBuffer())
+    source = ArrayBuffer()
+    image = Image.fromarray(source)
+    assert source.exports == 1
     expected = values.astype("<f4").tobytes() if np.dtype(dtype).kind == "f" else values.tobytes()
     values[:] = 0
     assert image.tobytes() == expected
@@ -198,10 +202,15 @@ def test_fromarray_image_snapshot_is_independent(mode):
 
 
 @pytest.mark.parametrize("mode,depth", [("P", 8), ("RGBX", 8), ("LAB", 8), ("L", 16), ("RGB", 10), ("RGBA", 12)])
-def test_fromarray_image_retains_array_inference(mode, depth):
+def test_fromarray_image_retains_array_inference(mode, depth, monkeypatch):
     data = bytes(6 * Image.getmodebands(mode) * (2 if depth > 8 else 1))
     source = Image.frombytes(mode, (3, 2), data, bit_depth=depth)
-    assert Image.fromarray(source) == Image.fromarray(np.asarray(source))
+    expected = Image.fromarray(np.asarray(source))
+    with monkeypatch.context() as patch:
+        if mode != "LAB":
+            patch.setattr(Image, "image_tobytes", lambda *args: pytest.fail("unexpected intermediate bytes"))
+        result = Image.fromarray(source)
+    assert result == expected
 
 
 def test_fromarray_reads_array_interface_once():

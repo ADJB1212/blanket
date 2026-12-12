@@ -5025,7 +5025,7 @@ def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = N
 
         return from_array_view(obj, mode, bit_depth)
     # Only share storage when array inference preserves both mode and depth.
-    if type(obj) is Image and obj._decoded is not None and "tobytes" not in vars(obj):
+    if type(obj) is Image and obj._decoded is not None and "tobytes" not in vars(obj) and obj.mode not in ("1", "LAB"):
         source_mode = obj.mode
         depth = obj.bit_depth
         if mode is None:
@@ -5036,20 +5036,26 @@ def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = N
             else:
                 same_mode = source_mode in ("LA", "RGB", "RGBA", "I", "F", "RGB;F", "RGBA;F")
         else:
-            same_mode = type(mode) is str and mode == source_mode and mode not in ("1", "P", "PA", "LAB")
+            same_mode = type(mode) is str and mode == source_mode and mode not in ("P", "PA")
         same_depth = depth in (8, 16, 32) if bit_depth is None else type(bit_depth) is int and bit_depth == depth
         if same_mode and same_depth:
             return Image(obj._native.copy())
-    interface = getattr(obj, "__array_interface__", None)
-    if interface is not None:
-        if "typestr" not in interface:
-            raise TypeError("array interface must provide typestr")
-        if interface.get("strides") is not None and not callable(getattr(obj, "tobytes", None)):
-            try:
-                memoryview(cast("Buffer", obj))
-            except TypeError as error:
-                raise ValueError("strided array interface requires a buffer or tobytes()") from error
-    pixels = interface["data"] if type(obj) is Image and interface is not None else obj
+        shape, typestr = obj._array_layout()
+        interface = {"shape": shape, "typestr": typestr}
+        pixels = image_buffer_view(obj._native)
+    else:
+        interface = getattr(obj, "__array_interface__", None)
+        pixels = obj
+        if interface is not None:
+            if "typestr" not in interface:
+                raise TypeError("array interface must provide typestr")
+            if type(obj) is Image:
+                pixels = interface["data"]
+            elif interface.get("strides") is not None and not callable(getattr(obj, "tobytes", None)):
+                try:
+                    pixels = memoryview(cast("Buffer", obj))
+                except TypeError as error:
+                    raise ValueError("strided array interface requires a buffer or tobytes()") from error
     result = Image(_native_fromarray(pixels, "L" if mode == "P" else mode, bit_depth, interface))
     if mode == "P":
         result.putpalette(b"")
