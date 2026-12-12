@@ -1,6 +1,6 @@
 use blanket_core::raster::{alloc_pixels, integer_value, lab_raw_bytes, lab_raw_bytes_mut, pack_bilevel, pack_bilevel_into, unpack_bilevel};
 use blanket_core::{Image, PixelMode};
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{PyBuffer, PyUntypedBuffer};
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
@@ -242,24 +242,21 @@ fn array_bytes(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
         return Ok(bytes.to_vec());
     }
     let exporter = if obj.cast_exact::<PyMemoryView>().is_ok() { obj.getattr("obj")? } else { obj.clone() };
-    if let Ok(buffer) = PyBuffer::<u8>::get(obj) {
-        return with_critical_section(&exporter, || {
-            if !buffer.is_c_contiguous()
-                && let Some((rows, row_bytes)) = contiguous_inner_rows(&buffer)
-            {
-                return copy_buffer_rows(obj.py(), &buffer, rows, row_bytes);
-            }
-            buffer.to_vec(obj.py())
-        });
-    }
     if let Ok(view) = PyMemoryView::from(obj) {
         if let Ok(raw) = view.call_method1("cast", ("B",)) {
             let buffer = PyBuffer::<u8>::get(&raw)?;
             return with_critical_section(&exporter, || buffer.to_vec(obj.py()));
         }
+        let buffer = PyUntypedBuffer::get(&view)?;
+        if let Some((rows, row_bytes)) = contiguous_inner_rows(&buffer) {
+            return with_critical_section(&exporter, || copy_buffer_rows(obj.py(), &buffer, rows, row_bytes));
+        }
+        if let Ok(bytes) = buffer.as_typed::<u8>() {
+            return with_critical_section(&exporter, || bytes.to_vec(obj.py()));
+        }
         macro_rules! copy_typed {
             ($($sample:ty),+ $(,)?) => {
-                $(if let Ok(buffer) = PyBuffer::<$sample>::get(obj) {
+                $(if let Ok(buffer) = buffer.as_typed::<$sample>() {
                     let mut pixels = alloc_pixels(buffer.len_bytes())?;
                     if let Ok(values) = <[$sample]>::mut_from_bytes(&mut pixels) {
                         with_critical_section(&exporter, || buffer.copy_to_slice(obj.py(), values))?;
@@ -276,12 +273,12 @@ fn array_bytes(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
     blanket_core::buffers::copy(bytes.cast::<PyBytes>()?.as_bytes())
 }
 
-fn contiguous_inner_rows(buffer: &PyBuffer<u8>) -> Option<(usize, usize)> {
+fn contiguous_inner_rows(buffer: &PyUntypedBuffer) -> Option<(usize, usize)> {
     let (&rows, order) = buffer.shape().split_first()?;
     if rows == 0 || order.is_empty() || buffer.suboffsets().is_some() {
         return None;
     }
-    let row_bytes = order.iter().zip(&buffer.strides()[1..]).rev().try_fold(1_usize, |bytes, (&extent, &stride)| {
+    let row_bytes = order.iter().zip(&buffer.strides()[1..]).rev().try_fold(buffer.item_size(), |bytes, (&extent, &stride)| {
         if extent > 1 && usize::try_from(stride).ok()? != bytes {
             return None;
         }
@@ -314,7 +311,7 @@ unsafe fn copy_contiguous(py: Python<'_>, source: *mut std::ffi::c_void, destina
     Ok(())
 }
 
-fn copy_buffer_rows(py: Python<'_>, buffer: &PyBuffer<u8>, rows: usize, row_bytes: usize) -> PyResult<Vec<u8>> {
+fn copy_buffer_rows(py: Python<'_>, buffer: &PyUntypedBuffer, rows: usize, row_bytes: usize) -> PyResult<Vec<u8>> {
     let len = buffer.len_bytes();
     let mut pixels = blanket_core::buffers::reserved::<u8>(len)?;
     let mut indices = vec![0; buffer.dimensions()];

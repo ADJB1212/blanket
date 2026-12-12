@@ -119,6 +119,35 @@ def test_fromarray_snapshots_buffer_without_tobytes(dtype, strided):
     assert image.tobytes() == expected
 
 
+@pytest.mark.parametrize("dtype", ["|u1", "<u2", ">u2", "<i4", "<f2", ">f2", "<f4", ">f4", "<f8", ">f8"])
+@pytest.mark.parametrize("step", [1, -1, 2, -2])
+def test_fromarray_copies_padded_rows_once(dtype, step):
+    channels = 1 if dtype == "<i4" else 3
+    shape = (7, 139) if channels == 1 else (7, 139, channels)
+    storage = bytearray(1 + np.prod(shape).item() * np.dtype(dtype).itemsize)
+    values = np.ndarray(shape, dtype=dtype, buffer=storage, offset=1)
+    values.flat[:] = np.arange(values.size) % 997
+    rows = values[::step, 3:134]
+    expected = Image.fromarray(rows.copy())
+
+    class ArrayBuffer:
+        __array_interface__ = rows.__array_interface__
+        exports = 0
+
+        def __buffer__(self, flags):
+            self.exports += 1
+            return memoryview(rows)
+
+        def tobytes(self):
+            raise AssertionError("expected a buffer snapshot")
+
+    source = ArrayBuffer()
+    result = Image.fromarray(source)
+    assert source.exports == 1
+    values.fill(0)
+    assert_pixels_equal(result, expected)
+
+
 @pytest.mark.parametrize("dtype", ["|u1", "<u2", "<i4", "<f4"])
 @pytest.mark.parametrize("strided", [False, True])
 def test_fromarray_snapshots_tobytes_without_buffer(dtype, strided):
