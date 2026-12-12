@@ -7,11 +7,13 @@ from math import hypot, isfinite
 from operator import index
 from typing import TYPE_CHECKING
 
-from . import Image, ImageFilter
-from ._blanket import _homography_points, ops_homography, ops_match_luminance, ops_match_patches, ops_page_quad, ops_panorama_geometry, ops_projective_warp, ops_rotation_geometry, ops_skew_angle, ops_stitch, ops_trim_bounds
+from . import Image
+from ._blanket import _homography_points, filter_corners, ops_homography, ops_match_luminance, ops_match_patches, ops_page_quad, ops_panorama_geometry, ops_projective_warp, ops_rotation_geometry, ops_skew_angle, ops_stitch, ops_trim_bounds
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
+
+    from ._blanket import _Image
 
 type _Point = tuple[float, float]
 type _Box = tuple[int, int, int, int]
@@ -230,13 +232,13 @@ def match_homography(reference: Image.Image, image: Image.Image, *, threshold: f
     moving = fixed if image is reference else _analysis_image(image, scale)
     moving_pixels, fixed_pixels = Image._native_pair(moving, fixed)
 
-    def points(frame: Image.Image) -> list[_Point]:
-        normalized = Image.Image(ops_match_luminance(frame._native)) if frame.mode in ("F", "RGB;F", "RGBA;F") else frame
-        return list(ImageFilter.corners(normalized, threshold=0.005)[:max_features])
+    def points(frame: _Image) -> list[_Point]:
+        normalized = ops_match_luminance(frame) if frame.mode in ("F", "RGB;F", "RGBA;F") else frame
+        return filter_corners(normalized, "harris", 0.005, max_features)
 
     # Detect corners and sample patches from the same mapped snapshots.
-    moving_points = points(Image.Image(moving_pixels))
-    fixed_points = moving_points if moving is fixed else points(Image.Image(fixed_pixels))
+    moving_points = points(moving_pixels)
+    fixed_points = moving_points if moving is fixed else points(fixed_pixels)
     pairs = ops_match_patches(moving_pixels, fixed_pixels, (moving_points, fixed_points))
     if len(pairs) < 4:
         raise ValueError("the images lack sufficient distinctive overlapping features")

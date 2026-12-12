@@ -123,7 +123,7 @@ fn fast<const VECTOR: bool>(source: &[f32], width: usize, height: usize, respons
     }
 }
 
-fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, margin: usize, cutoff: f64, inclusive: bool) -> Vec<Point> {
+fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, margin: usize, cutoff: f64, inclusive: bool, limit: usize) -> Vec<Point> {
     let mut selected = Vec::new();
     for y in margin..height - margin {
         let mut x = margin;
@@ -158,7 +158,12 @@ fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, marg
             }
         }
     }
-    selected.sort_unstable_by(|&a, &b| response[b].total_cmp(&response[a]).then_with(|| a.cmp(&b)));
+    let rank = |&a: &usize, &b: &usize| response[b].total_cmp(&response[a]).then_with(|| a.cmp(&b));
+    if selected.len() > limit {
+        selected.select_nth_unstable_by(limit, rank);
+        selected.truncate(limit);
+    }
+    selected.sort_unstable_by(rank);
     selected
         .into_iter()
         .map(|index| {
@@ -171,8 +176,8 @@ fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, marg
         .collect()
 }
 
-#[pyfunction]
-pub(super) fn filter_corners(py: Python<'_>, image: &Image, method: &str, threshold: f64) -> PyResult<Vec<Point>> {
+#[pyfunction(signature = (image, method, threshold, limit=None))]
+pub(super) fn filter_corners(py: Python<'_>, image: &Image, method: &str, threshold: f64, limit: Option<usize>) -> PyResult<Vec<Point>> {
     let margin = match method {
         "harris" => 2,
         "fast" => FAST_RADIUS,
@@ -196,13 +201,28 @@ pub(super) fn filter_corners(py: Python<'_>, image: &Image, method: &str, thresh
             fast::<true>(&source, width, height, &mut response);
             threshold
         };
-        Ok(peaks::<true>(&response, width, height, margin, cutoff, method == "harris"))
+        Ok(peaks::<true>(&response, width, height, margin, cutoff, method == "harris", limit.unwrap_or(usize::MAX)))
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_peaks_match_full_ranking_with_ties() {
+        let mut response = vec![0.0; 64 * 64];
+        for y in (3..60).step_by(3) {
+            for x in (3..60).step_by(3) {
+                response[y * 64 + x] = 1.0 + ((x + y) % 7) as f64;
+            }
+        }
+        let all = peaks::<false>(&response, 64, 64, 2, 0.0, false, usize::MAX);
+        assert_eq!(all.len(), 19 * 19);
+        for limit in [0, 1, 4, 32, 128, all.len() - 1, all.len(), 512] {
+            assert_eq!(peaks::<true>(&response, 64, 64, 2, 0.0, false, limit), all[..limit.min(all.len())]);
+        }
+    }
 
     #[test]
     fn vector_corner_responses_match_scalar_with_unaligned_rows_and_tails() {
@@ -230,8 +250,8 @@ mod tests {
                     };
                     for (cutoff, inclusive) in [(0.0, false), (0.05, true), (0.15, false)] {
                         assert_eq!(
-                            peaks::<true>(vector_response, width, height, margin, cutoff, inclusive),
-                            peaks::<false>(scalar_response, width, height, margin, cutoff, inclusive)
+                            peaks::<true>(vector_response, width, height, margin, cutoff, inclusive, usize::MAX),
+                            peaks::<false>(scalar_response, width, height, margin, cutoff, inclusive, usize::MAX)
                         );
                     }
                     assert_eq!(vector, scalar, "{method}, {width}x{height}");
