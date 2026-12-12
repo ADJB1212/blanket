@@ -12,6 +12,7 @@ mod oklab;
 pub use blanket_math::math;
 pub mod ops;
 pub mod ops_simd;
+mod procedural;
 mod projective;
 mod scientific_color;
 pub mod smart_crop;

@@ -65,6 +65,9 @@ runtime is missing. See setup and diagnostics in the
   level, and read GeoTIFF model and CRS tags with `ImageMetadata.get_geotiff()`.
   Scientific colormaps, Radon and Hough transforms, and color scopes operate on
   the resulting rasters and bands.
+- **Generate textures and shapes.** `ImageProcedural.noise((512, 512), "fbm", seed=7)`
+  creates a repeatable grayscale texture. The module also renders Gray-Scott
+  patterns, Voronoi labels, L-systems, and signed distance fields.
 - **Make room around the subject.** `image.seam_carve(size)` shrinks or enlarges
   images while favoring prominent color and alpha edges.
 - **Polar resampling.** `image.polar(size, scaling="log")` unwraps

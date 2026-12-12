@@ -917,7 +917,7 @@ into a full-spectrum visual computing platform.
 
 ### Generative, 2.5D, and PBR Graphics
 
-- [ ] **Procedural synthesis engine** — deterministic Perlin/Simplex/Worley/FBM
+- [x] **Procedural synthesis engine** — deterministic Perlin/Simplex/Worley/FBM
       noise, reaction-diffusion, Voronoi diagrams, L-systems, and 2D SDF
       boolean modeling
 - [ ] **Non-destructive layer and scene graph** — live layer stacks with
