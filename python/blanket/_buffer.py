@@ -266,10 +266,14 @@ class MappedImage(Image):
     def tobytes(self, encoder_name: str = "raw", *args: object) -> bytes:
         """Copy packed mappings directly into the returned immutable bytes."""
         mapping = self._mapping
-        if mapping is not None and type(encoder_name) is str and encoder_name == "raw" and mapping.orientation == 1 and self.palette is None and mapping.bit_depth not in (10, 12):
+        if mapping is not None and type(encoder_name) is str and encoder_name == "raw" and self.palette is None and mapping.bit_depth not in (10, 12):
             row_bytes = mapping.size[0] * len(self._bands) * (self.bit_depth // 8)
-            if mapping.stride == row_bytes and (not args or (len(args) == 1 and type(args[0]) is str and args[0] == mapping.mode)):
-                return _mapped_bytes(mapping.data)
+            if not args or (len(args) == 1 and type(args[0]) is str and args[0] == mapping.mode):
+                if not row_bytes:
+                    return b""
+                if mapping.stride == row_bytes and mapping.orientation == 1:
+                    return _mapped_bytes(mapping.data)
+                return _mapped_bytes(mapping.data, (row_bytes, mapping.stride, mapping.orientation == -1))
         return super().tobytes(encoder_name, *args)
 
     @override

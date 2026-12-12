@@ -121,10 +121,29 @@ fn from_raw_input(
     Image::from_pixels(size.0, size.1, mode, data, None)
 }
 
-#[pyfunction]
-pub(crate) fn _mapped_bytes<'py>(data: &Bound<'py, PyMemoryView>) -> PyResult<Bound<'py, PyAny>> {
+#[pyfunction(signature = (data, rows=None))]
+pub(crate) fn _mapped_bytes<'py>(data: &Bound<'py, PyMemoryView>, rows: Option<(usize, usize, bool)>) -> PyResult<Bound<'py, PyAny>> {
     let exporter = data.getattr("obj")?;
-    with_critical_section(&exporter, || data.call_method0("tobytes"))
+    let Some((width, stride, reverse)) = rows else {
+        return with_critical_section(&exporter, || data.call_method0("tobytes"));
+    };
+    let buffer = PyBuffer::<u8>::get(data)?;
+    if !buffer.is_c_contiguous() || buffer.dimensions() != 1 || width > stride || stride == 0 || !buffer.len_bytes().is_multiple_of(stride) {
+        return Err(PyValueError::new_err("invalid mapped row layout"));
+    }
+    let height = buffer.len_bytes() / stride;
+    let py = data.py();
+    PyBytes::new_with(py, height * width, |output| {
+        with_critical_section(&exporter, || {
+            for (y, row) in output.chunks_mut(width.max(1)).enumerate() {
+                let source = if reverse { height - 1 - y } else { y };
+                // SAFETY: Each complete stride in the live export covers width bytes.
+                unsafe { copy_contiguous(py, buffer.get_ptr(&[source * stride]), row.as_mut_ptr(), width)? };
+            }
+            Ok(())
+        })
+    })
+    .map(Bound::into_any)
 }
 
 #[pyfunction(signature = (data, mode, size, stride, orientation, xy, bit_depth=8))]
