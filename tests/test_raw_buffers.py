@@ -120,6 +120,16 @@ def test_raw_rgb_uses_opaque_fourth_channel(mode):
     assert image.tobytes("raw", "RGB") == pixels
 
 
+def test_extended_raw_parallel_rows_match_pillow():
+    size = (1025, 129)
+    pixels = (bytes(range(256)) * 2067)[: size[0] * size[1] * 4]
+    image = Image.frombytes("RGBA", size, pixels)
+    args = ("raw", "ABGR", size[0] * 4 + 3, -1)
+    expected = PillowImage.frombytes("RGBA", size, pixels).tobytes(*args)
+    assert image.tobytes(*args) == expected
+    assert Image.frombytes("RGBA", size, expected[:-3], *args).tobytes() == pixels
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)

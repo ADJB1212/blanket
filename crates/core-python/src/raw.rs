@@ -53,22 +53,23 @@ pub(crate) fn decode<'a>(data: &'a [u8], decoder: &str) -> PyResult<Cow<'a, [u8]
     Ok(Cow::Owned(output))
 }
 
-enum RowLayout {
+enum RowLayout<'a> {
     Packed,
     Planar,
     Bgr(usize),
     Rgb(usize),
+    Extended(RawKind, &'a str),
 }
 
-struct Layout {
+struct Layout<'a> {
     image_row: usize,
     raw_row: usize,
     stride: usize,
-    kind: RowLayout,
+    kind: RowLayout<'a>,
 }
 
-impl Layout {
-    fn new(mode: PixelMode, width: usize, depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8) -> PyResult<Self> {
+impl<'a> Layout<'a> {
+    fn new(mode: PixelMode, width: usize, depth: u8, rawmode: Option<&'a str>, stride: usize, orientation: i8, encode: bool) -> PyResult<Self> {
         if !matches!(orientation, -1 | 1) {
             return Err(PyValueError::new_err("orientation must be 1 or -1"));
         }
@@ -97,7 +98,16 @@ impl Layout {
                 RowLayout::Planar
             }
             _ if rawmode == mode.as_str() || mode == PixelMode::L && rawmode == "P" => RowLayout::Packed,
-            _ => return Err(PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str()))),
+            _ => {
+                let kind = (depth <= 8 || mode.is_wide_scalar())
+                    .then(|| raw_kind(mode, rawmode))
+                    .flatten()
+                    .ok_or_else(|| PyValueError::new_err(format!("unsupported raw mode {rawmode} for {} at {depth} bits", mode.as_str())))?;
+                if encode && matches!(kind, RawKind::Numeric { packed: true, .. } | RawKind::Bits { planes: true, .. }) {
+                    return Err(PyValueError::new_err("unsupported packed raw encoder"));
+                }
+                RowLayout::Extended(kind, rawmode)
+            }
         };
         let sample_bytes = if mode.is_float() {
             4
@@ -118,6 +128,7 @@ impl Layout {
                 width.checked_mul(channels).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?
             }
             RowLayout::Packed | RowLayout::Planar => image_row,
+            RowLayout::Extended(ref format, _) => format.row_bytes(width)?,
         };
         let stride = if stride == 0 { raw_row } else { stride };
         if stride < raw_row {
@@ -162,7 +173,13 @@ fn opaque_row<const C: usize>(source: &[u8], target: &mut [u8]) {
     }
 }
 
-struct Rows {
+enum RowOperation<'a> {
+    Copy,
+    Convert(ConvertRow),
+    Extended { kind: RawKind, mode: PixelMode, rawmode: &'a str, width: usize, encode: bool },
+}
+
+struct Rows<'a> {
     input_row: usize,
     input_stride: usize,
     output_row: usize,
@@ -170,11 +187,12 @@ struct Rows {
     height: usize,
     length: usize,
     reverse: bool,
-    convert: Option<ConvertRow>,
+    operation: RowOperation<'a>,
 }
 
-impl Rows {
-    fn new(layout: Layout, mode: PixelMode, height: usize, orientation: i8, encode: bool, input_len: usize) -> PyResult<Self> {
+impl<'a> Rows<'a> {
+    fn new(layout: Layout<'a>, mode: PixelMode, size: (u32, u32), orientation: i8, encode: bool, input_len: usize) -> PyResult<Self> {
+        let (width, height) = (size.0 as usize, size.1 as usize);
         let (input_row, input_stride, output_row, output_stride) = if encode {
             (layout.image_row, layout.image_row, layout.raw_row, layout.stride)
         } else {
@@ -188,9 +206,15 @@ impl Rows {
         let length = output_stride.checked_mul(height).ok_or_else(|| PyValueError::new_err("raw buffer size overflow"))?;
         use blanket_kernels::pixels::{rgba_channels, swap_red_blue};
         let channels = |c| if encode { (mode.channels(), c) } else { (c, mode.channels()) };
-        let convert: Option<ConvertRow> = match layout.kind {
-            RowLayout::Packed => None,
-            RowLayout::Planar => Some(match (mode.channels(), encode) {
+        let operation = match layout.kind {
+            RowLayout::Packed => RowOperation::Copy,
+            RowLayout::Extended(kind, rawmode) => {
+                if encode && height > 0 {
+                    kind.check_encoder()?;
+                }
+                RowOperation::Extended { kind, mode, rawmode, width, encode }
+            }
+            RowLayout::Planar => RowOperation::Convert(match (mode.channels(), encode) {
                 (2, true) => planar_row::<2, true>,
                 (2, false) => planar_row::<2, false>,
                 (3, true) => planar_row::<3, true>,
@@ -199,24 +223,24 @@ impl Rows {
                 (4, false) => planar_row::<4, false>,
                 _ => unreachable!(),
             }),
-            RowLayout::Bgr(c) => Some(match channels(c) {
+            RowLayout::Bgr(c) => RowOperation::Convert(match channels(c) {
                 (3, 3) => swap_red_blue::<3, 3>,
                 (3, 4) => swap_red_blue::<3, 4>,
                 (4, 3) => swap_red_blue::<4, 3>,
                 (4, 4) => swap_red_blue::<4, 4>,
                 _ => unreachable!(),
             }),
-            RowLayout::Rgb(c) => Some(match channels(c) {
+            RowLayout::Rgb(c) => RowOperation::Convert(match channels(c) {
                 (4, 3) => |src, dst| rgba_channels::<3>(src, dst, 0),
                 (3, 4) => opaque_row::<3>,
                 (4, 4) => opaque_row::<4>,
                 _ => unreachable!(),
             }),
         };
-        Ok(Self { input_row, input_stride, output_row, output_stride, height, length, reverse: orientation == -1, convert })
+        Ok(Self { input_row, input_stride, output_row, output_stride, height, length, reverse: orientation == -1, operation })
     }
 
-    fn source_row<'a>(&self, data: &'a [u8], row: usize) -> &'a [u8] {
+    fn source_row<'data>(&self, data: &'data [u8], row: usize) -> &'data [u8] {
         let row = if self.reverse { self.height - row - 1 } else { row };
         let offset = row * self.input_stride;
         &data[offset..offset + self.input_row]
@@ -226,13 +250,16 @@ impl Rows {
         if output.is_empty() {
             return;
         }
-        blanket_kernels::parallel::chunks_mut_above(output, self.output_stride.saturating_mul(32), 4 * 1024 * 1024, |band, rows| {
+        let minimum =
+            if matches!(self.operation, RowOperation::Extended { .. }) { blanket_kernels::parallel::MIN_PARALLEL_BYTES } else { 4 * 1024 * 1024 };
+        blanket_kernels::parallel::chunks_mut_above(output, self.output_stride.saturating_mul(32), minimum, |band, rows| {
             for (i, target) in rows.chunks_exact_mut(self.output_stride).enumerate() {
                 let source = self.source_row(data, band * 32 + i);
                 let target = &mut target[..self.output_row];
-                match self.convert {
-                    Some(convert) => convert(source, target),
-                    None => target.copy_from_slice(source),
+                match &self.operation {
+                    RowOperation::Convert(convert) => convert(source, target),
+                    RowOperation::Copy => target.copy_from_slice(source),
+                    RowOperation::Extended { kind, mode, rawmode, width, encode } => kind.write_row(*mode, rawmode, *width, *encode, source, target),
                 }
             }
         });
@@ -242,16 +269,13 @@ impl Rows {
 pub(crate) fn transform<'a>(
     data: &'a [u8], mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8, encode: bool,
 ) -> PyResult<Cow<'a, [u8]>> {
-    let layout = match Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation) {
-        Ok(layout) => layout,
-        Err(error) => return extended_transform(data, mode, size, depth, rawmode, stride, orientation, encode).unwrap_or(Err(error)),
-    };
+    let layout = Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation, encode)?;
     if layout.is_identity(orientation) {
         return Ok(Cow::Borrowed(data));
     }
-    let rows = Rows::new(layout, mode, size.1 as usize, orientation, encode, data.len())?;
+    let rows = Rows::new(layout, mode, size, orientation, encode, data.len())?;
     let mut output = blanket_core::buffers::reserved(rows.length)?;
-    if rows.convert.is_none() && rows.output_stride == rows.output_row {
+    if matches!(rows.operation, RowOperation::Copy) && rows.output_stride == rows.output_row {
         blanket_core::buffers::copy_rows(&mut output, rows.output_stride, rows.height, |row| rows.source_row(data, row));
     } else {
         output.resize(rows.length, 0);
@@ -263,17 +287,11 @@ pub(crate) fn transform<'a>(
 pub(crate) fn encode<'py>(
     py: Python<'py>, data: &[u8], mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let layout = match Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation) {
-        Ok(layout) => layout,
-        Err(error) => {
-            let output = py.detach(|| extended_transform(data, mode, size, depth, rawmode, stride, orientation, true).unwrap_or(Err(error)))?;
-            return Ok(PyBytes::new(py, &output));
-        }
-    };
+    let layout = Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation, true)?;
     if layout.is_identity(orientation) {
         return Ok(PyBytes::new(py, data));
     }
-    let rows = Rows::new(layout, mode, size.1 as usize, orientation, true, data.len())?;
+    let rows = Rows::new(layout, mode, size, orientation, true, data.len())?;
     PyBytes::new_with(py, rows.length, |output| {
         py.detach(|| rows.write(data, output));
         Ok(())
@@ -332,11 +350,11 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
         if !matches!(base, "I" | "F") {
             return None;
         }
-        let bits = suffix.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<usize>().ok()?;
+        let qualifier = suffix.trim_start_matches(|value: char| value.is_ascii_digit());
+        let bits = suffix[..suffix.len() - qualifier.len()].parse::<usize>().ok()?;
         if !matches!(bits, 8 | 12 | 16 | 32 | 64) {
             return None;
         }
-        let qualifier = suffix.trim_start_matches(|value: char| value.is_ascii_digit());
         if !matches!(qualifier, "" | "B" | "L" | "N" | "S" | "BS" | "LS" | "NS" | "F" | "BF" | "LF" | "NF")
             || qualifier.contains('F') && !matches!(bits, 32 | 64)
         {
@@ -354,7 +372,8 @@ fn raw_kind(mode: PixelMode, rawmode: &str) -> Option<RawKind> {
         let bits = if base == "1" && !suffix.contains('8') {
             1
         } else {
-            suffix.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<usize>().unwrap_or(8)
+            let digits = suffix.bytes().take_while(u8::is_ascii_digit).count();
+            suffix[..digits].parse::<usize>().unwrap_or(8)
         };
         if matches!(bits, 1 | 2 | 4 | 8) {
             return Some(RawKind::Bits {
@@ -429,286 +448,246 @@ fn luminance_alpha_to_rgba(source: &[u8], target: &mut [u8]) -> usize {
     done
 }
 
-fn extended_transform<'a>(
-    data: &'a [u8], mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8, encode: bool,
-) -> Option<PyResult<Cow<'a, [u8]>>> {
-    if !matches!(orientation, -1 | 1) || depth > 8 && !mode.is_wide_scalar() {
-        return None;
+impl RawKind {
+    fn row_bytes(&self, width: usize) -> PyResult<usize> {
+        let overflow = || PyValueError::new_err("raw row size overflow");
+        let bytes = match self {
+            Self::Bits { bits, planes: true, .. } => return width.div_ceil(8).checked_mul(*bits).ok_or_else(overflow),
+            Self::Bits { bits, .. } => return Ok(width.checked_mul(*bits).ok_or_else(overflow)?.div_ceil(8)),
+            Self::Numeric { packed: true, .. } => return Ok(width.checked_mul(12).ok_or_else(overflow)?.div_ceil(8)),
+            Self::Numeric { bytes, .. } => *bytes,
+            Self::Channels { map, bytes, .. } => map.len().checked_mul(*bytes).ok_or_else(overflow)?,
+            Self::PackedColor { .. } => 2,
+            Self::LuminanceAlpha { bytes, .. } => bytes * 2,
+            Self::PhotoYcc { alpha } => {
+                if *alpha {
+                    4
+                } else {
+                    3
+                }
+            }
+            Self::Cmyk => 4,
+        };
+        width.checked_mul(bytes).ok_or_else(overflow)
     }
-    let rawmode = rawmode?;
-    let kind = raw_kind(mode, rawmode)?;
-    Some((|| {
-        if encode && matches!(kind, RawKind::Numeric { packed: true, .. } | RawKind::Bits { planes: true, .. }) {
-            return Err(PyValueError::new_err("unsupported packed raw encoder"));
-        }
-        let (width, height) = (size.0 as usize, size.1 as usize);
+
+    fn check_encoder(&self) -> PyResult<()> {
+        let message = match self {
+            Self::PhotoYcc { .. } => "unsupported PhotoYCC encoder",
+            Self::Cmyk => "unsupported CMYK raw encoder",
+            Self::PackedColor { .. } => "unsupported packed color encoder",
+            Self::LuminanceAlpha { .. } => "unsupported luminance alpha encoder",
+            _ => return Ok(()),
+        };
+        Err(PyValueError::new_err(message))
+    }
+
+    fn write_row(&self, mode: PixelMode, rawmode: &str, width: usize, encode: bool, source: &[u8], target: &mut [u8]) {
         let channels = mode.channels();
         let sample_bytes = if mode.is_wide_scalar() { mode.sample_bytes() } else { 1 };
-        let image_row = if mode == PixelMode::One {
-            width.div_ceil(8)
-        } else {
-            width.checked_mul(channels * sample_bytes).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?
-        };
-        let raw_row = match &kind {
-            RawKind::Bits { bits, planes, .. } => {
-                if *planes {
-                    width.div_ceil(8) * bits
-                } else {
-                    width.checked_mul(*bits).ok_or_else(|| PyValueError::new_err("raw row size overflow"))?.div_ceil(8)
-                }
-            }
-            RawKind::Numeric { bytes, packed, .. } => {
-                if *packed {
-                    (width * 12).div_ceil(8)
-                } else {
-                    width * bytes
-                }
-            }
-            RawKind::Channels { map, bytes, .. } => width * map.len() * bytes,
-            RawKind::PackedColor { .. } => width * 2,
-            RawKind::LuminanceAlpha { bytes, .. } => width * bytes * 2,
-            RawKind::PhotoYcc { alpha } => width * if *alpha { 4 } else { 3 },
-            RawKind::Cmyk => width * 4,
-        };
-        let stride = if stride == 0 { raw_row } else { stride };
-        if stride < raw_row {
-            return Err(PyValueError::new_err("stride must be at least the packed row size"));
-        }
-        let (input_row, input_stride, output_stride) = if encode { (image_row, image_row, stride) } else { (raw_row, stride, image_row) };
-        let required = if height == 0 { Some(0) } else { (height - 1).checked_mul(input_stride).and_then(|v| v.checked_add(input_row)) }
-            .ok_or_else(|| PyValueError::new_err("raw buffer size overflow"))?;
-        if data.len() < required {
-            return Err(PyValueError::new_err("not enough image data"));
-        }
-        let length = output_stride.checked_mul(height).ok_or_else(|| PyValueError::new_err("raw buffer size overflow"))?;
-        let mut output = blanket_core::raster::alloc_pixels(length)?;
-        for y in 0..height {
-            let source_y = if orientation == -1 { height - y - 1 } else { y };
-            let source = &data[source_y * input_stride..source_y * input_stride + input_row];
-            let target = &mut output[y * output_stride..(y + 1) * output_stride];
-            match &kind {
-                RawKind::PhotoYcc { alpha } => {
-                    if encode {
-                        return Err(PyValueError::new_err("unsupported PhotoYCC encoder"));
+        match self {
+            RawKind::PhotoYcc { alpha } => {
+                for (input, pixel) in source.chunks_exact(if *alpha { 4 } else { 3 }).zip(target.chunks_exact_mut(channels)) {
+                    let mut ycc = [input[0], input[1], input[2]];
+                    if *alpha {
+                        for v in &mut ycc {
+                            *v = (u16::from(*v) * 255).checked_div(u16::from(input[3])).unwrap_or(0) as u8;
+                        }
                     }
-                    for (input, pixel) in source.chunks_exact(if *alpha { 4 } else { 3 }).zip(target[..image_row].chunks_exact_mut(channels)) {
-                        let mut ycc = [input[0], input[1], input[2]];
-                        if *alpha {
-                            for v in &mut ycc {
-                                *v = (u16::from(*v) * 255).checked_div(u16::from(input[3])).unwrap_or(0) as u8;
+                    let l = (f64::from(ycc[0]) * 1.3584 + 0.5) as i32;
+                    let cb = f64::from(ycc[1]) - 156.0;
+                    let cr = f64::from(ycc[2]) - 137.0;
+                    pixel[0] = (l + (cr * 1.8215 + 0.5) as i32).clamp(0, 255) as u8;
+                    pixel[1] = (l + (cr * -0.9271 + 0.5) as i32 + (cb * -0.4303 + 0.5) as i32).clamp(0, 255) as u8;
+                    pixel[2] = (l + (cb * 2.2179 + 0.5) as i32).clamp(0, 255) as u8;
+                    if channels == 4 {
+                        pixel[3] = if *alpha { input[3] } else { 255 };
+                    }
+                }
+            }
+            RawKind::Cmyk => {
+                let done = cmyk_to_rgb(source, target);
+                for (input, pixel) in source.as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<3>().0).skip(done) {
+                    for c in 0..3 {
+                        let product = u32::from(input[c]) * u32::from(255 - input[3]) + 128;
+                        pixel[c] = (255 - u32::from(input[3]) - ((product + (product >> 8)) >> 8)) as u8;
+                    }
+                }
+            }
+            RawKind::PackedColor { bits, bgr } => {
+                for (input, pixel) in source.as_chunks::<2>().0.iter().zip(target.chunks_exact_mut(channels)) {
+                    let value = u16::from_le_bytes(*input);
+                    let (r, g, b, a) = if *bits == 4 {
+                        ((value & 15) * 17, ((value >> 4) & 15) * 17, ((value >> 8) & 15) * 17, (value >> 12) * 17)
+                    } else if *bits == 15 {
+                        ((value & 31) * 255 / 31, ((value >> 5) & 31) * 255 / 31, ((value >> 10) & 31) * 255 / 31, (value >> 15) * 255)
+                    } else {
+                        ((value & 31) * 255 / 31, ((value >> 5) & 63) * 255 / 63, ((value >> 11) & 31) * 255 / 31, 255)
+                    };
+                    let rgb = if *bgr { [b as u8, g as u8, r as u8] } else { [r as u8, g as u8, b as u8] };
+                    pixel[..3].copy_from_slice(&rgb);
+                    if channels == 4 {
+                        pixel[3] = if mode == PixelMode::Rgbx { 255 } else { a as u8 };
+                    }
+                }
+            }
+            RawKind::LuminanceAlpha { bytes, big } => {
+                let done = if *bytes == 1 { luminance_alpha_to_rgba(source, target) } else { 0 };
+                for (input, pixel) in source.chunks_exact(bytes * 2).zip(target.as_chunks_mut::<4>().0).skip(done) {
+                    let offset = if *bytes == 2 && !big { 1 } else { 0 };
+                    pixel[..3].fill(input[offset]);
+                    pixel[3] = input[bytes + offset];
+                }
+            }
+            RawKind::Bits { bits, invert, reverse, planes, scale } => {
+                let mask = (1u16 << bits) - 1;
+                for x in 0..width {
+                    if encode {
+                        let mut value =
+                            if mode == PixelMode::One { ((source[x / 8] >> (7 - x % 8)) & 1) * if *bits == 8 { 255 } else { 1 } } else { source[x] };
+                        if *bits == 1 {
+                            value = u8::from(value != 0);
+                        }
+                        if *invert {
+                            value = !value;
+                        }
+                        let offset = x * bits;
+                        target[offset / 8] |= ((u16::from(value) & mask) as u8) << (8 - bits - offset % 8);
+                    } else {
+                        let mut value = 0;
+                        if *planes {
+                            for plane in 0..*bits {
+                                value |= ((source[plane * width.div_ceil(8) + x / 8] >> (7 - x % 8)) & 1) << plane;
                             }
-                        }
-                        let l = (f64::from(ycc[0]) * 1.3584 + 0.5) as i32;
-                        let cb = f64::from(ycc[1]) - 156.0;
-                        let cr = f64::from(ycc[2]) - 137.0;
-                        pixel[0] = (l + (cr * 1.8215 + 0.5) as i32).clamp(0, 255) as u8;
-                        pixel[1] = (l + (cr * -0.9271 + 0.5) as i32 + (cb * -0.4303 + 0.5) as i32).clamp(0, 255) as u8;
-                        pixel[2] = (l + (cb * 2.2179 + 0.5) as i32).clamp(0, 255) as u8;
-                        if channels == 4 {
-                            pixel[3] = if *alpha { input[3] } else { 255 };
-                        }
-                    }
-                }
-                RawKind::Cmyk => {
-                    if encode {
-                        return Err(PyValueError::new_err("unsupported CMYK raw encoder"));
-                    }
-                    let done = cmyk_to_rgb(source, &mut target[..image_row]);
-                    for (input, pixel) in source.as_chunks::<4>().0.iter().zip(target[..image_row].as_chunks_mut::<3>().0).skip(done) {
-                        for c in 0..3 {
-                            let product = u32::from(input[c]) * u32::from(255 - input[3]) + 128;
-                            pixel[c] = (255 - u32::from(input[3]) - ((product + (product >> 8)) >> 8)) as u8;
-                        }
-                    }
-                }
-                RawKind::PackedColor { bits, bgr } => {
-                    if encode {
-                        return Err(PyValueError::new_err("unsupported packed color encoder"));
-                    }
-                    for (input, pixel) in source.as_chunks::<2>().0.iter().zip(target[..image_row].chunks_exact_mut(channels)) {
-                        let value = u16::from_le_bytes(*input);
-                        let (r, g, b, a) = if *bits == 4 {
-                            ((value & 15) * 17, ((value >> 4) & 15) * 17, ((value >> 8) & 15) * 17, (value >> 12) * 17)
-                        } else if *bits == 15 {
-                            ((value & 31) * 255 / 31, ((value >> 5) & 31) * 255 / 31, ((value >> 10) & 31) * 255 / 31, (value >> 15) * 255)
                         } else {
-                            ((value & 31) * 255 / 31, ((value >> 5) & 63) * 255 / 63, ((value >> 11) & 31) * 255 / 31, 255)
-                        };
-                        let rgb = if *bgr { [b as u8, g as u8, r as u8] } else { [r as u8, g as u8, b as u8] };
-                        pixel[..3].copy_from_slice(&rgb);
-                        if channels == 4 {
-                            pixel[3] = if mode == PixelMode::Rgbx { 255 } else { a as u8 };
+                            let offset = x * bits;
+                            let byte = if *reverse { source[offset / 8].reverse_bits() } else { source[offset / 8] };
+                            value = (byte >> (8 - bits - offset % 8)) & mask as u8;
+                        }
+                        if *invert {
+                            value ^= mask as u8;
+                        }
+                        if mode == PixelMode::One {
+                            if value != 0 {
+                                target[x / 8] |= 1 << (7 - x % 8);
+                            }
+                        } else {
+                            target[x] = if *scale { (u16::from(value) * 255 / mask) as u8 } else { value };
                         }
                     }
                 }
-                RawKind::LuminanceAlpha { bytes, big } => {
-                    if encode {
-                        return Err(PyValueError::new_err("unsupported luminance alpha encoder"));
-                    }
-                    let done = if *bytes == 1 { luminance_alpha_to_rgba(source, &mut target[..image_row]) } else { 0 };
-                    for (input, pixel) in source.chunks_exact(bytes * 2).zip(target[..image_row].as_chunks_mut::<4>().0).skip(done) {
-                        let offset = if *bytes == 2 && !big { 1 } else { 0 };
-                        pixel[..3].fill(input[offset]);
-                        pixel[3] = input[bytes + offset];
+                if encode && *reverse {
+                    for byte in target {
+                        *byte = byte.reverse_bits();
                     }
                 }
-                RawKind::Bits { bits, invert, reverse, planes, scale } => {
-                    let mask = (1u16 << bits) - 1;
-                    for x in 0..width {
-                        if encode {
-                            let mut value = if mode == PixelMode::One {
-                                ((source[x / 8] >> (7 - x % 8)) & 1) * if *bits == 8 { 255 } else { 1 }
+            }
+            RawKind::Numeric { bytes, signed, float, big, packed } => {
+                for x in 0..width {
+                    if encode {
+                        let pixel = &source[x * sample_bytes..(x + 1) * sample_bytes];
+                        let value = if mode == PixelMode::F {
+                            f32::from_le_bytes(pixel.try_into().unwrap()) as f64
+                        } else {
+                            blanket_core::raster::integer_value(mode, pixel) as f64
+                        };
+                        let value =
+                            if *float { if *bytes == 4 { (value as f32).to_bits() as u64 } else { value.to_bits() } } else { value as i64 as u64 };
+                        let packed = if *big { value.to_be_bytes() } else { value.to_le_bytes() };
+                        target[x * bytes..(x + 1) * bytes].copy_from_slice(if *big { &packed[8 - bytes..] } else { &packed[..*bytes] });
+                    } else {
+                        let value = if *packed {
+                            let offset = x * 12;
+                            (0..12).fold(0u64, |v, bit| (v << 1) | u64::from((source[(offset + bit) / 8] >> (7 - (offset + bit) % 8)) & 1))
+                        } else {
+                            let pixel = &source[x * bytes..(x + 1) * bytes];
+                            if *big {
+                                pixel.iter().fold(0u64, |v, &b| (v << 8) | u64::from(b))
                             } else {
-                                source[x]
-                            };
-                            if *bits == 1 {
-                                value = u8::from(value != 0);
+                                pixel.iter().rev().fold(0u64, |v, &b| (v << 8) | u64::from(b))
+                            }
+                        };
+                        let value = if *float {
+                            if *bytes == 4 { f32::from_bits(value as u32) as f64 } else { f64::from_bits(value) }
+                        } else if *signed {
+                            ((value << (64 - bytes * 8)) as i64 >> (64 - bytes * 8)) as f64
+                        } else {
+                            value as f64
+                        };
+                        let pixel = &mut target[x * sample_bytes..(x + 1) * sample_bytes];
+                        if mode == PixelMode::F {
+                            pixel.copy_from_slice(&(value as f32).to_le_bytes());
+                        } else {
+                            pixel.copy_from_slice(&blanket_core::raster::integer_bytes(mode, value as i64)[..sample_bytes]);
+                        }
+                    }
+                }
+            }
+            RawKind::Channels { map, planar, invert, reverse, bytes, big, premultiplied } => {
+                if !encode && mode == PixelMode::Lab && rawmode != "LAB" {
+                    for pixel in target.as_chunks_mut::<3>().0 {
+                        pixel[1] = 128;
+                        pixel[2] = 128;
+                    }
+                }
+                if !encode && map.len() >= 3 && matches!(mode, PixelMode::Rgba | PixelMode::Rgbx) {
+                    for pixel in target.chunks_exact_mut(channels) {
+                        pixel[3] = 255;
+                    }
+                }
+                for x in 0..width {
+                    for (slot, &channel) in map.iter().enumerate() {
+                        let offset = if *planar { (slot * width + x) * bytes } else { (x * map.len() + slot) * bytes };
+                        let Some(channel) = channel else {
+                            if encode && slot >= 3 && (rawmode.starts_with("RGBX") || rawmode.starts_with("YCbCr")) {
+                                target[offset] = 255;
+                            }
+                            continue;
+                        };
+                        if encode {
+                            let mut value = source[x * channels + channel];
+                            if mode == PixelMode::Rgbx && rawmode != "RGBX;L" && rawmode != "X" && channel == 3 {
+                                value = 0;
+                            }
+                            if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
+                                value ^= 128;
                             }
                             if *invert {
                                 value = !value;
                             }
-                            let offset = x * bits;
-                            target[offset / 8] |= ((u16::from(value) & mask) as u8) << (8 - bits - offset % 8);
+                            if *reverse {
+                                value = value.reverse_bits();
+                            }
+                            if *premultiplied && channel < 3 {
+                                let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
+                                value = ((product + (product >> 8)) >> 8) as u8;
+                            }
+                            target[offset + if *bytes == 2 && !big { 1 } else { 0 }] = value;
                         } else {
-                            let mut value = 0;
-                            if *planes {
-                                for plane in 0..*bits {
-                                    value |= ((source[plane * width.div_ceil(8) + x / 8] >> (7 - x % 8)) & 1) << plane;
-                                }
-                            } else {
-                                let offset = x * bits;
-                                let byte = if *reverse { source[offset / 8].reverse_bits() } else { source[offset / 8] };
-                                value = (byte >> (8 - bits - offset % 8)) & mask as u8;
+                            let mut value = source[offset + if *bytes == 2 && !big { 1 } else { 0 }];
+                            if *invert && !(mode == PixelMode::Rgba && channel == 3) {
+                                value = !value;
                             }
-                            if *invert {
-                                value ^= mask as u8;
+                            if *reverse {
+                                value = value.reverse_bits();
                             }
-                            if mode == PixelMode::One {
-                                if value != 0 {
-                                    target[x / 8] |= 1 << (7 - x % 8);
-                                }
-                            } else {
-                                target[x] = if *scale { (u16::from(value) * 255 / mask) as u8 } else { value };
+                            if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
+                                value ^= 128;
                             }
+                            target[x * channels + channel] = value;
                         }
                     }
-                    if encode && *reverse {
-                        for byte in &mut target[..raw_row] {
-                            *byte = byte.reverse_bits();
-                        }
-                    }
-                }
-                RawKind::Numeric { bytes, signed, float, big, packed } => {
-                    for x in 0..width {
-                        if encode {
-                            let pixel = &source[x * sample_bytes..(x + 1) * sample_bytes];
-                            let value = if mode == PixelMode::F {
-                                f32::from_le_bytes(pixel.try_into().unwrap()) as f64
-                            } else {
-                                blanket_core::raster::integer_value(mode, pixel) as f64
-                            };
-                            let value = if *float {
-                                if *bytes == 4 { (value as f32).to_bits() as u64 } else { value.to_bits() }
-                            } else {
-                                value as i64 as u64
-                            };
-                            let packed = if *big { value.to_be_bytes() } else { value.to_le_bytes() };
-                            target[x * bytes..(x + 1) * bytes].copy_from_slice(if *big { &packed[8 - bytes..] } else { &packed[..*bytes] });
-                        } else {
-                            let value = if *packed {
-                                let offset = x * 12;
-                                (0..12).fold(0u64, |v, bit| (v << 1) | u64::from((source[(offset + bit) / 8] >> (7 - (offset + bit) % 8)) & 1))
-                            } else {
-                                let pixel = &source[x * bytes..(x + 1) * bytes];
-                                if *big {
-                                    pixel.iter().fold(0u64, |v, &b| (v << 8) | u64::from(b))
-                                } else {
-                                    pixel.iter().rev().fold(0u64, |v, &b| (v << 8) | u64::from(b))
-                                }
-                            };
-                            let value = if *float {
-                                if *bytes == 4 { f32::from_bits(value as u32) as f64 } else { f64::from_bits(value) }
-                            } else if *signed {
-                                ((value << (64 - bytes * 8)) as i64 >> (64 - bytes * 8)) as f64
-                            } else {
-                                value as f64
-                            };
-                            let pixel = &mut target[x * sample_bytes..(x + 1) * sample_bytes];
-                            if mode == PixelMode::F {
-                                pixel.copy_from_slice(&(value as f32).to_le_bytes());
-                            } else {
-                                pixel.copy_from_slice(&blanket_core::raster::integer_bytes(mode, value as i64)[..sample_bytes]);
-                            }
-                        }
-                    }
-                }
-                RawKind::Channels { map, planar, invert, reverse, bytes, big, premultiplied } => {
-                    if !encode && mode == PixelMode::Lab && rawmode != "LAB" {
-                        for pixel in target[..image_row].as_chunks_mut::<3>().0 {
-                            pixel[1] = 128;
-                            pixel[2] = 128;
-                        }
-                    }
-                    if !encode && map.len() >= 3 && matches!(mode, PixelMode::Rgba | PixelMode::Rgbx) {
-                        for pixel in target[..image_row].chunks_exact_mut(channels) {
-                            pixel[3] = 255;
-                        }
-                    }
-                    for x in 0..width {
-                        for (slot, &channel) in map.iter().enumerate() {
-                            let offset = if *planar { (slot * width + x) * bytes } else { (x * map.len() + slot) * bytes };
-                            let Some(channel) = channel else {
-                                if encode && slot >= 3 && (rawmode.starts_with("RGBX") || rawmode.starts_with("YCbCr")) {
-                                    target[offset] = 255;
-                                }
-                                continue;
-                            };
-                            if encode {
-                                let mut value = source[x * channels + channel];
-                                if mode == PixelMode::Rgbx && rawmode != "RGBX;L" && rawmode != "X" && channel == 3 {
-                                    value = 0;
-                                }
-                                if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
-                                    value ^= 128;
-                                }
-                                if *invert {
-                                    value = !value;
-                                }
-                                if *reverse {
-                                    value = value.reverse_bits();
-                                }
-                                if *premultiplied && channel < 3 {
-                                    let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
-                                    value = ((product + (product >> 8)) >> 8) as u8;
-                                }
-                                target[offset + if *bytes == 2 && !big { 1 } else { 0 }] = value;
-                            } else {
-                                let mut value = source[offset + if *bytes == 2 && !big { 1 } else { 0 }];
-                                if *invert && !(mode == PixelMode::Rgba && channel == 3) {
-                                    value = !value;
-                                }
-                                if *reverse {
-                                    value = value.reverse_bits();
-                                }
-                                if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
-                                    value ^= 128;
-                                }
-                                target[x * channels + channel] = value;
-                            }
-                        }
-                        if !encode && *premultiplied {
-                            let pixel = &mut target[x * channels..(x + 1) * channels];
-                            let alpha = u16::from(pixel[3]);
-                            for channel in &mut pixel[..3] {
-                                *channel = (u16::from(*channel) * 255).checked_div(alpha).unwrap_or(0).min(255) as u8;
-                            }
+                    if !encode && *premultiplied {
+                        let pixel = &mut target[x * channels..(x + 1) * channels];
+                        let alpha = u16::from(pixel[3]);
+                        for channel in &mut pixel[..3] {
+                            *channel = (u16::from(*channel) * 255).checked_div(alpha).unwrap_or(0).min(255) as u8;
                         }
                     }
                 }
             }
         }
-        Ok(Cow::Owned(output))
-    })())
+    }
 }
 
 #[cfg(test)]
