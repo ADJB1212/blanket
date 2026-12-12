@@ -3846,29 +3846,33 @@ class Image:
                 except (TypeError, ValueError):
                     if explicit_key:
                         raise
-        metadata = save_metadata(self, output_format, options, strip=compressor is not None)
-        if png_key is not None and not any(chunk[0] == b"tRNS" for chunk in metadata[3]):
-            metadata[3].append((b"tRNS", png_key, False))
-        values = _save_options(output_format, options, self)
-        has_metadata = any(metadata)
-        output = None if fp is None or hasattr(fp, "write") else os.fspath(cast("FilePath", fp))
-        with progress_display(progress, show_progress=compressor is not None and compressor._show_progress, description="Compressing") as checkpoint:
-            encoded, report = _encode(
-                native,
-                output_format,
-                **values,
-                # PNG candidates can change sample values or the color type, invalidating the key.
-                compressor=None if compressor is None or png_key is not None else compressor._native,
-                target_size=None if compressor is None else compressor.target_size,
-                output=output,
-                icc_profile=metadata[2],
-                metadata_exif=metadata[0],
-                metadata_xmp=metadata[1],
-                attach_metadata=has_metadata,
-                metadata_chunks=metadata[3],
-                progress=checkpoint,
-                return_report=compressor is not None and compressor.return_report,
-            )
+        if type(self) is Image and not options and compressor is None and png_key is None and not self.info and self._exif is None:
+            output = None if fp is None or hasattr(fp, "write") else os.fspath(cast("FilePath", fp))
+            encoded, report = _encode(native, output_format, 75 if output_format == "JPEG" else 90, 6, False, 7, output=output)
+        else:
+            metadata = save_metadata(self, output_format, options, strip=compressor is not None)
+            if png_key is not None and not any(chunk[0] == b"tRNS" for chunk in metadata[3]):
+                metadata[3].append((b"tRNS", png_key, False))
+            values = _save_options(output_format, options, self)
+            has_metadata = any(metadata)
+            output = None if fp is None or hasattr(fp, "write") else os.fspath(cast("FilePath", fp))
+            with progress_display(progress, show_progress=compressor is not None and compressor._show_progress, description="Compressing") as checkpoint:
+                encoded, report = _encode(
+                    native,
+                    output_format,
+                    **values,
+                    # PNG candidates can change sample values or the color type, invalidating the key.
+                    compressor=None if compressor is None or png_key is not None else compressor._native,
+                    target_size=None if compressor is None else compressor.target_size,
+                    output=output,
+                    icc_profile=metadata[2],
+                    metadata_exif=metadata[0],
+                    metadata_xmp=metadata[1],
+                    attach_metadata=has_metadata,
+                    metadata_chunks=metadata[3],
+                    progress=checkpoint,
+                    return_report=compressor is not None and compressor.return_report,
+                )
         if fp is None:
             return encoded, report
         if hasattr(fp, "write"):
