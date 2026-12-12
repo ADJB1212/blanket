@@ -50,7 +50,8 @@ test = [
     "pytest>=9,<10",
     "pytest-xdist>=3.8.0",
     "torch>=2.13",
-    "tqdm>=4.68"
+    "tqdm>=4.68",
+    {include-group = "db"},
 ]
 bench = [
     "defusedxml>=0.7.1",
@@ -62,6 +63,11 @@ docs = [
     "zensical>=0.1.4",
     "mkdocstrings-python>=2.0.11",
     "ruff>=0.17.6",
+]
+db = [
+    "polars>=2",
+    "duckdb>=2",
+    "pyarrow>=24",
 ]
 
 [project.optional-dependencies]

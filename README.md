@@ -162,6 +162,44 @@ do not promise byte-exact Pillow output. Start with
 [sample precision](https://adjb1212.github.io/blanket-docs/high-bit-depth/), and
 [Pillow interoperability](https://adjb1212.github.io/blanket-docs/pillow-interop/).
 
+## Arrow, Polars and DuckDB
+
+Install `pyarrow>=24` and optionally `polars>=2` or `duckdb>=2`.
+`ImageArrow.to_arrow(images)` returns a nullable struct column. Each row
+stores mode, width, height, bit depth, palette mode, palette and packed pixels.
+Images can differ in size and mode. The snapshot covers the current frame and
+excludes file metadata and `image.info`, including transparency keys.
+
+For equal-size images with the same mode and depth, `tensor=True` exposes
+`pixels` as a fixed-size numeric array in row-major, channels-last order.
+Polars and DuckDB can then operate directly on the samples.
+
+```python
+import polars as pl
+from blanket import Image, ImageArrow
+
+images = [Image.frombytes("L", (2, 1), b"\x01\x02"), None, Image.new("L", (2, 1), 5)]
+frame = ImageArrow.to_polars(images, tensor=True).to_frame()
+image = pl.col("image")
+pixels = image.struct.field("pixels")
+flipped = frame.filter(image.struct.field("width") == 2).select(
+    image.struct.with_fields(pixels=pixels.arr.reverse())
+)
+restored = list(ImageArrow.from_polars(flipped["image"]))
+
+relation = ImageArrow.to_duckdb(images, tensor=True)
+total = relation.filter("image.width = 2").aggregate("sum(list_sum(image.pixels))")
+assert total.fetchall() == [(13,)]
+```
+
+`from_arrow`, `from_polars` and `from_duckdb` yield independent images and
+preserve nulls as `None`. For a standalone Arrow fixed-shape tensor column,
+use `ImageArrow.to_tensor(images)` and `ImageArrow.from_tensor(column, mode)`.
+The shape is HW or HWC. Supply `bit_depth=10` or `12` for reduced-precision
+uint16 samples. Standalone tensors carry palette indices only. Tensor export
+requires at least one non-null, nonempty image and byte-aligned little-endian
+samples. Use the default binary column for modes `1` and `I;16B`.
+
 ## Supported formats
 
 | Support        | Formats                                                                                                                                |

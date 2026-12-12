@@ -882,7 +882,7 @@ into a full-spectrum visual computing platform.
 - [ ] **Distributed graph execution** — serialize and schedule imaging DAGs
       across worker pools or clusters with Arrow/IPC transport and deterministic
       tile partitioning
-- [ ] **Apache Arrow, Polars, and DuckDB integration** — first-class Arrow
+- [x] **Apache Arrow, Polars, and DuckDB integration** — first-class Arrow
       image/tensor column adapters so DataFrames and analytical SQL engines can
       filter, transform, and aggregate media natively
 
