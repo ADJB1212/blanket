@@ -21,6 +21,14 @@ def test_gimp_palette_rejects_long_lines(tmp_path: Path) -> None:
     assert_raises(OSError, lambda: ImagePalette.load(path))
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "CMYK"])
+def test_sequence_colors_keep_first_index_and_partial_entry(container, mode):
+    entry = tuple(range(len(mode)))
+    palette = ImagePalette.ImagePalette(mode, container(entry * 2 + (17, 23)))
+    assert palette.colors == {entry: 0, (17, 23): 2}
+
+
 def test_save_path(tmp_path: Path) -> None:
     path = tmp_path / "palette.pal"
     palette = ImagePalette.wedge()

@@ -7,6 +7,7 @@ __lazy_modules__ = {"collections.abc", "array", "os", "pathlib", "blanket._palet
 import math
 import os
 from array import array
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -114,7 +115,14 @@ class ImagePalette:
             palette = self.palette
             if self.rawmode and self.rawmode != self.mode:
                 palette = palette_decode(self.mode, self.rawmode, bytes(palette))
-            self._colors = palette_colors(palette, len(self.mode))
+            channels = len(self.mode)
+            if type(palette) in (list, tuple) and channels:
+                colors: dict[tuple[int, ...], int] = {}
+                for index, entry in enumerate(batched(palette, channels)):
+                    colors.setdefault(entry, index)
+                self._colors = colors
+            else:
+                self._colors = palette_colors(palette, channels)
         return self._colors
 
     @colors.setter
