@@ -156,6 +156,23 @@ def test_histogram_snapshot_survives_source_changes_and_close() -> None:
     same(stat, reference)
 
 
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+def test_mapped_statistics_keep_native_snapshot_until_histogram_access(depth: int) -> None:
+    np = pytest.importorskip("numpy")
+    pixels = np.array([[1, 2, 3]], dtype=np.uint8 if depth == 8 else np.uint16)
+    image = Image.fromarray(pixels, bit_depth=depth, copy=False)
+    stat = ImageStat.Stat(image)
+    pixels[:] = 0
+    image.close()
+    assert stat.mean == [2.0]
+    assert not isinstance(stat._histogram, list)
+    assert len(stat.h) == 1 << depth
+    assert stat.h[1:4] == [1, 1, 1]
+    stat.h[3] = 0
+    assert stat.extrema == [(1, 2)]
+    assert stat.mean == [2.0]
+
+
 def test_lazy_properties_follow_histogram_mutation_and_cache_independently() -> None:
     histogram = [0] * 256
     histogram[10] = 2

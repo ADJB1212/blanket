@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 
 from . import Image
 from ._blanket import stat_count, stat_extrema, stat_histogram, stat_histogram2d, stat_median, stat_normalize, stat_rgb_parade, stat_snapshot, stat_sqrt, stat_sum, stat_variance, stat_vectorscope
+from ._buffer import MappedImage
 
 __all__ = ["Global", "Stat", "histogram2d", "rgb_parade", "vectorscope"]
 
@@ -163,10 +164,10 @@ class Stat:
         if isinstance(image_or_list, list):
             self.h = image_or_list
         elif isinstance(image_or_list, Image.Image):
-            if type(image_or_list) is Image.Image:
-                image_or_list.load()
+            if type(image_or_list) is Image.Image or (type(image_or_list) is MappedImage and (mask is None or image_or_list.bit_depth in (10, 12, 16))):
+                image_or_list._ensure_loaded()
                 if mask is not None:
-                    mask.load()
+                    mask._ensure_loaded()
                 if image_or_list.bit_depth in (10, 12, 16):
                     self._bins = 1 << image_or_list.bit_depth
                 self._histogram = stat_snapshot(image_or_list._native, mask._native if mask is not None else None)
