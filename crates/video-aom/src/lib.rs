@@ -21,6 +21,6 @@ fn _encode_av1(
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_decoder(VideoCodec::Av1, Av1Decoder::open);
+    register_decoder(VideoCodec::Av1, Av1Decoder::open)?;
     module.add_function(wrap_pyfunction!(_encode_av1, module)?)
 }

@@ -32,7 +32,7 @@ use self::demux::Mp4Demuxer;
 pub use self::demux::{ColorInfo, TrackInfo, VideoCodec, iter_length_prefixed_nals};
 pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, EncodedVideo, EncodedVideoParts, Mp4Writer, VideoSample};
-pub use self::unpack::{ChromaFormat, ColorMatrix, YuvFrame, yuv_to_rgb_image};
+pub use self::unpack::{ChromaFormat, ColorMatrix, YuvFrame, borrow_plane, yuv_to_rgb_image};
 
 const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 
@@ -83,6 +83,13 @@ enum VideoData {
     },
 }
 
+fn zeroed_bytes(len: usize) -> PyResult<Vec<u8>> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 buffer"))?;
+    data.resize(len, 0);
+    Ok(data)
+}
+
 impl VideoData {
     fn open(path: &Path) -> PyResult<Self> {
         let file = File::open(path)?;
@@ -111,11 +118,11 @@ impl VideoData {
         usize::try_from(offset).ok().and_then(|start| bytes.get(start..)?.get(..len)).ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
     }
 
-    fn read_range(&self, offset: u64, len: usize) -> io::Result<Cow<'_, [u8]>> {
+    fn read_range(&self, offset: u64, len: usize) -> PyResult<Cow<'_, [u8]>> {
         match self {
             Self::Memory(bytes) => Ok(Cow::Borrowed(Self::slice(bytes.as_ref(), offset, len)?)),
             Self::File { .. } => {
-                let mut data = vec![0; len];
+                let mut data = zeroed_bytes(len)?;
                 self.read_exact_at(offset, &mut data)?;
                 Ok(Cow::Owned(data))
             }
@@ -132,7 +139,7 @@ impl VideoData {
             Self::File { file, .. } => file.read_exact_at(data, offset),
             #[cfg(not(unix))]
             Self::File { file, .. } => {
-                let mut file = file.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut file = file.lock().map_err(|_| io::Error::other("video file state is invalid"))?;
                 file.seek(SeekFrom::Start(offset))?;
                 file.read_exact(data)
             }
@@ -141,12 +148,16 @@ impl VideoData {
 }
 
 impl VideoSource {
-    fn snapshot(&self) -> Arc<VideoData> {
-        Arc::clone(&self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    fn lock_source(&self) -> PyResult<std::sync::MutexGuard<'_, Arc<VideoData>>> {
+        self.0.lock().map_err(|_| PyOSError::new_err("video source state is invalid"))
+    }
+
+    fn snapshot(&self) -> PyResult<Arc<VideoData>> {
+        Ok(Arc::clone(&*self.lock_source()?))
     }
 
     fn decoder(&self) -> PyResult<Decoder> {
-        Decoder::new(Mp4Demuxer::new(self.snapshot())?)
+        Decoder::new(Mp4Demuxer::new(self.snapshot()?)?)
     }
 }
 
@@ -162,26 +173,26 @@ fn persist_file(file: NamedTempFile, path: &Path) -> std::io::Result<File> {
 #[pymethods]
 impl VideoSource {
     #[staticmethod]
-    fn open(py: Python<'_>, path: PathBuf) -> PyResult<DecodedVideoParts> {
+    fn open(py: Python<'_>, path: PathBuf, max_bytes: Option<usize>) -> PyResult<DecodedVideoParts> {
         py.detach(|| {
             let mp4 = Arc::new(VideoData::open(&path)?);
             let demuxer = Mp4Demuxer::new(Arc::clone(&mp4))?;
             let codec = demuxer.track().codec.name();
             let timing = demuxer.timing().map(|timing| (timing.timescale, timing.ticks));
-            let frames = Decoder::new(demuxer)?.into_frames()?;
+            let frames = Decoder::new(demuxer)?.into_frames(max_bytes)?;
             u32::try_from(frames.len()).map_err(|_| PyOSError::new_err("too many video frames"))?;
             Ok((Self(Mutex::new(mp4)), codec, timing, frames))
         })
     }
 
-    fn decode_frames(&self, py: Python<'_>) -> PyResult<Vec<Image>> {
-        py.detach(|| self.decoder()?.into_frames())
+    fn decode_frames(&self, py: Python<'_>, max_bytes: Option<usize>) -> PyResult<Vec<Image>> {
+        py.detach(|| self.decoder()?.into_frames(max_bytes))
     }
 
     /// The size of the complete MP4 in bytes.
     #[getter]
-    fn nbytes(&self) -> usize {
-        self.snapshot().len()
+    fn nbytes(&self) -> PyResult<usize> {
+        Ok(self.snapshot()?.len())
     }
 
     /// Return the complete MP4 file as bytes.
@@ -189,7 +200,7 @@ impl VideoSource {
     /// A file-backed video reads from the file and can raise OSError if the
     /// contents cannot be read. `bytes(video)` is equivalent to `video.tobytes()`.
     fn tobytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let source = self.snapshot();
+        let source = self.snapshot()?;
         match source.as_ref() {
             VideoData::Memory(Mp4Bytes::Python(bytes)) => Ok(bytes.into_pyobject(py)?),
             VideoData::Memory(Mp4Bytes::Native(data)) => {
@@ -197,7 +208,7 @@ impl VideoSource {
                 // keep their snapshot until they finish.
                 let bytes = PyBytes::new(py, data);
                 let promoted = Arc::new(VideoData::Memory(Mp4Bytes::Python(bytes.clone().into())));
-                let mut current = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut current = self.lock_source()?;
                 if Arc::ptr_eq(&current, &source) {
                     *current = promoted;
                 }
@@ -212,7 +223,7 @@ impl VideoSource {
     fn write(&self, py: Python<'_>, path: &Bound<'_, PyAny>, progress: Option<Py<PyAny>>) -> PyResult<()> {
         let progress = Progress::new(py, progress)?;
         progress.checkpoint()?;
-        let source = self.snapshot();
+        let source = self.snapshot()?;
         if path.hasattr("write")? {
             let write_all = py.import("blanket._io")?.getattr("write_all")?;
             match source.as_ref() {
@@ -268,7 +279,7 @@ impl VideoData {
                 }
             }
             VideoData::File { len, .. } => {
-                let mut buffer = vec![0; (*len).min(WRITE_CHUNK_SIZE)];
+                let mut buffer = zeroed_bytes((*len).min(WRITE_CHUNK_SIZE))?;
                 for offset in (0..*len).step_by(WRITE_CHUNK_SIZE) {
                     if offset > 0 {
                         progress.checkpoint()?;

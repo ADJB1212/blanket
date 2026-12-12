@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use blanket_codec_common::CodecErrorKind;
 use blanket_core::Image;
-use pyo3::exceptions::{PyMemoryError, PyOSError};
+use pyo3::exceptions::{PyMemoryError, PyOSError, PyRuntimeError};
 use pyo3::marker::Ungil;
 use pyo3::prelude::*;
 
@@ -25,14 +25,18 @@ static HEVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
 static VVC_DECODER: OnceLock<DecoderFactory> = OnceLock::new();
 
 /// Register a native codec decoder backend for the given video codec.
-pub fn register_decoder(codec: VideoCodec, factory: DecoderFactory) {
+pub fn register_decoder(codec: VideoCodec, factory: DecoderFactory) -> PyResult<()> {
     let slot = match codec {
         VideoCodec::H264 => &H264_DECODER,
         VideoCodec::Av1 => &AV1_DECODER,
         VideoCodec::Hevc => &HEVC_DECODER,
         VideoCodec::Vvc => &VVC_DECODER,
     };
-    let _ = slot.set(factory);
+    let registered = *slot.get_or_init(|| factory);
+    if !std::ptr::fn_addr_eq(registered, factory) {
+        return Err(PyRuntimeError::new_err(format!("conflicting {} video decoder registration", codec.name())));
+    }
+    Ok(())
 }
 
 fn create_codec_decoder(track: &TrackInfo) -> PyResult<Box<dyn CodecDecoder>> {
@@ -69,7 +73,7 @@ impl VideoDecoder {
 
     fn __next__(&self, py: Python<'_>) -> PyResult<Option<Image>> {
         py.detach(|| {
-            let mut decoder = self.decoder.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut decoder = self.decoder.lock().map_err(|_| PyOSError::new_err("video decoder state is invalid"))?;
             let Some(open) = decoder.as_mut() else { return Ok(None) };
             let frame = open.next_frame();
             if !matches!(&frame, Ok(Some(_))) {
@@ -106,9 +110,17 @@ impl Decoder {
         Ok(Self { demuxer, codec, sample: Vec::new(), flushed: false })
     }
 
-    pub(crate) fn into_frames(mut self) -> PyResult<Vec<Image>> {
+    pub(crate) fn into_frames(mut self, max_bytes: Option<usize>) -> PyResult<Vec<Image>> {
         let mut frames = Vec::new();
+        let mut remaining = max_bytes.unwrap_or(usize::MAX);
         while let Some(frame) = self.next_frame()? {
+            remaining = remaining.checked_sub(frame.raw_data()?.len()).ok_or_else(|| {
+                CodecErrorKind::ResourceLimit.into_pyerr(
+                    "decoded video exceeds MAX_DECODED_BYTES; use Video.iter_frames() to stream frames".to_owned(),
+                    Some("MP4"),
+                    "decode",
+                )
+            })?;
             frames.try_reserve(1).map_err(|_| PyMemoryError::new_err("cannot allocate video frames"))?;
             frames.push(frame);
         }
@@ -134,5 +146,24 @@ impl Decoder {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_is_idempotent_but_rejects_conflicts() {
+        fn first(_: &TrackInfo) -> PyResult<Box<dyn CodecDecoder>> {
+            Err(PyOSError::new_err("first"))
+        }
+        fn second(_: &TrackInfo) -> PyResult<Box<dyn CodecDecoder>> {
+            Err(PyOSError::new_err("second"))
+        }
+        register_decoder(VideoCodec::Av1, first).unwrap();
+        register_decoder(VideoCodec::Av1, first).unwrap();
+        assert!(register_decoder(VideoCodec::Av1, second).is_err());
+        register_decoder(VideoCodec::Av1, first).unwrap();
     }
 }

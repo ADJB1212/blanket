@@ -124,16 +124,35 @@ pub fn yuv_to_rgb_image(frame: &YuvFrame<'_>) -> PyResult<Image> {
     }
 }
 
-fn validate_plane(plane: &[u8], stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<()> {
+/// Borrow the visible extent of a native plane, excluding final row padding.
+///
+/// # Safety
+/// The owner must keep the plane alive and immutable for the borrow. The
+/// visible rows and intervening padding must be initialized in one allocation.
+pub unsafe fn borrow_plane(_owner: &impl Sized, ptr: *const u8, stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<&[u8]> {
+    if ptr.is_null() || width == 0 || !matches!(sample_bytes, 1 | 2) {
+        return Err(corrupt_error("invalid decoded video plane"));
+    }
+    let len = plane_len(stride, width, height, sample_bytes)?;
+    // SAFETY: The caller guarantees readable storage through the final visible sample.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+fn plane_len(stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<usize> {
     let row_bytes = width.checked_mul(sample_bytes).ok_or_else(|| corrupt_error("plane width overflow"))?;
     if stride < row_bytes {
         return Err(corrupt_error("decoded plane stride is smaller than row width"));
     }
-    let min_bytes = height
+    height
         .checked_sub(1)
         .and_then(|rows| rows.checked_mul(stride))
         .and_then(|prefix| prefix.checked_add(row_bytes))
-        .ok_or_else(|| corrupt_error("decoded plane size overflow"))?;
+        .filter(|&len| len <= isize::MAX as usize)
+        .ok_or_else(|| corrupt_error("decoded plane size overflow"))
+}
+
+fn validate_plane(plane: &[u8], stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<()> {
+    let min_bytes = plane_len(stride, width, height, sample_bytes)?;
     if plane.len() < min_bytes {
         return Err(corrupt_error("decoded plane buffer is truncated"));
     }
@@ -472,6 +491,18 @@ fn corrupt_error(message: &str) -> PyErr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_plane_excludes_last_row_padding() {
+        Python::initialize();
+        let data = [0_u8; 14];
+        // SAFETY: Two six-byte rows separated by two initialized padding bytes.
+        let plane = unsafe { borrow_plane(&data, data.as_ptr(), 8, 3, 2, 2) }.unwrap();
+        assert_eq!(plane.len(), data.len());
+        assert!(plane_len(5, 3, 2, 2).is_err());
+        assert!(plane_len(usize::MAX, 1, 2, 1).is_err());
+        assert!(plane_len(isize::MAX as usize, 1, 2, 1).is_err());
+    }
 
     #[test]
     fn planar_simd_matches_scalar_with_padding_and_odd_sizes() {

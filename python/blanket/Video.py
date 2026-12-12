@@ -36,7 +36,11 @@ if TYPE_CHECKING:
 
     type _Frames = Iterable[Image | _ArrayFrame]
 
-__all__ = ["Codec", "Video", "decode", "encode", "iter_frames", "write"]
+__all__ = ["MAX_DECODED_BYTES", "Codec", "Video", "decode", "encode", "iter_frames", "write"]
+
+
+MAX_DECODED_BYTES: int | None = 2 * 1024**3
+"""Maximum total RGB pixel bytes for eager decoding and frame caching. Set to None to disable."""
 
 
 class Codec(StrEnum):
@@ -78,7 +82,7 @@ class Video:
         """Load an MP4 and decode all its frames, as in ``blanket.Video.decode()``."""
         from .Image import Image
 
-        source, codec, timing, decoded = _VideoSource.open(fspath(path))
+        source, codec, timing, decoded = _VideoSource.open(fspath(path), MAX_DECODED_BYTES)
         frames = tuple(Image(frame) for frame in decoded)
         return Video(source, codec, timing, frames[0].size, len(frames), frames)
 
@@ -87,14 +91,15 @@ class Video:
         """Return the cached RGB images in display order.
 
         Encoded videos decode all frames on first access. Pixel edits affect
-        the cached images. MP4 output uses the original data.
+        the cached images. MP4 output uses the original data. Initial decoding
+        is subject to the module's MAX_DECODED_BYTES limit.
         """
         if self._frames is None:
             from .Image import Image
 
             with self._frames_lock:
                 if self._frames is None:
-                    self._frames = tuple(Image(frame) for frame in self._source.decode_frames())
+                    self._frames = tuple(Image(frame) for frame in self._source.decode_frames(MAX_DECODED_BYTES))
         return self._frames
 
     def _encoding_source(self) -> _VideoSource | tuple[Image, ...]:
@@ -233,7 +238,9 @@ def decode(path: FilePath) -> Video:
     """
     Decode the first visual track of an MP4 into a ``Video``.
 
-    This loads all frames into memory. Use ``iter_frames()`` to stream them
+    This loads all frames into memory. The module's MAX_DECODED_BYTES limit
+    defaults to 2 GiB of decoded RGB pixels. Set it to None to disable the
+    limit for trusted inputs. Use ``iter_frames()`` to stream them
     one at a time. The returned video keeps the MP4 file open for ``tobytes()``
     and ``write()``.
 

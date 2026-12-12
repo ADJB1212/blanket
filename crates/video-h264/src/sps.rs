@@ -12,7 +12,8 @@ pub(super) fn parse(nal: &[u8]) -> PyResult<Option<ColorInfo>> {
         return Err(CodecErrorKind::Unsupported.into_pyerr("unsupported H.264 profile".to_owned(), Some("MP4"), "decode"));
     }
     // Remove emulation prevention bytes before reading the SPS bit fields.
-    let mut rbsp = Vec::with_capacity(payload.len());
+    let mut rbsp = Vec::new();
+    rbsp.try_reserve_exact(payload.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate H.264 parameter set"))?;
     for (i, &byte) in payload.iter().enumerate() {
         if byte != 3 || i < 2 || payload[i - 2..i] != [0, 0] {
             rbsp.push(byte);

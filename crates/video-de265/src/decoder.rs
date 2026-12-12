@@ -1,11 +1,12 @@
 use std::ffi::{CStr, c_int};
 use std::ptr::{NonNull, null_mut};
-use std::slice;
 use std::sync::Once;
 
 use blanket_codec_common::{CodecErrorKind, MAX_IMAGE_PIXELS};
 use blanket_core::Image;
-use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, iter_length_prefixed_nals, yuv_to_rgb_image};
+use blanket_video::{
+    ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, borrow_plane, iter_length_prefixed_nals, yuv_to_rgb_image,
+};
 use de265_sys as ffi;
 use pyo3::prelude::*;
 
@@ -89,9 +90,9 @@ impl CodecDecoder for HevcDecoder {
             // SAFETY: The decoder context is live.
             let img = unsafe { ffi::de265_peek_next_picture(self.context.0.as_ptr()) };
             if !img.is_null() {
-                let _guard = PictureGuard { ctx: &self.context };
-                // SAFETY: `img` remains valid until `de265_release_next_picture` runs in `_guard`.
-                let image = unsafe { convert_de265_image(img, self.color) }?;
+                let guard = PictureGuard { ctx: &self.context };
+                // SAFETY: `img` remains valid until `de265_release_next_picture` runs in `guard`.
+                let image = unsafe { convert_de265_image(&guard, img, self.color) }?;
                 return Ok(Some(image));
             }
             if !self.has_more {
@@ -164,7 +165,9 @@ fn parse_hvcc(config: &[u8], mut push: impl FnMut(&[u8]) -> PyResult<()>) -> PyR
     Ok(nal_length_size)
 }
 
-unsafe fn convert_de265_image(img: *const ffi::de265_image, container_color: Option<ColorInfo>) -> PyResult<Image> {
+/// # Safety
+/// The picture must be the live output held by guard.
+unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_image, container_color: Option<ColorInfo>) -> PyResult<Image> {
     // SAFETY: The caller ensures `img` is a live `de265_image` pointer.
     let (width, height, chroma, bpp, full_range_flag, mc_raw) = unsafe {
         (
@@ -198,7 +201,9 @@ unsafe fn convert_de265_image(img: *const ffi::de265_image, container_color: Opt
         )
     };
     let y_stride = usize::try_from(y_stride).map_err(|_| corrupt_error("invalid HEVC luma stride"))?;
-    let y_plane = plane_slice(y_ptr, y_stride, height as usize)?;
+    let bytes = if bit_depth > 8 { 2 } else { 1 };
+    // SAFETY: The picture guard holds the decoder's strided luma storage, including row padding.
+    let y_plane = unsafe { borrow_plane(guard, y_ptr, y_stride, width as usize, height as usize, bytes) }?;
     let (u_plane, v_plane, u_stride, v_stride) = if chroma == ChromaFormat::Mono {
         (&[][..], &[][..], 0, 0)
     } else {
@@ -207,7 +212,14 @@ unsafe fn convert_de265_image(img: *const ffi::de265_image, container_color: Opt
         let ch_height = usize::try_from(ch_height).map_err(|_| corrupt_error("invalid HEVC chroma height"))?;
         let u_stride = usize::try_from(u_stride).map_err(|_| corrupt_error("invalid HEVC chroma stride"))?;
         let v_stride = usize::try_from(v_stride).map_err(|_| corrupt_error("invalid HEVC chroma stride"))?;
-        (plane_slice(u_ptr, u_stride, ch_height)?, plane_slice(v_ptr, v_stride, ch_height)?, u_stride, v_stride)
+        // SAFETY: Both chroma channels belong to the guarded picture.
+        let ch_width = unsafe { ffi::de265_get_image_width(img, 1) };
+        let ch_width = usize::try_from(ch_width).map_err(|_| corrupt_error("invalid HEVC chroma width"))?;
+        // SAFETY: The guard keeps the strided chroma planes and their row padding live.
+        let (u, v) = unsafe {
+            (borrow_plane(guard, u_ptr, u_stride, ch_width, ch_height, bytes)?, borrow_plane(guard, v_ptr, v_stride, ch_width, ch_height, bytes)?)
+        };
+        (u, v, u_stride, v_stride)
     };
 
     let mc = if mc_raw == 2 { container_color.map_or(mc_raw, |c| i32::from(c.matrix_coefficients)) } else { mc_raw };
@@ -229,15 +241,6 @@ unsafe fn convert_de265_image(img: *const ffi::de265_image, container_color: Opt
         planes: [y_plane, u_plane, v_plane],
         strides: [y_stride, u_stride, v_stride],
     })
-}
-
-fn plane_slice<'a>(ptr: *const u8, stride: usize, rows: usize) -> PyResult<&'a [u8]> {
-    if ptr.is_null() {
-        return Err(corrupt_error("libde265 returned a null image plane"));
-    }
-    let len = stride.checked_mul(rows).ok_or_else(|| corrupt_error("HEVC plane size overflow"))?;
-    // SAFETY: The plane buffer remains valid for the lifetime of the peeked picture guard.
-    Ok(unsafe { slice::from_raw_parts(ptr, len) })
 }
 
 fn check_status(err: ffi::de265_error) -> PyResult<()> {

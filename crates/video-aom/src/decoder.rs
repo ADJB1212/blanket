@@ -1,11 +1,10 @@
-use std::ffi::{CStr, c_int, c_uint, c_void};
+use std::ffi::{CStr, c_int, c_uint};
 use std::ptr::{null, null_mut};
-use std::slice;
 
 use aom_sys as ffi;
 use blanket_codec_common::{CodecErrorKind, MAX_IMAGE_PIXELS};
 use blanket_core::Image;
-use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, yuv_to_rgb_image};
+use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, borrow_plane, yuv_to_rgb_image};
 use pyo3::prelude::*;
 
 struct Context(Box<ffi::aom_codec_ctx_t>);
@@ -53,7 +52,11 @@ impl Av1Decoder {
                 MAX_IMAGE_PIXELS as c_uint,
             ))?;
         }
-        let pending_config = track.config[4..].to_vec();
+        let mut pending_config = Vec::new();
+        pending_config
+            .try_reserve_exact(track.config.len() - 4)
+            .map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate AV1 configuration"))?;
+        pending_config.extend_from_slice(&track.config[4..]);
         Ok(Box::new(Self { context, iter: null(), pending_config, color: track.color }))
     }
 }
@@ -65,6 +68,7 @@ impl CodecDecoder for Av1Decoder {
         }
         let mut config = std::mem::take(&mut self.pending_config);
         let sample = if !config.is_empty() && !contains_sequence_header(data) {
+            config.try_reserve(data.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate AV1 sample"))?;
             config.extend_from_slice(data);
             &config
         } else {
@@ -88,11 +92,14 @@ impl CodecDecoder for Av1Decoder {
         let Some(img) = (unsafe { ffi::aom_codec_get_frame(&raw mut *self.context.0, &raw mut self.iter).as_ref() }) else {
             return Ok(None);
         };
-        convert_aom_image(img, self.color).map(Some)
+        // SAFETY: The decoder owns the returned image until the next decode call.
+        unsafe { convert_aom_image(img, self.color) }.map(Some)
     }
 }
 
-fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<ColorInfo>) -> PyResult<Image> {
+/// # Safety
+/// The image must be a live libaom output with readable strided planes.
+unsafe fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<ColorInfo>) -> PyResult<Image> {
     let width = img.d_w;
     let height = img.d_h;
     let bit_depth = u8::try_from(img.bit_depth).map_err(|_| corrupt_error("invalid AV1 frame bit depth"))?;
@@ -119,11 +126,20 @@ fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<ColorInfo>)
         ChromaFormat::Yuv420 => (height as usize).div_ceil(2),
         ChromaFormat::Yuv422 | ChromaFormat::Yuv444 => height as usize,
     };
-    let y_plane = plane_slice(img.planes[0], y_stride, height as usize)?;
+    let c_width = if chroma == ChromaFormat::Yuv444 { width as usize } else { (width as usize).div_ceil(2) };
+    let bytes = if bit_depth > 8 { 2 } else { 1 };
+    // SAFETY: libaom owns the strided planes, including row padding, while img is borrowed.
+    let y_plane = unsafe { borrow_plane(img, img.planes[0], y_stride, width as usize, height as usize, bytes) }?;
     let (u_plane, v_plane) = if chroma == ChromaFormat::Mono {
         (&[][..], &[][..])
     } else {
-        (plane_slice(img.planes[u_idx], u_stride, c_height)?, plane_slice(img.planes[v_idx], v_stride, c_height)?)
+        // SAFETY: Both chroma planes have the subsampled extent for this format.
+        unsafe {
+            (
+                borrow_plane(img, img.planes[u_idx], u_stride, c_width, c_height, bytes)?,
+                borrow_plane(img, img.planes[v_idx], v_stride, c_width, c_height, bytes)?,
+            )
+        }
     };
 
     let mc = if img.mc == ffi::aom_matrix_coefficients_AOM_CICP_MC_UNSPECIFIED {
@@ -149,15 +165,6 @@ fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<ColorInfo>)
         planes: [y_plane, u_plane, v_plane],
         strides: [y_stride, u_stride, v_stride],
     })
-}
-
-fn plane_slice<'a>(ptr: *const u8, stride: usize, rows: usize) -> PyResult<&'a [u8]> {
-    if ptr.is_null() {
-        return Err(corrupt_error("libaom returned a null image plane"));
-    }
-    let len = stride.checked_mul(rows).ok_or_else(|| corrupt_error("AV1 plane size overflow"))?;
-    // SAFETY: `aom_image_t` plane buffers remain valid until the next `aom_codec_decode` or destroy call.
-    Ok(unsafe { slice::from_raw_parts(ptr, len) })
 }
 
 fn check(status: ffi::aom_codec_err_t) -> PyResult<()> {
@@ -208,6 +215,3 @@ fn contains_sequence_header(mut data: &[u8]) -> bool {
 fn corrupt_error(message: &str) -> PyErr {
     CodecErrorKind::Corrupt.into_pyerr(message.to_owned(), Some("MP4"), "decode")
 }
-
-// Keep unused-import lint happy if c_void isn't used elsewhere.
-const _: *const c_void = null();

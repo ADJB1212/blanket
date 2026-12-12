@@ -124,6 +124,9 @@ impl Mp4Demuxer {
             VideoData::Memory(bytes) => Ok(Some(VideoData::slice(bytes.as_ref(), sample.offset, size)?)),
             VideoData::File { .. } => {
                 if buffer.len() < size {
+                    buffer
+                        .try_reserve_exact(size - buffer.len())
+                        .map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 sample"))?;
                     buffer.resize(size, 0);
                 }
                 let data = &mut buffer[..size];
@@ -256,9 +259,11 @@ fn parse_stsd(stbl: &[u8]) -> PyResult<TrackInfo> {
         validate_dimensions(width, height).map_err(|msg| resource_error(&msg))?;
     }
     let children = &entry_payload[78..];
-    let config = find_child(children, config_tag)?
-        .ok_or_else(|| corrupt_error(&format!("MP4 video sample entry is missing {} box", String::from_utf8_lossy(&config_tag))))?
-        .to_vec();
+    let payload = find_child(children, config_tag)?
+        .ok_or_else(|| corrupt_error(&format!("MP4 video sample entry is missing {} box", String::from_utf8_lossy(&config_tag))))?;
+    let mut config = Vec::new();
+    config.try_reserve_exact(payload.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 configuration"))?;
+    config.extend_from_slice(payload);
     let color = find_child(children, *b"colr")?.and_then(parse_colr);
     Ok(TrackInfo { codec, width, height, config, color })
 }
@@ -274,9 +279,6 @@ fn parse_colr(colr: &[u8]) -> Option<ColorInfo> {
 
 fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
     let (constant, count, entries) = parse_stsz(stbl, file_len)?;
-    if count == 0 {
-        return Ok(SampleTable::default());
-    }
     let mut chunks = parse_chunk_offsets(stbl)?;
     let stsc = find_child(stbl, *b"stsc")?.ok_or_else(|| corrupt_error("MP4 video track is missing stsc box"))?;
     let stsc_count = stsc.get(4..8).and_then(read_u32_be).map(|n| n as usize).ok_or_else(|| corrupt_error("truncated MP4 stsc box"))?;
@@ -297,6 +299,12 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
         }
         previous = first;
     }
+    if count == 0 && runs.is_empty() && chunks.len() == 0 {
+        return Ok(SampleTable::default());
+    }
+    if previous as usize > chunks.len() {
+        return Err(corrupt_error("MP4 stsc entry exceeds chunk count"));
+    }
     if runs.first().map(|entry| parse_run(entry).0) != Some(1) {
         return Err(corrupt_error("MP4 stsc table does not start at chunk 1"));
     }
@@ -309,7 +317,7 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
     let capacity = chunks.len().min(count);
     samples.offsets.try_reserve_exact(capacity).map_err(memory_error)?;
     samples.ends.try_reserve_exact(capacity).map_err(memory_error)?;
-    let mut index = 0;
+    let mut index = 0_usize;
     let mut runs = runs.iter().map(parse_run).peekable();
     while let Some((first, per_chunk, desc)) = runs.next() {
         let chunk_count = runs.peek().map_or_else(|| chunks.len(), |next| (next.0 - first) as usize);
@@ -317,7 +325,10 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
             if desc != 1 {
                 return Err(unsupported_error("multiple MP4 sample descriptions are not supported"));
             }
-            let end = index + (per_chunk as usize).min(count - index);
+            let end = index
+                .checked_add(per_chunk as usize)
+                .filter(|&end| end <= count)
+                .ok_or_else(|| corrupt_error("MP4 chunk exceeds declared sample count"))?;
             let bytes = if constant == 0 {
                 samples.sizes.extend(entries[index..end].iter().copied().map(u32::from_be_bytes));
                 samples.sizes[index..end].iter().map(|&size| u64::from(size)).sum()
@@ -330,13 +341,13 @@ fn parse_sample_table(stbl: &[u8], file_len: u64) -> PyResult<SampleTable> {
             samples.offsets.push(offset);
             samples.ends.push(end as u32);
             index = end;
-            if index == count {
-                samples.offset = samples.offsets[0];
-                return Ok(samples);
-            }
         }
     }
-    Err(corrupt_error("MP4 sample-to-chunk table does not cover all samples"))
+    if index != count {
+        return Err(corrupt_error("MP4 sample-to-chunk table does not cover all samples"));
+    }
+    samples.offset = samples.offsets[0];
+    Ok(samples)
 }
 
 fn parse_stsz(stbl: &[u8], file_len: u64) -> PyResult<(u32, usize, &[[u8; 4]])> {
@@ -541,6 +552,19 @@ mod tests {
         assert_eq!((samples[0].offset, samples[0].size), (100, 10));
         assert_eq!((samples[1].offset, samples[1].size), (110, 10));
         assert_eq!((samples[2].offset, samples[2].size), (200, 10));
+    }
+
+    #[test]
+    fn rejects_inconsistent_chunk_coverage() {
+        Python::initialize();
+        let words = |values: &[u32]| values.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>();
+        let offsets = full_box(*b"stco", &words(&[2, 100, 200]));
+        for (count, runs) in [(1, vec![1, 1, 1, 1]), (3, vec![1, 1, 2, 1]), (3, vec![1, 1, 1, 1]), (2, vec![2, 1, 1, 1, 3, 1, 1]), (0, vec![0])] {
+            let sizes = full_box(*b"stsz", &words(&[10, count]));
+            let mapping = full_box(*b"stsc", &words(&runs));
+            let table = [sizes.as_slice(), &mapping, &offsets].concat();
+            assert!(parse_sample_table(&table, 500).is_err());
+        }
     }
 
     #[test]

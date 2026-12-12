@@ -56,6 +56,7 @@ impl H264Decoder {
         if header & 31 == 7 {
             self.color = crate::sps::parse(nal)?.or(self.color);
         }
+        self.packet.try_reserve(nal.len().saturating_add(4)).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate H.264 sample"))?;
         self.packet.extend_from_slice(&[0, 0, 0, 1]);
         self.packet.extend_from_slice(nal);
         Ok(())

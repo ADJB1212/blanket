@@ -1,10 +1,11 @@
 use std::ffi::{CStr, c_int};
 use std::ptr::{NonNull, null_mut};
-use std::slice;
 
 use blanket_codec_common::CodecErrorKind;
 use blanket_core::Image;
-use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, iter_length_prefixed_nals, yuv_to_rgb_image};
+use blanket_video::{
+    ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, borrow_plane, iter_length_prefixed_nals, yuv_to_rgb_image,
+};
 use pyo3::prelude::*;
 use vvdec_sys as ffi;
 
@@ -61,11 +62,10 @@ impl VvcDecoder {
 
 impl CodecDecoder for VvcDecoder {
     fn decode_sample(&mut self, data: &[u8]) -> PyResult<()> {
-        self.au_buf.reserve(data.len());
+        self.au_buf.try_reserve(data.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate VVC sample"))?;
         for nalu in iter_length_prefixed_nals(data, self.nal_length_size) {
             let nalu = nalu?;
-            self.au_buf.extend_from_slice(&[0, 0, 0, 1]);
-            self.au_buf.extend_from_slice(nalu);
+            append_nal(&mut self.au_buf, nalu)?;
         }
         if self.au_buf.is_empty() {
             return Err(corrupt_error("empty VVC video sample"));
@@ -175,13 +175,21 @@ fn parse_vvcc(config: &[u8]) -> PyResult<(u8, Vec<u8>)> {
             let len = usize::from(u16::from_be_bytes([len_bytes[0], len_bytes[1]]));
             let nalu = config.get(pos..pos + len).ok_or_else(|| corrupt_error("truncated VVC parameter NAL unit"))?;
             pos += len;
-            annexb.extend_from_slice(&[0, 0, 0, 1]);
-            annexb.extend_from_slice(nalu);
+            append_nal(&mut annexb, nalu)?;
         }
     }
     Ok((nal_length_size, annexb))
 }
 
+fn append_nal(out: &mut Vec<u8>, nal: &[u8]) -> PyResult<()> {
+    out.try_reserve(nal.len().saturating_add(4)).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate VVC access unit"))?;
+    out.extend_from_slice(&[0, 0, 0, 1]);
+    out.extend_from_slice(nal);
+    Ok(())
+}
+
+/// # Safety
+/// The frame and its strided planes must be live until conversion completes.
 unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<ColorInfo>) -> PyResult<Image> {
     let width = frame.width;
     let height = frame.height;
@@ -194,11 +202,16 @@ unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<C
         _ => return Err(CodecErrorKind::Unsupported.into_pyerr("unsupported VVC chroma format".to_owned(), Some("MP4"), "decode")),
     };
     let y_stride = frame.planes[0].stride as usize;
-    let y_plane = plane_slice(&frame.planes[0])?;
+    let plane_slice = |i: usize| {
+        let plane = &frame.planes[i];
+        // SAFETY: The frame guard retains each plane and intervening padding throughout conversion.
+        unsafe { borrow_plane(frame, plane.ptr, plane.stride as usize, plane.width as usize, plane.height as usize, plane.bytesPerSample as usize) }
+    };
+    let y_plane = plane_slice(0)?;
     let (u_plane, v_plane, u_stride, v_stride) = if chroma == ChromaFormat::Mono {
         (&[][..], &[][..], 0, 0)
     } else {
-        (plane_slice(&frame.planes[1])?, plane_slice(&frame.planes[2])?, frame.planes[1].stride as usize, frame.planes[2].stride as usize)
+        (plane_slice(1)?, plane_slice(2)?, frame.planes[1].stride as usize, frame.planes[2].stride as usize)
     };
 
     // SAFETY: If `picAttributes` and `vui` are non-null, they remain valid for the lifetime of `frame`.
@@ -226,15 +239,6 @@ unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<C
         planes: [y_plane, u_plane, v_plane],
         strides: [y_stride, u_stride, v_stride],
     })
-}
-
-fn plane_slice<'a>(plane: &ffi::vvdecPlane) -> PyResult<&'a [u8]> {
-    if plane.ptr.is_null() {
-        return Err(corrupt_error("VVdeC returned a null image plane"));
-    }
-    let len = (plane.stride as usize).checked_mul(plane.height as usize).ok_or_else(|| corrupt_error("VVC plane size overflow"))?;
-    // SAFETY: The plane pointer is valid for `len` bytes until `vvdec_frame_unref` is called.
-    Ok(unsafe { slice::from_raw_parts(plane.ptr, len) })
 }
 
 fn decoder_error(handle: &Handle, ret: c_int) -> PyErr {

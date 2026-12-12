@@ -34,6 +34,19 @@ pub enum FramePixels<'a> {
     Rgba16 { pixels: &'a [u8], depth: u8 },
 }
 
+impl FramePixels<'_> {
+    fn validate_depth(self) -> PyResult<()> {
+        match self {
+            Self::Gray16 { depth, .. } | Self::La16 { depth, .. } | Self::Rgb16 { depth, .. } | Self::Rgba16 { depth, .. }
+                if !matches!(depth, 10 | 12 | 16) =>
+            {
+                Err(PyValueError::new_err("unsupported video source bit depth"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Encode frames with a fixed size, pixel format, and frame rate.
 pub trait FrameEncoder {
     type FrameBuffer: Send + Ungil;
@@ -299,6 +312,16 @@ fn pack_resolved<E: FrameEncoder>(
     match resolved {
         ResolvedFrame::Image(image) => {
             let converted;
+            let normalized;
+            let image = if image.palette().is_some() {
+                normalized = convert(py, image, "RGB", Some(8))?;
+                &normalized
+            } else if image.pixel_mode() == PixelMode::PremulLa {
+                normalized = convert(py, image, "LA", Some(8))?;
+                &normalized
+            } else {
+                image
+            };
             let frame_pixels = match direct_pixels(image.raw_data()?, image.pixel_mode(), image.bit_depth(), format) {
                 Some(pixels) => pixels,
                 None => match format {
@@ -396,7 +419,7 @@ pub fn encode_frames<E: FrameEncoder>(
         let (tx_video, rx_video) = mpsc::sync_channel::<PyResult<Option<EncodedVideo>>>(1);
         let progress_ref = &progress;
 
-        scope.spawn(move || {
+        std::thread::Builder::new().spawn_scoped(scope, move || {
             let mut encoder = match init(width, height, rate) {
                 Ok(encoder) => {
                     let _ = tx_init.send(Ok(()));
@@ -422,7 +445,7 @@ pub fn encode_frames<E: FrameEncoder>(
             }
             let out = if should_finish { encoder.finish(progress_ref).map(Some) } else { Ok(None) };
             let _ = tx_video.send(out);
-        });
+        })?;
 
         let valid_dims =
             u16::try_from(width).ok().zip(u16::try_from(height).ok()).filter(|&(w, h)| w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2));
@@ -496,7 +519,11 @@ impl<T: Copy + Default> Yuv420<T> {
         let luma_len = i32::from(width)
             .checked_mul(i32::from(height))
             .ok_or_else(|| PyValueError::new_err(format!("video dimensions are too large: {width}x{height}")))? as usize;
-        Ok(Self { width: usize::from(width), luma_len, data: vec![T::default(); luma_len + luma_len / 2] })
+        let len = luma_len + luma_len / 2;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len).map_err(|_| PyMemoryError::new_err("cannot allocate video planes"))?;
+        data.resize(len, T::default());
+        Ok(Self { width: usize::from(width), luma_len, data })
     }
 
     pub fn planes_mut(&mut self) -> [&mut [T]; 3] {
@@ -536,6 +563,7 @@ impl<T: Copy + Default> Yuv420<T> {
             if pixels.len() == expected { Ok(pixels) } else { Err(PyValueError::new_err("wrong number of pixels for video frame")) }
         }
 
+        frame.validate_depth()?;
         let width = self.width;
         let len = self.luma_len;
         let [y, cb, cr] = self.planes_mut();
@@ -558,6 +586,19 @@ impl<T: Copy + Default> Yuv420<T> {
 impl Yuv420<u16> {
     /// Pack a supported raster directly into `depth`-bit planar 4:2:0 storage.
     pub fn pack_frame(&mut self, frame: FramePixels<'_>, depth: u8) -> PyResult<()> {
+        frame.validate_depth()?;
+        let supports_16 = matches!(
+            frame,
+            FramePixels::Rgb16 { .. }
+                | FramePixels::Rgba16 { .. }
+                | FramePixels::Gray8(_)
+                | FramePixels::La8(_)
+                | FramePixels::Gray16 { depth: 16, .. }
+                | FramePixels::La16 { depth: 16, .. }
+        );
+        if !matches!(depth, 10 | 12) && !(depth == 16 && supports_16) {
+            return Err(PyValueError::new_err("unsupported video output bit depth"));
+        }
         match frame {
             FramePixels::Rgb16 { pixels, depth: source_depth } => self.pack_rgb_channels::<3>(pixels, source_depth, depth),
             FramePixels::Rgba16 { pixels, depth: source_depth } => self.pack_rgb_channels::<4>(pixels, source_depth, depth),
@@ -575,7 +616,7 @@ impl Yuv420<u16> {
 
     /// Convert packed little-endian RGB or RGBA samples to full-range BT.601 4:2:0.
     pub fn pack_rgb(&mut self, pixels: &[u8], source_depth: u8, depth: u8) -> PyResult<()> {
-        self.pack_rgb_channels::<3>(pixels, source_depth, depth)
+        self.pack_frame(FramePixels::Rgb16 { pixels, depth: source_depth }, depth)
     }
 
     fn pack_rgb_channels<const CHANNELS: usize>(&mut self, pixels: &[u8], source_depth: u8, depth: u8) -> PyResult<()> {
@@ -632,5 +673,27 @@ impl Yuv420<u16> {
         let [y, cb, cr] = self.planes_mut();
         pack::pack_rgb8_to_wide::<CHANNELS>(pixels, width, depth, y, cb, cr);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packing_checks_depths_before_dispatch() {
+        let mut narrow = Yuv420::<u8>::new(2, 2).unwrap();
+        let mut shifted = Yuv420::<i16>::new(2, 2).unwrap();
+        let mut wide = Yuv420::<u16>::new(2, 2).unwrap();
+        for depth in [0, 9, 17, 32, 255] {
+            let gray = FramePixels::Gray16 { pixels: &[0; 8], depth };
+            assert!(narrow.pack_frame(gray).is_err());
+            assert!(shifted.pack_shifted_8bit_frame(gray).is_err());
+            assert!(wide.pack_frame(gray, 10).is_err());
+            assert!(wide.pack_rgb(&[0; 24], depth, 12).is_err());
+            assert!(wide.pack_frame(FramePixels::Gray8(&[0; 4]), depth).is_err());
+        }
+        wide.pack_rgb(&[255; 24], 16, 16).unwrap();
+        assert_eq!(wide.planes_mut()[0], &[65535; 4]);
     }
 }

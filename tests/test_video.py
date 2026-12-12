@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pytest
 
-from blanket import CorruptImageError, Image, OperationCancelledError, UnidentifiedImageError, UnsupportedCodecError, Video
+from blanket import CodecResourceLimitError, CorruptImageError, Image, OperationCancelledError, UnidentifiedImageError, UnsupportedCodecError, Video
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -21,6 +21,34 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from blanket._typing import ProgressCallback
+
+
+@pytest.mark.parametrize("codec, depth", [(codec, 8) for codec in Video.Codec] + [(Video.Codec.HEVC, 10), (Video.Codec.HEVC, 12)])
+def test_video_resolves_palette_and_premultiplied_gray(codec: Video.Codec, depth: int) -> None:
+    indexed = Image.new("P", (64, 64), 0)
+    indexed.putpalette([255, 0, 0] + [0] * 765)
+    gray = Image.new("La", (64, 64), (64, 128))
+    expected = Video.encode([indexed.convert("RGB"), gray.convert("LA")], codec=codec, bit_depth=depth)
+    actual = Video.encode([indexed, gray], codec=codec, bit_depth=depth)
+    assert bytes(actual) == bytes(expected)
+
+
+@pytest.mark.parametrize("depth", [8, 10])
+def test_video_decoded_byte_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int) -> None:
+    path = tmp_path / "budget.mp4"
+    video = Video.write([Image.new("RGB", (64, 64))] * 2, path, codec="hevc", bit_depth=depth)
+    total = 2 * 64 * 64 * 3 * (1 if depth == 8 else 2)
+    monkeypatch.setattr(Video, "MAX_DECODED_BYTES", total - 1)
+    with pytest.raises(CodecResourceLimitError, match="MAX_DECODED_BYTES"):
+        Video.decode(path)
+    with pytest.raises(CodecResourceLimitError, match="MAX_DECODED_BYTES"):
+        _ = video.frames
+    assert video._frames is None
+    assert len(list(Video.iter_frames(path))) == 2
+    monkeypatch.setattr(Video, "MAX_DECODED_BYTES", total)
+    assert len(video.frames) == 2
+    monkeypatch.setattr(Video, "MAX_DECODED_BYTES", None)
+    assert len(Video.decode(path).frames) == 2
 
 
 @pytest.mark.parametrize("file_backed", [False, True])

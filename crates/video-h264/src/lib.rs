@@ -20,6 +20,6 @@ fn _encode_h264(
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_decoder(VideoCodec::H264, decoder::H264Decoder::open);
+    register_decoder(VideoCodec::H264, decoder::H264Decoder::open)?;
     module.add_function(wrap_pyfunction!(_encode_h264, module)?)
 }
