@@ -100,12 +100,39 @@ fn stat_histogram(py: Python<'_>, image: &blanket_core::Image, mask: Option<&bla
 }
 
 fn sample_counts<const C: usize, const BIG_ENDIAN: bool>(source: &[u8], mask: Option<&[u8]>, bins: usize) -> Vec<u64> {
+    use blanket_core::parallel::{chunks_mut_above, should_parallel};
+
     let pixels = source.as_chunks::<2>().0.as_chunks::<C>().0;
     let mut histogram = vec![0; bins * C];
+    // Amortize merging wide histograms and limit scratch space to 8 MiB for RGBA16.
+    let minimum = (bins * 4).max(64 * 1024);
+    let parts = (pixels.len() / minimum).clamp(1, 8);
+    let chunk = pixels.len().div_ceil(parts);
+    if chunk > u32::MAX as usize || !should_parallel(pixels.len(), minimum, minimum * 2) {
+        count_samples::<C, BIG_ENDIAN, _>(pixels, mask, bins, &mut histogram);
+        return histogram;
+    }
+    let mut partials = vec![0_u32; histogram.len() * parts];
+    chunks_mut_above(&mut partials, histogram.len(), 0, |index, counts| {
+        let start = index * chunk;
+        let end = (start + chunk).min(pixels.len());
+        count_samples::<C, BIG_ENDIAN, _>(&pixels[start..end], mask.map(|m| &m[start..end]), bins, counts);
+    });
+    for counts in partials.chunks_exact(histogram.len()) {
+        for (total, &count) in histogram.iter_mut().zip(counts) {
+            *total += u64::from(count);
+        }
+    }
+    histogram
+}
+
+fn count_samples<const C: usize, const BIG_ENDIAN: bool, T: std::ops::AddAssign + From<u8>>(
+    pixels: &[[[u8; 2]; C]], mask: Option<&[u8]>, bins: usize, histogram: &mut [T],
+) {
     let mut add = |pixel: &[[u8; 2]; C]| {
         for (channel, &sample) in pixel.iter().enumerate() {
             let value = if BIG_ENDIAN { u16::from_be_bytes(sample) } else { u16::from_le_bytes(sample) };
-            histogram[channel * bins + usize::from(value)] += 1;
+            histogram[channel * bins + usize::from(value)] += T::from(1);
         }
     };
     if let Some(mask) = mask {
@@ -117,7 +144,6 @@ fn sample_counts<const C: usize, const BIG_ENDIAN: bool>(source: &[u8], mask: Op
     } else {
         pixels.iter().for_each(add);
     }
-    histogram
 }
 
 fn sample_bands(histogram: &[u64], bins: usize) -> PyResult<std::slice::ChunksExact<'_, u64>> {
@@ -403,6 +429,32 @@ fn stat_sqrt(py: Python<'_>, values: Vec<f64>) -> PyResult<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn high_depth_histograms_match_serial_counts_across_partitions() {
+        fn check<const C: usize, const BIG: bool>(bins: usize) {
+            let length = 524_301;
+            let mut bytes = vec![0x7f];
+            for i in 0..length * C {
+                let sample = ((i * 73 + i / 11) % bins) as u16;
+                bytes.extend(if BIG { sample.to_be_bytes() } else { sample.to_le_bytes() });
+            }
+            let mask: Vec<_> = (0..length).map(|i| (i % 3) as u8).collect();
+            for selected in [None, Some(mask.as_slice())] {
+                let mut expected = vec![0_u64; bins * C];
+                for i in 0..length * C {
+                    if selected.is_none_or(|m| m[i / C] != 0) {
+                        expected[(i % C) * bins + (i * 73 + i / 11) % bins] += 1;
+                    }
+                }
+                assert_eq!(sample_counts::<C, BIG>(&bytes[1..], selected, bins), expected);
+            }
+        }
+        check::<1, true>(65536);
+        check::<3, false>(1024);
+        check::<4, false>(4096);
+        check::<4, false>(65536);
+    }
 
     #[test]
     fn median_uses_upper_middle_and_empty_sentinel() {
