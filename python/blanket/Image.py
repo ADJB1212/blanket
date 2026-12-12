@@ -5020,15 +5020,21 @@ def fromarray(obj: object, mode: str | None = None, *, bit_depth: int | None = N
 
         return from_array_view(obj, mode, bit_depth)
     # Only share storage when array inference preserves both mode and depth.
-    if (
-        type(obj) is Image
-        and obj._decoded is not None
-        and mode is None
-        and bit_depth is None
-        and "tobytes" not in vars(obj)
-        and ((obj.bit_depth == 8 and obj.mode in ("L", "LA", "RGB", "RGBA")) or obj.mode in ("I", "I;16", "I;16B", "F", "RGB;F", "RGBA;F"))
-    ):
-        return Image(obj._native.copy())
+    if type(obj) is Image and obj._decoded is not None and "tobytes" not in vars(obj):
+        source_mode = obj.mode
+        depth = obj.bit_depth
+        if mode is None:
+            if source_mode == "L":
+                same_mode = depth == 8 or bit_depth is not None
+            elif source_mode in ("I;16", "I;16B"):
+                same_mode = bit_depth is None
+            else:
+                same_mode = source_mode in ("LA", "RGB", "RGBA", "I", "F", "RGB;F", "RGBA;F")
+        else:
+            same_mode = type(mode) is str and mode == source_mode and mode not in ("1", "P", "PA", "LAB")
+        same_depth = depth in (8, 16, 32) if bit_depth is None else type(bit_depth) is int and bit_depth == depth
+        if same_mode and same_depth:
+            return Image(obj._native.copy())
     interface = getattr(obj, "__array_interface__", None)
     if interface is not None:
         if "typestr" not in interface:

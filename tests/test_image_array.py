@@ -59,6 +59,32 @@ def test_fromarray() -> None:
     assert_raises(TypeError, lambda: Image.fromarray(wrapped))
 
 
+@pytest.mark.parametrize("mode,depth", [("RGB", 8), ("L", 10), ("RGB", 12), ("RGBA", 16), ("L", 16), ("I;16B", 16), ("RGB;F", 32)])
+def test_fromarray_matching_image_options_share_until_write(mode, depth):
+    samples = 35 * Image.getmodebands(mode)
+    raw = bytes(samples * ((depth + 7) // 8))
+    source = Image.frombytes(mode, (7, 5), raw, bit_depth=depth)
+    source.info["ignored"] = True
+    result = Image.fromarray(source, mode, bit_depth=depth)
+    assert (result.mode, result.bit_depth, result.info) == (mode, depth, {})
+    assert numpy.shares_memory(source.array_view(), result.array_view())
+    result.putpixel((0, 0), 1 if len(mode) == 1 or mode.startswith("I;") else (1,) * Image.getmodebands(mode))
+    assert source.tobytes() == raw
+    assert result.tobytes() != raw
+
+
+@pytest.mark.parametrize("mode,depth", [("L", 16), ("RGB", 16), ("RGBA", 16), ("RGB", 10), ("I;16B", 16)])
+def test_fromarray_inferred_image_layout_matches_numpy(mode, depth):
+    data = bytes(35 * Image.getmodebands(mode) * 2)
+    source = Image.frombytes(mode, (7, 5), data, bit_depth=depth)
+    for requested in (None, depth):
+        result = Image.fromarray(source, bit_depth=requested)
+        expected = Image.fromarray(numpy.asarray(source), bit_depth=requested)
+        assert (result.mode, result.bit_depth, result.tobytes()) == (expected.mode, expected.bit_depth, expected.tobytes())
+        if (result.mode, result.bit_depth) == (mode, depth):
+            assert numpy.shares_memory(source.array_view(), result.array_view())
+
+
 def test_fromarray_strides_without_tobytes() -> None:
     class Wrapper:
         def __init__(self, arr_params: dict[str, Any]) -> None:
