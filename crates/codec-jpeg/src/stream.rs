@@ -388,6 +388,21 @@ impl JpegStreamDecoder {
         let mut reader = Reader { data: input, pos: 0, bits: scan.bits };
         let mut consumed = None;
         loop {
+            // Blocks inside a first-pass EOB run read no bits and stay unchanged.
+            // Leave the run's last block, and restart boundaries, to the full path.
+            if scan.eob > 1 && scan.start > 0 && scan.ah == 0 && scan.components.len() == 1 {
+                let mut limit = scan.count - scan.index;
+                if self.restart_interval > 0 {
+                    let offset = scan.index % self.restart_interval;
+                    limit = if scan.index > 0 && offset == 0 { 1 } else { limit.min(self.restart_interval - offset) };
+                }
+                let skip = (usize::from(scan.eob) - 1).min(limit - 1);
+                scan.eob -= skip as u16;
+                scan.index += skip;
+                if skip > 0 {
+                    consumed = Some(reader.pos);
+                }
+            }
             let checkpoint = reader.pos;
             let mut predictors = scan.predictors;
             let mut eob = scan.eob;
@@ -540,6 +555,34 @@ mod tests {
         let pixels = (0..33 * 19 * mode.channels()).map(|i| (i * 71 + i / 7) as u8).collect();
         let image = Image::from_pixels(33, 19, mode, pixels, None).unwrap();
         encode_jpeg_variant(&image, SaveOptions { .. }, JpegCoding { progressive, .. }).unwrap()
+    }
+
+    #[test]
+    fn progressive_eob_runs_respect_restart_intervals() {
+        for mode in [PixelMode::L, PixelMode::Rgb] {
+            for rows in [0, 1, 2] {
+                // Smooth content produces long EOB runs, which end at each restart marker.
+                let (width, height) = (203, 77);
+                let pixels =
+                    (0..width * height * mode.channels()).map(|i| ((i / mode.channels()) % width / 3 + i % mode.channels() * 40) as u8).collect();
+                let image = Image::from_pixels(width as u32, height as u32, mode, pixels, None).unwrap();
+                let options = SaveOptions { jpeg_restart_marker_rows: rows, .. };
+                let data = encode_jpeg_variant(&image, options, JpegCoding { progressive: true, .. }).unwrap();
+                assert_eq!(rows != 0, data.windows(2).any(|pair| pair[0] == 255 && (0xd0..=0xd7).contains(&pair[1])));
+                let expected = decode_jpeg(&data).unwrap();
+                for chunk_size in [1, 5, 333, data.len()] {
+                    let mut decoder = JpegStreamDecoder::new().unwrap();
+                    for chunk in data.chunks(chunk_size) {
+                        decoder.feed(chunk).unwrap();
+                    }
+                    assert_eq!(
+                        decoder.finish().unwrap().unwrap().pixel_data().unwrap(),
+                        expected.pixel_data().unwrap(),
+                        "{mode:?}, rows={rows}, chunk={chunk_size}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

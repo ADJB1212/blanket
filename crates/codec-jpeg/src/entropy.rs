@@ -1,3 +1,6 @@
+use std::simd::Simd;
+use std::simd::cmp::SimdPartialEq;
+
 #[derive(Debug)]
 pub(super) enum Error {
     NeedInput,
@@ -279,22 +282,16 @@ pub(super) fn ac(
             block[k] = value;
             k += 1;
         }
-    } else if *eob == 0 {
-        while k <= end {
-            let (symbol, amplitude) = if refine { (table.symbol(reader)?, 0) } else { table.coefficient(reader)? };
-            let mut run = usize::from(symbol >> 4);
-            let size = symbol & 15;
-            if !refine && size > 10 {
+    } else if refine {
+        // Corrections keep nonzero coefficients nonzero, so only placed values update the mask.
+        let mut nonzero = nonzero_mask(block);
+        while *eob == 0 && k <= end {
+            let symbol = table.symbol(reader)?;
+            let (run, size) = (u32::from(symbol >> 4), symbol & 15);
+            if size > 1 {
                 return Err(Error::Invalid);
             }
-            let value = if refine {
-                if size > 1 {
-                    return Err(Error::Invalid);
-                }
-                if size == 1 { if reader.read(1)? == 1 { bit } else { -bit } } else { 0 }
-            } else {
-                amplitude.checked_mul(bit).ok_or(Error::Invalid)?
-            };
+            let value = if size == 1 { if reader.read(1)? == 1 { bit } else { -bit } } else { 0 };
             if !(-1023..=1023).contains(&value) {
                 return Err(Error::Invalid);
             }
@@ -305,44 +302,51 @@ pub(super) fn ac(
                 *eob = (1u16 << run) + reader.read(run as u8)?;
                 break;
             }
-            if size == 0 {
-                run = 16;
+            // Skip `run` zero coefficients (16 for ZRL) and correct the nonzero ones passed.
+            let band = band_mask(k, end);
+            let mut zeros = !nonzero & band;
+            for _ in 0..if size == 0 { 15 } else { run } {
+                zeros &= zeros.wrapping_sub(1);
             }
-            while k <= end {
-                let coefficient = &mut block[k];
-                if refine && *coefficient != 0 {
-                    correction(reader, coefficient, bit)?;
-                } else if run == 0 {
-                    break;
-                } else {
-                    run -= 1;
-                }
-                k += 1;
-                if size == 0 && run == 0 {
-                    break;
-                }
-            }
-            if run != 0 {
+            if zeros == 0 {
+                correct(reader, block, nonzero & band, bit)?;
                 return Err(Error::Invalid);
             }
+            let position = zeros.trailing_zeros() as usize;
+            correct(reader, block, nonzero & band & ((1 << position) - 1), bit)?;
             if size != 0 {
-                if k > end {
-                    return Err(Error::Invalid);
-                }
-                block[k] = value;
-                k += 1;
+                block[position] = value;
+                nonzero |= 1 << position;
             }
+            k = position + 1;
+        }
+        if *eob != 0 {
+            correct(reader, block, nonzero & band_mask(k, end), bit)?;
         }
     }
     if *eob != 0 {
-        if refine {
-            for coefficient in &mut block[k..=end] {
-                if *coefficient != 0 {
-                    correction(reader, coefficient, bit)?;
-                }
-            }
-        }
         *eob -= 1;
+    }
+    Ok(())
+}
+
+/// Bits `start..=end` of a block coefficient mask; empty when `start > end`.
+#[inline]
+fn band_mask(start: usize, end: usize) -> u64 {
+    (u64::MAX >> (63 - end)) & u64::MAX.checked_shl(start as u32).unwrap_or(0)
+}
+
+#[inline]
+fn nonzero_mask(block: &[i16; 64]) -> u64 {
+    Simd::<i16, 64>::from_array(*block).simd_ne(Simd::splat(0)).to_bitmask()
+}
+
+/// Apply refinement corrections to the masked coefficients in zigzag order.
+#[inline]
+fn correct(reader: &mut Reader<'_>, block: &mut [i16; 64], mut mask: u64, bit: i16) -> Result<()> {
+    while mask != 0 {
+        correction(reader, &mut block[mask.trailing_zeros() as usize], bit)?;
+        mask &= mask - 1;
     }
     Ok(())
 }
