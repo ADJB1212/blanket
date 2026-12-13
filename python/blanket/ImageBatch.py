@@ -16,7 +16,7 @@ from operator import index
 from . import Image
 from ._augmentation import AffineReplay, AugmentationReplay, ColorJitter, CropReplay, EraseReplay, JitterReplay, RandomAffine, RandomErase, RandomResizedCrop, _Augmentation, _random
 from ._blanket import _deterministic_seed
-from ._model_inputs import Letterbox, LetterboxGeometry, TilePlan
+from ._model_inputs import Crop, Letterbox, LetterboxGeometry, Normalize, Resize, TilePlan
 from ._processing_plan import ProcessingPlan
 
 type Source = Image.Image | str | os.PathLike[str]
@@ -66,14 +66,18 @@ class Pipeline:
 
     steps: tuple[Step, ...]
     seed: int | None
+    device: str | None
 
-    def __init__(self, steps: Iterable[Step] = (), *, seed: int | None = None) -> None:
+    def __init__(self, steps: Iterable[Step] = (), *, seed: int | None = None, device: str | None = None) -> None:
         """
         Capture the transforms, rejecting non-callable steps.
 
         Args:
             steps: Callables that each accept an image and return an image.
             seed: Optional integer seed for built-in augmentations.
+            device: None for CPU, "metal", "cuda" or "cuda:N". GPU steps
+                support Resize, Crop, RandomResizedCrop, ColorJitter without
+                hue, and Normalize. Results return to CPU after the last step.
 
         Raises:
             TypeError: A step is not callable.
@@ -85,6 +89,11 @@ class Pipeline:
                 raise TypeError(f"pipeline step {position} must be callable")
         object.__setattr__(self, "steps", configured)
         object.__setattr__(self, "seed", None if seed is None else index(seed))
+        object.__setattr__(self, "device", device)
+        if device is not None:
+            from ._gpu_batch import validate
+
+            validate(configured, device)
 
     def __call__(self, source: Source) -> Image.Image:
         """
@@ -112,6 +121,10 @@ class Pipeline:
 
     def _run(self, source: Source, seed: int | None) -> Image.Image:
         image = _load(source)
+        if self.device is not None:
+            from ._gpu_batch import run
+
+            return run(image, self.steps, seed, self.device)
         rng = None if seed is None else _random(seed)
         for position, step in enumerate(self.steps):
             image = step._apply(image, rng) if isinstance(step, _Augmentation) and rng is not None else step(image)
@@ -129,6 +142,12 @@ class Pipeline:
         def run(source: Source, seed: int | None) -> _ReplayResult:
             image = _load(source)
             source_size = image.size
+            if self.device is not None:
+                from ._gpu_batch import run as gpu_run
+
+                sampled: list[CropReplay | JitterReplay] = []
+                image = gpu_run(image, self.steps, seed, self.device, sampled)
+                return image, AugmentationReplay(source_size, image.size, tuple(sampled))
             rng = _random(seed) if steps else None
             records = []
             if rng is not None:
@@ -318,4 +337,22 @@ class Pipeline:
                     future.cancel()
 
 
-__all__ = ["AffineReplay", "AugmentationReplay", "ColorJitter", "CropReplay", "EraseReplay", "JitterReplay", "Letterbox", "LetterboxGeometry", "Pipeline", "ProcessingPlan", "RandomAffine", "RandomErase", "RandomResizedCrop", "TilePlan"]
+__all__ = [
+    "AffineReplay",
+    "AugmentationReplay",
+    "ColorJitter",
+    "Crop",
+    "CropReplay",
+    "EraseReplay",
+    "JitterReplay",
+    "Letterbox",
+    "LetterboxGeometry",
+    "Normalize",
+    "Pipeline",
+    "ProcessingPlan",
+    "RandomAffine",
+    "RandomErase",
+    "RandomResizedCrop",
+    "Resize",
+    "TilePlan",
+]

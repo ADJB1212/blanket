@@ -371,16 +371,7 @@ def _batch_controls(shape: tuple[int, int, int, int], boxes: Sequence[Sequence[i
     count, height, width, channels = shape
     if (boxes is not None and len(boxes) != count) or (affines is not None and len(affines) != count):
         raise ValueError("provide one crop box and affine per batch item when specified")
-    mean = (0.0,) * channels if mean is None else tuple(mean)
-    std = (1.0,) * channels if std is None else tuple(std)
-    if len(mean) != channels or len(std) != channels:
-        raise ValueError("mean and std require one value per channel")
-    values: list[float] = []
-    for center, scale in zip(mean, std, strict=True):
-        scale = _scalar(scale)
-        if scale < 2**-126:
-            raise ValueError("std must be positive and at least the smallest normal float32")
-        values.extend((_scalar(center), scale))
+    values = _normalization(channels, mean, std)
     if boxes is None and affines is None:
         return [*values, 0, 0, width, height, 1, 0, 0, 0, 1, 0]
     for i in range(count):
@@ -392,6 +383,20 @@ def _batch_controls(shape: tuple[int, int, int, int], boxes: Sequence[Sequence[i
             raise ValueError("affines require six finite coefficients of magnitude at most 1e20")
         values.extend(box)
         values.extend(matrix)
+    return values
+
+
+def _normalization(channels: int, mean: Sequence[float] | None, std: Sequence[float] | None) -> list[float]:
+    mean = (0.0,) * channels if mean is None else tuple(mean)
+    std = (1.0,) * channels if std is None else tuple(std)
+    if len(mean) != channels or len(std) != channels:
+        raise ValueError("mean and std require one value per channel")
+    values: list[float] = []
+    for center, scale in zip(mean, std, strict=True):
+        scale = _scalar(scale)
+        if scale < 2**-126:
+            raise ValueError("std must be positive and at least the smallest normal float32")
+        values.extend((_scalar(center), scale))
     return values
 
 
@@ -760,6 +765,12 @@ class GpuImage:
         self._check()
         _validate(self.size, mode)
         return self._run(6) if mode == self.mode else self._run(14, mode=mode, k=_FORMATS.index(mode))
+
+    def _normalize(self, mode: str, mean: Sequence[float] | None, std: Sequence[float] | None) -> GpuImage:
+        if _MODES[mode] != (_MODES[self.mode][0], True):
+            raise ValueError("normalization requires matching float output channels")
+        values = _normalization(_MODES[self.mode][0], mean, std)
+        return self._run(14, mode=mode, k=_FORMATS.index(mode), axis=1, values=values)
 
     def statistics(self) -> GpuReduction:
         """

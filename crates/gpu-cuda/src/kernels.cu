@@ -687,12 +687,17 @@ __device__ void process(const T *__restrict__ src, T *__restrict__ dst, const T 
 }
 
 template <typename S, typename D>
-__device__ __forceinline__ void convert_image(const S *__restrict__ src, D *__restrict__ dst, const uint *__restrict__ p, uint i) {
+__device__ __forceinline__ void convert_image(const S *__restrict__ src, D *__restrict__ dst, const uint *__restrict__ p, const float *v, uint i) {
     uint c = p[2], mode = p[6];
     uint dc = (mode == 0 || mode == 4) ? 1 : (mode == 1 ? 2 : ((mode == 2 || mode == 5) ? 3 : 4));
     if (i >= p[3] * p[4] * dc)
         return;
     uint band = i % dc, base = (i / dc) * c;
+    if (p[7] == 1) {
+        float sample = float(src[i]) / (is_same_v<S, uchar> ? 255.0f : 1.0f);
+        dst[i] = D((sample - v[2 * band]) / v[2 * band + 1]);
+        return;
+    }
     bool source_alpha = c == 2 || c == 4, output_alpha = dc == 2 || dc == 4;
     float value;
     if (output_alpha && band == dc - 1)
@@ -727,7 +732,7 @@ __device__ __forceinline__ void convert_image(const S *__restrict__ src, D *__re
 #define CONVERSION_KERNEL(NAME, SRC, DST)                                                                                                            \
     extern "C" __global__ void NAME(const SRC *src, DST *dst, const SRC *other, const uint *p, const float *v) {                                     \
         uint i = blockIdx.x * blockDim.x + threadIdx.x;                                                                                              \
-        convert_image(src, dst, p, i);                                                                                                               \
+        convert_image(src, dst, p, v, i);                                                                                                            \
     }
 CONVERSION_KERNEL(convert_u8_u8, uchar, uchar)
 CONVERSION_KERNEL(convert_u8_f32, uchar, float)

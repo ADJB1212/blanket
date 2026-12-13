@@ -848,9 +848,9 @@ silent CPU fallback when a kernel is missing.
 - [ ] **Platform still decode** — accept a VideoToolbox or NVDEC surface for
       still JPEG and WebP through the direct-surface import path, so the
       pixels are not uploaded a second time
-- [ ] **Multi-image GPU batching for `ImageBatch.Pipeline`** — route
-      compatible resize, crop, jitter, and normalize pipelines onto `ImageGpu`
-      when a device is selected, overlapping transfers with kernel execution
+- [x] **Multi-image GPU batching for `ImageBatch.Pipeline`** — selecting
+      Metal or CUDA keeps resize, crop, brightness/contrast/saturation jitter,
+      and normalization resident while workers overlap transfers and kernels
 - [ ] **GPU bilateral and guided filtering** — resident edge-preserving
       smoothing and joint upsampling kernels on Metal and CUDA for
       high-resolution photography and mask refinement

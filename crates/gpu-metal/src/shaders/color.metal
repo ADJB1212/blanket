@@ -82,13 +82,18 @@ template <typename T> void map_color_lut(device const T *src, device T *dst, con
 }
 
 // Convert one channel between grayscale, color, alpha, and sample types.
-template <typename S, typename D> void convert_image(device const S *src, device D *dst, constant uint *p, uint i) {
+template <typename S, typename D> void convert_image(device const S *src, device D *dst, constant uint *p, device const float *v, uint i) {
     uint c = p[2], mode = p[6];
     uint dc = (mode == 0 || mode == 4) ? 1u : (mode == 1 ? 2u : ((mode == 2 || mode == 5) ? 3u : 4u));
     if (i >= p[3] * p[4] * dc)
         return;
     uint pixel_idx, band;
     decompose_channel(i, dc, pixel_idx, band);
+    if (p[7] == 1) {
+        float sample = float(src[i]) / (is_same_v<S, uchar> ? 255.0f : 1.0f);
+        dst[i] = D((sample - v[2 * band]) / v[2 * band + 1]);
+        return;
+    }
     uint base = pixel_idx * c;
     bool source_alpha = (c == 2 || c == 4), output_alpha = (dc == 2 || dc == 4);
     float value;
@@ -131,7 +136,7 @@ template <typename S, typename D> void convert_image(device const S *src, device
                      constant uint *p [[buffer(3)]],                                                                                                 \
                      device const float *v [[buffer(4)]],                                                                                            \
                      uint i [[thread_position_in_grid]]) {                                                                                           \
-        convert_image(s, d, p, i);                                                                                                                   \
+        convert_image(s, d, p, v, i);                                                                                                                \
     }
 CONVERSION_KERNEL(convert_u8_u8, uchar, uchar)
 CONVERSION_KERNEL(convert_u8_f32, uchar, float)

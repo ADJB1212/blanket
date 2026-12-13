@@ -7,7 +7,7 @@ from operator import index
 from typing import TYPE_CHECKING
 
 from . import Image
-from ._blanket import _letterbox_tensor, _tile_export, _tile_stitch
+from ._blanket import _letterbox_tensor, _tile_export, _tile_stitch, tensor_export
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -24,6 +24,75 @@ def _pair(name: str, value: _Size, *, minimum: int = 1) -> _Size:
     if not (minimum <= x < 2**32 and minimum <= y < 2**32):
         raise ValueError(f"{name} must contain two dimensions in [{minimum}, 2**32), got {(x, y)}")
     return x, y
+
+
+@dataclass(frozen=True, slots=True)
+class Resize:
+    """Resize to (width, height) using the selected resampling filter."""
+
+    size: _Size
+    resample: int = Image.Resampling.BICUBIC
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "size", _pair("size", self.size))
+        object.__setattr__(self, "resample", Image.Resampling(index(self.resample)))
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        """Resize the current frame."""
+        return image.resize(self.size, self.resample)
+
+
+@dataclass(frozen=True, slots=True)
+class Crop:
+    """Crop an integer (left, top, right, bottom) box with exclusive endpoints."""
+
+    box: _Box
+
+    def __post_init__(self) -> None:
+        left, top, right, bottom = box = tuple(map(index, self.box))
+        if right <= left or bottom <= top or any(not -(2**31) <= v < 2**31 for v in box):
+            raise ValueError(f"expected a positive crop with signed 32-bit bounds, got {box}")
+        object.__setattr__(self, "box", box)
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        """Crop the current frame, padding outside pixels with zero."""
+        return image.crop(self.box)
+
+
+@dataclass(frozen=True, slots=True)
+class Normalize:
+    """Scale unsigned samples to 0..1 and apply (sample - mean) / std per band.
+
+    Float inputs retain their units. Output is F, RGB;F or RGBA;F, with
+    alpha treated like every other channel.
+    """
+
+    mean: Sequence[float] | None = None
+    std: Sequence[float] | None = None
+
+    def __post_init__(self) -> None:
+        for name, values in (("mean", self.mean), ("std", self.std)):
+            if values is not None:
+                controls = tuple(map(float, values))
+                minimum = 2**-126 if name == "std" else -3.4028234663852886e38
+                if any(not minimum <= value <= 3.4028234663852886e38 for value in controls):
+                    raise ValueError(f"invalid float32 {name} values: {controls}")
+                object.__setattr__(self, name, controls)
+
+    def _mode(self, mode: str) -> str:
+        output = {"L": "F", "RGB": "RGB;F", "RGBA": "RGBA;F", "F": "F", "RGB;F": "RGB;F", "RGBA;F": "RGBA;F"}.get(mode)
+        if output is None:
+            raise ValueError(f"unsupported normalization mode: {mode!r}")
+        return output
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        """Return an independent normalized float image."""
+        mode = self._mode(image.mode)
+        image.load()
+        data = tensor_export(image._native, "HWC", True, self.mean, self.std)
+        result = Image.frombytes(mode, image.size, data)
+        result.info.update(image._metadata_info())
+        return result
 
 
 @dataclass(frozen=True, slots=True)

@@ -545,7 +545,19 @@ mod native {
                         && values.iter().all(|v| v.is_finite())
                         && values[0] != 0.0
                 }
-                operation::CONVERT => same_size,
+                operation::CONVERT => {
+                    same_size
+                        && match parameters[parameter::AXIS_OR_Y] {
+                            0 => true,
+                            1 => {
+                                output.float
+                                    && output.channels == d.channels
+                                    && values.len() == 2 * d.channels as usize
+                                    && values.as_chunks::<2>().0.iter().all(|pair| pair[0].is_finite() && pair[1].is_normal() && pair[1] > 0.0)
+                            }
+                            _ => false,
+                        }
+                }
                 operation::QUANTIZE => output == d && d.float && values.len() == 1 && matches!(values[0], 1023.0 | 4095.0 | 65535.0),
                 operation::STATISTICS => {
                     k <= 1
