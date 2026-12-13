@@ -47,8 +47,18 @@ impl ShapeKey {
         if !matches!(direction, None | Some("ltr" | "rtl" | "ttb")) {
             return Err(PyValueError::new_err("direction must be ltr, rtl, or ttb"));
         }
-        let parsed_features: Vec<Feature> =
-            features.iter().map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid OpenType feature"))).collect::<PyResult<_>>()?;
+        let parsed_features = features
+            .iter()
+            .map(|value| {
+                value
+                    .parse::<Feature>()
+                    .ok()
+                    .filter(|feature| {
+                        feature.tag.to_bytes().iter().all(u8::is_ascii_graphic) && feature.value <= i32::MAX as u32 && feature.start <= feature.end
+                    })
+                    .ok_or_else(|| PyValueError::new_err("invalid OpenType feature"))
+            })
+            .collect::<PyResult<_>>()?;
         let parsed_language = language.map(|value| value.parse().map_err(|_| PyValueError::new_err("invalid language tag"))).transpose()?;
         let key = Self { text: text.to_owned(), direction: direction.map(str::to_owned), features, language: language.map(str::to_owned) };
         Ok((key, parsed_features, parsed_language))
@@ -335,9 +345,20 @@ impl NativeFont {
         let face = rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap();
         let mut buffer = UnicodeBuffer::new();
         let mut glyphs = Vec::new();
+        // Ranged features use logical character indices even when runs are in visual order.
+        let ranged = features.iter().any(|feature| feature.start != 0 || feature.end != u32::MAX);
+        let offsets = (ranged && !key.text.is_ascii()).then(|| key.text.char_indices().map(|(i, _)| i).collect::<Vec<_>>());
         for (range, direction) in segments {
-            let start = range.start;
-            buffer.push_str(&key.text[range]);
+            let cluster_base = if ranged {
+                let first = offsets.as_ref().map_or(range.start, |indices| indices.partition_point(|&i| i < range.start));
+                for (i, ch) in key.text[range].chars().enumerate() {
+                    buffer.add(ch, (first + i) as u32);
+                }
+                0
+            } else {
+                buffer.push_str(&key.text[range.clone()]);
+                range.start
+            };
             buffer.set_direction(direction);
             if let Some(language) = language.clone() {
                 buffer.set_language(language);
@@ -346,7 +367,7 @@ impl NativeFont {
             let shaped = rustybuzz::shape(&face, features, buffer);
             glyphs.extend(shaped.glyph_infos().iter().zip(shaped.glyph_positions()).map(|(info, position)| ShapedGlyph {
                 id: GlyphId(info.glyph_id as u16),
-                cluster: start + info.cluster as usize,
+                cluster: cluster_base + info.cluster as usize,
                 position: *position,
             }));
             buffer = shaped.clear();

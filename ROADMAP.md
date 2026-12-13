@@ -609,7 +609,7 @@ with new processing semantics exposed explicitly.
 
 #### Text Layout Details
 
-- [ ] **OpenType feature selection** — `liga`, `kern`, `calt`, stylistic sets,
+- [x] **OpenType feature selection** — `liga`, `kern`, `calt`, stylistic sets,
       and character variants on the current shaper, with metrics that match
       the glyphs that are drawn
 - [x] **Text on a path** — draw a shaped run along a quadratic or cubic curve,

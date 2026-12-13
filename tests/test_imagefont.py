@@ -54,15 +54,8 @@ def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | Non
     name = _u16(0, 2, 30)
     name += _u16(3, 1, 0x409, 1, len(strings[0]), 0) + _u16(3, 1, 0x409, 2, len(strings[1]), len(strings[0])) + b"".join(strings)
     kern = _u16(0, 1, 0, 20, 1, 1, 6, 0, 0, mapping[ord("A")], mapping[ord("V")]) + struct.pack(">h", -120)
-    script_list = _u16(1) + b"DFLT" + _u16(8, 4, 0, 0, 0xFFFF, 1, 0)
-    feature_list = _u16(1) + b"liga" + _u16(8, 0, 1, 0)
-    ligature = _u16(count - 1, 2, mapping[ord("i")])
-    ligature_set = _u16(1, 4) + ligature
-    substitution = _u16(1, 8 + len(ligature_set), 1, 8) + ligature_set + _u16(1, 1, mapping[ord("f")])
-    lookup_list = _u16(1, 4, 4, 0, 1, 8) + substitution
-    gsub = struct.pack(">IHHH", 0x10000, 10, 10 + len(script_list), 10 + len(script_list) + len(feature_list)) + script_list + feature_list + lookup_list
     tables = {
-        b"GSUB": gsub,
+        b"GSUB": _substitutions(mapping, count - 1),
         b"cmap": cmap,
         b"glyf": b"".join(outlines),
         b"head": head,
@@ -90,6 +83,29 @@ def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | Non
     if bitmap is not None:
         tables.update(_bitmap_tables(mapping[ord("A")], mapping[ord("A")], *bitmap))
     return _sfnt(tables)
+
+
+def _substitutions(mapping: dict[int, int], fi: int) -> bytes:
+    a, v, f, i = (mapping[ord(char)] for char in "AVfi")
+    coverage = _u16(1, 1, a)
+    # calt invokes the ss01 lookup only for A following V.
+    contextual = _u16(3, 1, 18, 1, 24, 0, 1, 0, 3) + _u16(1, 1, v) + coverage
+    alternates = _u16(1, 14, 1, 8, 2, f, i) + coverage
+    ligature = _u16(1, 18, 1, 8, 1, 4, fi, 2, i, 1, 1, f)
+    single = _u16(2, 8, 1, i) + coverage
+    lookups = [(b"calt", 6, contextual), (b"cv01", 3, alternates), (b"liga", 4, ligature), (b"ss01", 1, single)]
+    count = len(lookups)
+    scripts = _u16(1) + b"DFLT" + _u16(8, 4, 0, 0, 0xFFFF, count, *range(count))
+    records = _u16(count)
+    features = lookup_data = b""
+    offsets = _u16(count)
+    for index, (tag, kind, data) in enumerate(lookups):
+        records += tag + _u16(2 + 6 * count + len(features))
+        features += _u16(0, 1, index)
+        offsets += _u16(2 + 2 * count + len(lookup_data))
+        lookup_data += _u16(kind, 0, 1, 8) + data
+    header = _u16(1, 0, 10, 10 + len(scripts), 10 + len(scripts + records + features))
+    return header + scripts + records + features + offsets + lookup_data
 
 
 def _bitmap_tables(first: int, last: int, depth: int, image_format: int, pixels: bytes) -> dict[bytes, bytes]:
@@ -122,6 +138,42 @@ def _sfnt(tables: dict[bytes, bytes], signature: bytes = b"\x00\x01\x00\x00") ->
 @pytest.fixture
 def font(font_data: bytes) -> ImageFont.TrueTypeFont:
     return ImageFont.truetype(BytesIO(font_data), 20)
+
+
+@pytest.mark.parametrize(
+    ("text", "features", "expected"),
+    [
+        ("VA", ["calt"], "Vi"),
+        ("VA", ["-calt"], "VA"),
+        ("VA", [], "Vi"),
+        ("A", ["ss01"], "i"),
+        ("A", ["+cv01"], "f"),
+        ("A", ["cv01=2"], "i"),
+        ("A", ["ss01", "-ss01"], "A"),
+        ("A", ["ss20"], "A"),
+        ("éAA", ["ss01[1]"], "éiA"),
+        ("AΩAA", ["cv01[2:3]=2"], "AΩiA"),
+        ("אבAA", ["ss01[3]"], "אבAi"),
+        ("AVfiA", ["-calt", "ss01[4]", "liga", "kern"], "AVfii"),
+    ],
+)
+def test_feature_selection(font: ImageFont.TrueTypeFont, text: str, features: list[str], expected: str) -> None:
+    image = Image.new("L", (80, 32))
+    draw = ImageDraw.Draw(image)
+    reference = Image.new("L", image.size)
+    plain = ["-calt"]
+    xy = (40, 16)
+    assert draw.textlength(text, font, features=features) == font.getlength(expected, features=plain)
+    assert draw.textbbox(xy, text, font, anchor="mm", features=features) == draw.textbbox(xy, expected, font, anchor="mm", features=plain)
+    assert bytes(font.getmask(text, features=features)) == bytes(font.getmask(expected, features=plain))
+    draw.text(xy, text, 255, font, anchor="mm", features=features)
+    ImageDraw.Draw(reference).text(xy, expected, 255, font, anchor="mm", features=plain)
+    assert image.tobytes() == reference.tobytes()
+
+
+@pytest.mark.parametrize("feature", ["", "-", "abc", "cv01=-1", "ss01[3:1]"])
+def test_invalid_features(font: ImageFont.TrueTypeFont, feature: str) -> None:
+    assert_raises(ValueError, lambda: font.getlength("A", features=[feature]))
 
 
 def test_colr_layers_and_outline_fallback() -> None:

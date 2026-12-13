@@ -339,6 +339,12 @@ class TrueTypeFont(ImageFont):
     Fonts can be filesystem paths or binary file objects. Font collections
     select a face with `index`. Sizes use pixels per em; rasterization and
     hinting differ from Pillow/FreeType. Missing glyphs use the font's .notdef.
+
+    Pass the same `features` sequence to measurement and drawing. Enable a
+    feature with its four-character tag (`liga`, `kern`, `calt`, `ss01`),
+    disable it with a minus sign (`-liga`), or select a numbered alternate
+    (`cv01=2`). Ranges such as `ss01[1:4]` use zero-based Unicode character
+    positions within each line and exclude the end. Support depends on the font.
     """
 
     def __init__(self, font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None) -> None:
