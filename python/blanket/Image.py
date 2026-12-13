@@ -1042,8 +1042,10 @@ class Image:
         shape, typestr = self._array_layout()
         if self.mode == "1":
             data = self._native._bilevel_array_bytes()
-        else:
+        elif self.mode == "LAB" or type(self) is not Image:
             data = self.tobytes()
+        else:
+            data = self.buffer_view()
         return {"version": 3, "data": data, "shape": shape, "typestr": typestr}
 
     def _array_layout(self) -> tuple[tuple[int, ...], str]:
