@@ -12,7 +12,7 @@ publish = false
 blanket-core.workspace = true
 pyo3.workspace = true
 blanket-codec-common.workspace = true
-libwebp-sys = { version = "0.14", default-features = false, features = ["std", "parallel"] }
+libwebp-sys = { version = "0.14", default-features = false, features = ["std", "parallel", "fallback"] }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 libwebp-sys = { version = "0.14", default-features = false, features = ["neon"] }
@@ -22,7 +22,7 @@ libwebp-sys = { version = "0.14", default-features = false, features = ["avx2", 
 
 [features]
 default = []
-no-vendored-webp = ["libwebp-sys/system-dylib"]
+build-libwebp = ["libwebp-sys/force-build"]
 
 [build-dependencies]
 pkg-config = "0.3"

@@ -44,12 +44,12 @@ blanket-video-vvenc.workspace = true
 roxmltree.workspace = true
 
 [features]
+default = []
 gpu-metal = ["dep:blanket-gpu-python"]
 gpu-cuda = ["dep:blanket-gpu-python", "blanket-gpu-python/cuda"]
-default = ["no-vendored-webp"]
 jxl-vendored = ["blanket-codecs/jxl-vendored"]
 embedded-libheif = ["blanket-codecs/embedded-libheif"]
-no-vendored-webp = ["blanket-codecs/no-vendored-webp"]
+build-libwebp = ["blanket-codecs/build-libwebp"]
 static-lcms2 = ["blanket-cms/static-lcms2"]
 
 [build-dependencies]

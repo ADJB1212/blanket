@@ -32,7 +32,7 @@ blanket-codec-jpeg2000.workspace = true
 default = []
 jxl-vendored = ["blanket-codec-jxl/jxl-vendored"]
 embedded-libheif = ["blanket-codec-heif/embedded-libheif"]
-no-vendored-webp = ["blanket-codec-webp/no-vendored-webp"]
+build-libwebp = ["blanket-codec-webp/build-libwebp"]
 
 [lib]
 doctest = false

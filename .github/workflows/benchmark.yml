@@ -27,7 +27,6 @@ jobs:
       libde265-version: ${{ steps.versions.outputs.libde265 }}
       dav1d-version: ${{ steps.versions.outputs.dav1d }}
       libheif-version: ${{ steps.versions.outputs.libheif }}
-      libwebp-version: ${{ steps.versions.outputs.libwebp }}
       libjxl-version: ${{ steps.versions.outputs.libjxl }}
     steps:
       - name: Set codec versions
@@ -38,7 +37,6 @@ jobs:
           echo "libde265=v1.1.3" >> "$GITHUB_OUTPUT"
           echo "dav1d=1.5.5" >> "$GITHUB_OUTPUT"
           echo "libheif=v1.23.7" >> "$GITHUB_OUTPUT"
-          echo "libwebp=v1.6.0" >> "$GITHUB_OUTPUT"
           echo "libjxl=v0.13.0" >> "$GITHUB_OUTPUT"
 
   aom:
@@ -80,13 +78,6 @@ jobs:
       libde265-version: ${{ needs.prepare.outputs.libde265-version }}
       dav1d-version: ${{ needs.prepare.outputs.dav1d-version }}
 
-  libwebp:
-    needs: prepare
-    uses: ./.github/workflows/build-libwebp.yml
-    with:
-      runner: ubuntu-26.04
-      version: ${{ needs.prepare.outputs.libwebp-version }}
-
   libjxl:
     needs: prepare
     uses: ./.github/workflows/build-libjxl.yml
@@ -95,7 +86,7 @@ jobs:
       version: ${{ needs.prepare.outputs.libjxl-version }}
 
   benchmark:
-    needs: [prepare, libheif, libwebp, libjxl]
+    needs: [prepare, libheif, libjxl]
     timeout-minutes: 120
     runs-on: ubuntu-26.04
     container:
@@ -152,13 +143,6 @@ jobs:
           key: static-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
 
-      - name: Restore libwebp
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/deps/libwebp
-          key: static-v1-libwebp-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libwebp-version }}
-          fail-on-cache-miss: true
-
       - name: Restore libjxl
         uses: actions/cache/restore@v6
         with:
@@ -184,14 +168,13 @@ jobs:
           echo "$HOME/deps/x265/bin" >> "$GITHUB_PATH"
           echo "$HOME/deps/libde265/bin" >> "$GITHUB_PATH"
           echo "$HOME/deps/libheif/bin" >> "$GITHUB_PATH"
-          echo "$HOME/deps/libwebp/bin" >> "$GITHUB_PATH"
           echo "$HOME/deps/libjxl/bin" >> "$GITHUB_PATH"
           echo "LCMS2_STATIC=1" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_ALL_STATIC=1" >> "$GITHUB_ENV"
 
-          echo "PKG_CONFIG_PATH=$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/x265/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libwebp/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/x265/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
 
-          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libwebp:$HOME/deps/libjxl" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libjxl" >> "$GITHUB_ENV"
 
       - name: Install project and benchmark dependencies
         run: |

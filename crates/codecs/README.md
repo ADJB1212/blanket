@@ -31,10 +31,10 @@ linking. Use `cargo build --timings` to inspect overlap; compare revisions with
 the same profile, features, toolchain, and dependency-cache state.
 
 The extension forwards `jxl-vendored`, `embedded-libheif`, and
-`no-vendored-webp` through this crate to the JXL, HEIF, and WebP crates.
+`build-libwebp` through this crate to the JXL, HEIF, and WebP crates.
 Format-specific unit tests live beside their implementations; dispatch tests
 remain here. For example:
 
 ```sh
-cargo test -p blanket-codecs -p blanket-codec-jxl -p blanket-codec-heif -p blanket-codec-tiff --features no-vendored-webp
+cargo test -p blanket-codecs -p blanket-codec-jxl -p blanket-codec-heif -p blanket-codec-tiff --features build-libwebp
 ```

@@ -65,6 +65,7 @@ exclude = [
     "third-party/lcms2",
     "third-party/lcms2-sys",
     "third-party/libheif-sys",
+    "third-party/libwebp-sys",
     "third-party/png",
     "third-party/turbojpeg",
 ]
@@ -151,6 +152,7 @@ lcms2-sys = { path = "third-party/lcms2-sys" }
 lcms2 = { path = "third-party/lcms2" }
 dav1d-sys = { path = "third-party/dav1d-sys" }
 libheif-sys = { path = "third-party/libheif-sys" }
+libwebp-sys = { path = "third-party/libwebp-sys" }
 turbojpeg = { path = "third-party/turbojpeg" }
 png = { path = "third-party/png" }
 flo_curves = { path = "third-party/flo_curves" }

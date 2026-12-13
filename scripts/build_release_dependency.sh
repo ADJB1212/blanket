@@ -44,10 +44,6 @@ libheif)
 	repository=https://github.com/strukturag/libheif.git
 	clone_flags=(--depth 1)
 	;;
-libwebp)
-	repository=https://chromium.googlesource.com/webm/libwebp
-	clone_flags=(--depth 1)
-	;;
 libjxl)
 	repository=https://github.com/libjxl/libjxl.git
 	clone_flags=(--depth 1)
@@ -132,18 +128,6 @@ libheif)
 		-DAOM_INCLUDE_DIR="$deps_dir/aom/include" \
 		-DAOM_LIBRARY="$deps_dir/aom/lib/libaom.a"
 	;;
-libwebp)
-	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
-		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-		-DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-		-DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
-		-DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF \
-		-DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
-		-DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF \
-		-DWEBP_BUILD_LIBWEBPMUX=ON -DWEBP_BUILD_EXTRAS=OFF \
-		-DWEBP_BUILD_WEBP_JS=OFF -DWEBP_BUILD_FUZZTEST=OFF \
-		-DWEBP_ENABLE_SIMD=ON -DWEBP_USE_THREAD=ON
-	;;
 libjxl)
 	libjxl_macos_flags=()
 	if [[ $RUNNER_OS == macOS ]]; then
@@ -198,9 +182,6 @@ libde265)
 		ld.lld -r --undefined=__cpu_indicator_init --undefined=__cpu_model "$gcc_runtime" -o "$cpu_features"
 		llvm-ar rcs "$prefix/lib/libde265.a" "$cpu_features"
 	fi
-	;;
-libwebp)
-	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists libwebp libwebpmux libwebpdemux
 	;;
 libjxl)
 	# Keep JPEG XL's vendored Little CMS separate from Blanket's Little CMS.

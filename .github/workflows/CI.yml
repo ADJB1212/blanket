@@ -66,7 +66,7 @@ jobs:
       CXX: clang++
       CMAKE_CC_COMPILER: clang
       CMAKE_CXX_COMPILER: clang++
-      BUILD_FEATURES: jxl-vendored,no-vendored-webp,gpu-cuda
+      BUILD_FEATURES: jxl-vendored,gpu-cuda
       PKG_CONFIG_PATH: /opt/blanket-deps/dav1d/lib/pkgconfig:/opt/blanket-deps/aom/lib/pkgconfig:/opt/blanket-deps/x265/lib/pkgconfig:/opt/blanket-deps/libde265/lib/pkgconfig:/opt/blanket-deps/libheif/lib/pkgconfig:/opt/blanket-deps/libwebp/lib/pkgconfig:/opt/blanket-deps/lcms2/lib/pkgconfig
       CMAKE_PREFIX_PATH: /opt/blanket-deps/dav1d:/opt/blanket-deps/aom:/opt/blanket-deps/x265:/opt/blanket-deps/libde265:/opt/blanket-deps/libheif:/opt/blanket-deps/libwebp:/opt/blanket-deps/lcms2
       LD_LIBRARY_PATH: /opt/blanket-deps/wheel/lib:/opt/blanket-deps/lcms2/lib:/opt/blanket-deps/dav1d/lib:/opt/blanket-deps/aom/lib:/opt/blanket-deps/x265/lib:/opt/blanket-deps/libde265/lib:/opt/blanket-deps/libheif/lib:/opt/blanket-deps/libwebp/lib
@@ -221,7 +221,7 @@ jobs:
           echo "CXX=clang++" >> "$GITHUB_ENV"
           echo "CMAKE_CC_COMPILER=clang" >> "$GITHUB_ENV"
           echo "CMAKE_CXX_COMPILER=clang++" >> "$GITHUB_ENV"
-          echo "BUILD_FEATURES=no-vendored-webp,gpu-metal" >> "$GITHUB_ENV"
+          echo "BUILD_FEATURES=gpu-metal" >> "$GITHUB_ENV"
 
       - name: Install test dependencies
         run: |
