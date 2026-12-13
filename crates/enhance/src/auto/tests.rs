@@ -9,14 +9,16 @@ fn compare<T: Sample + Eq + std::fmt::Debug, const C: usize>(maximum: u16, pack:
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             (state >> 16) as u16 & maximum
         };
-        for pattern in 0..3 {
+        for pattern in 0..4 {
             let mut data = vec![pack(0); count * C + 2];
             let input = &mut data[1..1 + count * C];
             for (i, pixel) in input.as_chunks_mut::<C>().0.iter_mut().enumerate() {
                 let base = match pattern {
                     0 => random(),
                     1 => maximum / 2 + random() / 32,
-                    _ => [0, maximum, maximum / 8, maximum / 3, maximum / 4 * 3][i % 5],
+                    2 => [0, maximum, maximum / 8, maximum / 3, maximum / 4 * 3][i % 5],
+                    _ if i % width < width * 2 / 3 => random() / 6,
+                    _ => maximum - random() / 4,
                 };
                 for (band, value) in pixel.iter_mut().enumerate() {
                     *value = pack(if C.is_multiple_of(2) && band == C - 1 {
@@ -36,7 +38,7 @@ fn compare<T: Sample + Eq + std::fmt::Debug, const C: usize>(maximum: u16, pack:
             }
             let key = [maximum; C];
             let frame = || Frame { data: &*input, width, channels: C, maximum, key: if pattern == 2 && C % 2 == 1 { &key } else { &[] } };
-            let strength = [1.0, 0.375, 0.75][pattern];
+            let strength = [1.0, 0.375, 0.75, 1.0][pattern];
             let mut actual = vec![pack(17); count * C + 2];
             actual[1..1 + count * C].copy_from_slice(input);
             let mut expected = actual.clone();

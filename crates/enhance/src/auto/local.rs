@@ -7,6 +7,41 @@ pub(super) struct Local {
     pub color: [f32; 3],
 }
 
+pub(super) struct Noise {
+    pub global: [f32; 3],
+    bands: [[f32; 3]; 4],
+}
+
+impl Noise {
+    fn at(&self, gray: f32) -> [f32; 3] {
+        let position = (gray * 4.0 - 0.5).clamp(0.0, 3.0);
+        let a = self.bands[position as usize];
+        let b = self.bands[position.ceil() as usize];
+        std::array::from_fn(|i| a[i] + position.fract() * (b[i] - a[i]))
+    }
+}
+
+type Histogram = [[u32; 64]; 3];
+
+fn estimate(bins: &Histogram, unit: f32, fallback: [f32; 3]) -> [f32; 3] {
+    let count = bins[0].iter().sum::<u32>();
+    if count < 16 {
+        return fallback;
+    }
+    let confidence = (count as f32 / 128.0).min(1.0);
+    std::array::from_fn(|k| {
+        let mut cumulative = 0;
+        for (i, weight) in bins[k].iter().enumerate() {
+            cumulative += weight;
+            if cumulative * 2 >= count {
+                let sigma = (1.48 * i as f32).min(64.0) * unit;
+                return fallback[k] + confidence * (sigma - fallback[k]);
+            }
+        }
+        fallback[k]
+    })
+}
+
 impl<T: Sample> Frame<'_, T> {
     // Luma and two opponent channels, all in native sample units.
     fn opaque(&self, index: usize) -> Option<[f32; 3]> {
@@ -23,10 +58,10 @@ impl<T: Sample> Frame<'_, T> {
         Some([0.299 * r + 0.587 * g + 0.114 * b, r - g, b - g])
     }
 
-    pub(super) fn noise(&self) -> [f32; 3] {
+    pub(super) fn noise(&self) -> Noise {
         let height = self.data.len() / self.channels / self.width;
         let mut bins = [[0_u32; 64]; 3];
-        let mut count = 0;
+        let mut bands = [bins; 4];
         let unit = f32::from(self.maximum) / 1024.0;
         for y in (0..height - 1).step_by(height.div_ceil(256)) {
             for x in (0..self.width - 1).step_by(self.width.div_ceil(256)) {
@@ -38,29 +73,20 @@ impl<T: Sample> Frame<'_, T> {
                     continue;
                 }
                 // Diagonal differences cancel linear gradients.
+                let band = ((a[0] + b[0] + c[0] + d[0]) / f32::from(self.maximum)) as usize;
                 for (k, histogram) in bins.iter_mut().enumerate() {
                     let residual = ((a[k] - b[k]) - (c[k] - d[k])).abs() * 0.5;
-                    histogram[((residual / unit).round() as usize).min(63)] += 1;
-                }
-                count += 1;
-            }
-        }
-        if count < 16 {
-            return [0.0; 3];
-        }
-        bins.map(|histogram| {
-            let mut cumulative = 0;
-            for (i, weight) in histogram.into_iter().enumerate() {
-                cumulative += weight;
-                if cumulative * 2 >= count {
-                    return (1.48 * i as f32).min(64.0) * unit;
+                    let bin = ((residual / unit).round() as usize).min(63);
+                    histogram[bin] += 1;
+                    bands[band.min(3)][k][bin] += 1;
                 }
             }
-            0.0
-        })
+        }
+        let global = estimate(&bins, unit, [0.0; 3]);
+        Noise { global, bands: bands.map(|hist| estimate(&hist, unit, global)) }
     }
 
-    pub(super) fn local(&self, index: usize, noise: [f32; 3]) -> Local {
+    pub(super) fn local(&self, index: usize, profile: &Noise) -> Local {
         let w = self.width;
         let x = index % w;
         let y = index / w;
@@ -71,11 +97,12 @@ impl<T: Sample> Frame<'_, T> {
             return Local::default();
         }
         let max = f32::from(self.maximum);
+        let noise = profile.at(center[0] / max);
         let mut result = Local::default();
         if noise != [0.0; 3] {
             // Joint bilateral weights prevent color bleeding across isoluminant edges.
             let radius = margin.min(2);
-            let limits = noise.map(|s| (4.0 * s).max(0.025 * max));
+            let limits = noise.map(|s| (5.0 * s).max(0.025 * max));
             let mut sum = [0.0; 3];
             let mut total = 0.0;
             for row in y - radius..=y + radius {
@@ -91,7 +118,9 @@ impl<T: Sample> Frame<'_, T> {
                 }
             }
             let correction = |k: usize| sum[k] / total * (noise[k] * 512.0 / max).min(1.0);
-            result.smooth = 0.88 * correction(0);
+            if center[0] > 0.0 && center[0] < max {
+                result.smooth = 0.88 * correction(0);
+            }
             if center[1] != 0.0 || center[2] != 0.0 {
                 let red = correction(1);
                 let blue = correction(2);

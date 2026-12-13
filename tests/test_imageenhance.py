@@ -43,6 +43,62 @@ def test_auto_restores_faded_and_underexposed_photo(offset, scale):
     assert squared_error(restored) < squared_error(degraded) / 4
 
 
+@pytest.mark.parametrize("width", [64, 255, 256, 512])
+def test_auto_preserves_smooth_illumination_ramp(width):
+    ramp = bytes(round(255 * i / (width - 1)) for i in range(width))
+    image = Image.frombytes("L", (width, 64), ramp * 64)
+    assert ImageEnhance.auto(image).tobytes() == image.tobytes()
+
+
+def test_auto_balances_mixed_light_across_photo():
+    photo = hopper("RGB")
+    reference = photo.tobytes()
+    width = photo.width
+    raw = bytes(round(0.48 * v) + (132 if i // 3 % width >= width // 2 else 0) for i, v in enumerate(reference))
+    image = Image.frombytes("RGB", photo.size, raw)
+    restored = ImageEnhance.auto(image)
+    for left in (0, width // 2):
+        box = (left, 0, left + width // 2, photo.height)
+        expected = photo.crop(box).tobytes()
+        before = image.crop(box).tobytes()
+        after = restored.crop(box).tobytes()
+        error = sum((a - b) ** 2 for a, b in zip(after, expected, strict=True))
+        assert error < 0.75 * sum((a - b) ** 2 for a, b in zip(before, expected, strict=True))
+
+
+def test_auto_reopens_compressed_shadows():
+    photo = hopper("RGB")
+    reference = photo.tobytes()
+    raw = bytes(round(255 * (v / 255) ** 1.8) for v in reference)
+    after = ImageEnhance.auto(Image.frombytes("RGB", photo.size, raw)).tobytes()
+    error = sum(abs(a - b) for a, b in zip(after, reference, strict=True))
+    assert error < sum(abs(a - b) for a, b in zip(raw, reference, strict=True)) / 2
+
+
+@pytest.mark.parametrize("cast", [0.14, -0.14])
+def test_auto_uses_edge_colors_for_strong_casts(cast):
+    rng = Random(42)
+    levels = [rng.randrange(36, 224) for _ in range(96 * 64)]
+    raw = bytes(round(v * scale) for v in levels for scale in (1 + cast, 1, 1 - cast))
+    after = ImageEnhance.auto(Image.frombytes("RGB", (96, 64), raw)).tobytes()
+
+    def imbalance(data: bytes) -> int:
+        return sum(abs(r - b) for r, b in zip(data[::3], data[2::3], strict=True))
+
+    assert imbalance(after) < 0.65 * imbalance(raw)
+
+
+def test_auto_smooths_noisy_shadows_while_enhancing_clean_detail():
+    rng = Random(7)
+    raw = bytes(rng.randrange(24, 41) if x < 24 else 169 + 12 * ((x // 4) % 2) for _ in range(64) for x in range(96))
+    image = Image.frombytes("L", (96, 64), raw)
+    result = ImageEnhance.auto(image)
+    shade = (3, 3, 21, 61)
+    stripes = (32, 3, 91, 61)
+    assert pstdev(result.crop(shade).tobytes()) < 0.9 * pstdev(image.crop(shade).tobytes())
+    assert pstdev(result.crop(stripes).tobytes()) > pstdev(image.crop(stripes).tobytes())
+
+
 def test_auto_color_noise_at_constant_luminance():
     rng = Random(42)
     # The two patches have nearly identical luma but distinct hues.

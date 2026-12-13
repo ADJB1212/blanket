@@ -1,5 +1,7 @@
 //! Estimate tone, color balance, and local detail from visible pixels.
 
+mod exposure;
+mod illuminant;
 mod local;
 mod simd;
 #[cfg(test)]
@@ -13,6 +15,7 @@ use pyo3::prelude::*;
 use simd::Sample;
 
 struct Adjustments {
+    exposure: exposure::Exposure,
     gain: f32,
     black: f32,
     white: f32,
@@ -22,6 +25,7 @@ struct Adjustments {
     shoulder: f32,
     shadows: f32,
     highlights: f32,
+    gamma: f32,
     balance: [f32; 3],
     vibrance: f32,
 }
@@ -64,7 +68,7 @@ fn balance([mid, bright]: [Neutrals; 2], total: u64) -> [f32; 3] {
 
 fn expose(value: f32, gain: f32) -> f32 {
     // Scale midtones while rolling off smoothly into fixed black and white.
-    value * gain / (1.0 + value * (gain - 1.0))
+    value * gain / ((1.0 - value) + value * gain)
 }
 
 fn coverage<T: Copy + Into<u16>>(pixel: &[T], maximum: u16, key: &[u16]) -> u16 {
@@ -77,19 +81,34 @@ fn coverage<T: Copy + Into<u16>>(pixel: &[T], maximum: u16, key: &[u16]) -> u16 
     }
 }
 
+fn percentile_bin<T: Into<u64>>(bins: impl IntoIterator<Item = (usize, T)>, mut skip: u64) -> f32 {
+    for (bin, count) in bins {
+        let weight = count.into();
+        if weight > skip {
+            return bin as f32;
+        }
+        skip -= weight;
+    }
+    unreachable!("rank must be below total histogram weight")
+}
+
 fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>, noise: [f32; 3]) -> Option<Adjustments> {
     let Frame { data: pixels, channels, maximum, key, .. } = *source;
     let mut histogram = vec![0_u64; usize::from(maximum) + 1];
+    let mut extrema = vec![0_u64; if C >= 3 { histogram.len() } else { 0 }];
     let mut chroma = 0_u64;
     let mut neutrals = [Neutrals::default(), Neutrals::default()];
     let max = u32::from(maximum);
-    let done = if VECTOR { simd::histogram::<T, C>(source, &mut histogram, &mut chroma, &mut neutrals) } else { 0 };
+    let done = if VECTOR { simd::histogram::<T, C>(source, &mut histogram, &mut extrema, &mut chroma, &mut neutrals) } else { 0 };
     for pixel in pixels[done..].chunks_exact(channels) {
         let weight = u64::from(coverage(pixel, maximum, key));
         let gray = if channels >= 3 {
             let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(Into::into);
             let high = r.max(g).max(b);
-            let range = high - r.min(g).min(b);
+            let low = r.min(g).min(b);
+            extrema[usize::from(low)] += weight;
+            extrema[usize::from(high)] += weight;
+            let range = high - low;
             chroma += weight * u64::from(range);
             let gray = luminance(r, g, b);
             if u32::from(gray) * 4 >= max && u32::from(high) * 100 < max * 97 && u32::from(range) * 5 <= u32::from(high) {
@@ -116,6 +135,13 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
     let mut dark = 0;
     let mut bright = 0;
     let mut peak = 0;
+    let mut deep = 0;
+    let mut pale = 0;
+    // Respect channel headroom even when saturated colors have moderate luma.
+    let bounds = if C >= 3 { &extrema } else { &histogram };
+    let bins = bounds.iter().copied().enumerate();
+    let outer_low = percentile_bin(bins.clone(), total / 100);
+    let outer_high = percentile_bin(bins.rev(), total / 100);
     for (bin, weight) in histogram.into_iter().enumerate() {
         let start = cumulative.max(trim);
         cumulative += weight;
@@ -127,14 +153,21 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
             sum += kept * bin as u64;
             if bin * 5 < usize::from(maximum) {
                 dark += kept;
+                if bin > 0 && bin * 25 <= usize::from(maximum) {
+                    deep += kept;
+                }
             } else if bin * 5 > 4 * usize::from(maximum) {
                 bright += kept;
+                if bin < usize::from(maximum) && (usize::from(maximum) - bin) * 25 <= usize::from(maximum) {
+                    pale += kept;
+                }
             }
         }
     }
     if low == high {
         // Opponent-channel noise can be invisible in the luma histogram.
         return (noise[1] > 0.0 || noise[2] > 0.0).then_some(Adjustments {
+            exposure: exposure::Exposure::default(),
             gain: 1.0,
             black: 0.0,
             white: 1.0,
@@ -144,25 +177,30 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
             shoulder: 0.0,
             shadows: 0.0,
             highlights: 0.0,
+            gamma: 0.0,
             balance: [0.0; 3],
             vibrance: 0.0,
         });
     }
     let center = (sum as f32 / (total - 2 * trim) as f32 / f32::from(maximum)).clamp(0.001, 0.999);
-    let span = (high - low) as f32 / f32::from(maximum);
+    // Reduce global corrections when distinct regions need opposite adjustments.
+    let exposure = exposure::Exposure::measure(source, noise[0]);
+    let global = 1.0 - exposure.strength;
     // A narrow histogram may be mostly sensor noise.
     let signal = (1.0 - 4.0 * noise[0] / (high - low) as f32).max(0.0);
     let color = chroma as f32 / total as f32 / f32::from(maximum);
-    // Expand the reliable range, reserving headroom for the trimmed tails.
-    // Limit amplification for nearly flat scenes and noisy captures.
-    let black = low as f32 / f32::from(maximum);
-    let white = high as f32 / f32::from(maximum);
-    let left = (black - 0.035).max(0.0);
-    let right = (0.965 - white).max(0.0);
+    // Reserve headroom for detail beyond the trimmed luma interval.
+    let black = (0.2 * low as f32 + 0.8 * outer_low) / f32::from(maximum);
+    let white = (0.2 * high as f32 + 0.8 * outer_high) / f32::from(maximum);
+    let span = white - black;
+    let left = (black - 0.025).max(0.0);
+    let right = (0.975 - white).max(0.0);
+    let missing = left + right;
     // Large flat fills are weak evidence for a photographic black or white point.
-    let confidence = (1.0 - 1.6 * peak as f32 / total as f32).max(0.25);
-    let expansion = (0.88 * signal * confidence).min(span / (left + right).max(0.001));
-    let slope = 1.0 + expansion * (left + right) / span;
+    let confidence = (1.0 - 1.6 * (peak as f32 / total as f32 - 0.05).max(0.0)).max(0.25);
+    let faded = ((missing - 0.08) / 0.36).clamp(0.0, 1.0);
+    let expansion = ((0.24 + 0.72 * faded) * signal * confidence * global).min(1.65 * span / missing.max(0.001));
+    let slope = 1.0 + expansion * missing / span;
     let offset = black - expansion * left;
     let headroom = 1.0 - white - expansion * right;
     // Rational tails match the interior slope and reach exact black and white.
@@ -170,17 +208,26 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
         if gap > 0.0 { (slope / remaining - 1.0 / gap).max(0.0) } else { 0.0 }
     };
     let mapped_center = offset + (center - black) * slope;
-    let missing = left + right;
-    let gain = ((0.5 - mapped_center) * (0.22 + 2.7 * missing)).exp2();
+    let gain = ((0.5 - mapped_center) * (0.22 + missing + 2.5 * (0.4 - span).max(0.0)) * global).exp2();
     let tail = |weight: u64| (weight as f32 / (total - 2 * trim) as f32 - 0.20).clamp(0.0, 0.55);
     // Strongly backlit scenes need both tails adjusted. Be conservative
     // with a single crowded tail in an otherwise full-range image.
     let recovery = (0.28 + missing + 4.0 * tail(dark).min(tail(bright))).min(1.0);
+    // A crowded, unclipped tail in a wide-range scene suggests a nonlinear
+    // exposure error. Apply less correction after a large linear stretch.
+    let crowded = |weight: u64, mean: f32| {
+        let fraction = weight as f32 / (total - 2 * trim) as f32;
+        ((fraction - 0.045) * 5.0).clamp(0.0, 0.8) * ((0.45 - mean) * 5.0).clamp(0.0, 1.0)
+    };
+    let gamma = (crowded(deep, mapped_center) - crowded(pale, 1.0 - mapped_center)) * (1.0 - faded) * confidence;
     let muted = (1.0 - 3.0 * color).max(0.0);
-    let balance = balance(neutrals, total);
+    // A raised black point biases white balance and hides chroma.
+    let haze = (5.0 * left).min(1.0) * faded * (2.0 * confidence - 1.0).max(0.0);
+    let balance = source.illuminant(balance(neutrals, total)).map(|v| v * (1.0 - 0.75 * haze));
     let cast = balance.into_iter().map(f32::abs).fold(0.0, f32::max);
-    let restore_color = (slope - 1.0) * (span * 3.0).min(1.0) * (1.0 - 50.0 * cast).max(0.0);
+    let restore_color = (slope - 1.0) * (span * 3.0).min(1.0) * (1.0 - 50.0 * cast).max(haze);
     Some(Adjustments {
+        exposure,
         gain,
         black,
         white,
@@ -190,8 +237,9 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
         shoulder: bend(1.0 - white, headroom),
         shadows: recovery * tail(dark),
         highlights: recovery * tail(bright),
+        gamma: gamma * global,
         balance,
-        vibrance: muted * (0.15 + 0.62 * restore_color),
+        vibrance: 0.15 * muted + 0.85 * restore_color,
     })
 }
 
@@ -221,24 +269,28 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
         return;
     }
     let noise = source.noise();
-    let Some(settings) = analyze::<T, C, VECTOR>(&source, noise) else {
+    let Some(settings) = analyze::<T, C, VECTOR>(&source, noise.global) else {
         return;
     };
     let max = f32::from(maximum);
     let [r, g, b] = settings.balance;
     let cast_range = r.max(g).max(b) - r.min(g).min(b);
     let balance_limit = 0.75 / cast_range.max(f32::EPSILON);
-    let params = simd::Params { settings: &settings, balance_limit, strength, noise };
-    let tone = |gray: f32| {
+    let params = simd::Params { settings: &settings, balance_limit, strength, noise: &noise };
+    let tone = |gray: f32, gain: f32| {
         let x = gray / max;
+        if x <= 0.0 || x >= 1.0 {
+            return gray;
+        }
         let anchor = x.clamp(settings.black, settings.white);
         let base = settings.offset + settings.slope * (anchor - settings.black);
         let d = x - anchor;
         let bend = if d < 0.0 { settings.toe } else { settings.shoulder };
-        let y = expose((base + settings.slope * d / (1.0 + bend * d.abs())).clamp(0.0, 1.0), settings.gain);
+        let y = expose((base + settings.slope * d / (1.0 + bend * d.abs())).clamp(0.0, 1.0), settings.gain * gain);
         let inverse = 1.0 - y;
         let lift = settings.shadows * inverse.powi(3) - settings.highlights * y.powi(3);
-        (y + y * inverse * lift) * max
+        let curve = if settings.gamma >= 0.0 { y.sqrt() - y } else { inverse.sqrt() - inverse };
+        (y + y * inverse * lift + settings.gamma * curve) * max
     };
     let blend = |old: f32, new: f32| pack((old + strength * (new - old)).round().clamp(0.0, max) as u16);
     // A visible pixel must not round onto the transparency key.
@@ -270,9 +322,10 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
             if opacity == 0 {
                 continue;
             }
-            let local = source.local(current, noise);
+            let local = source.local(current, &noise);
             let adjust = |gray: f32| {
-                let y = tone(gray + local.smooth);
+                let clean = gray + local.smooth;
+                let y = tone(clean, settings.exposure.gain(x, current / source.width, clean / max));
                 (y + local.detail * (4.0 * y / max * (1.0 - y / max))).clamp(0.0, max)
             };
             if channels < 3 {

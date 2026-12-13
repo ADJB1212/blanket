@@ -28,9 +28,10 @@ def auto(image: Image.Image, strength: float = 1.0) -> Image.Image:
     """
     Adjust tone, color balance, and detail from the visible image content.
 
-    Expand faded tones with a smooth roll-off toward black and white.
-    Reduce consistent color casts and estimate brightness and color noise
-    separately. Enhance fine and broad detail while protecting hard edges.
+    Balance uneven lighting across the frame and expand faded tones.
+    Check for color casts in near-neutral areas, highlights, and edges.
+    Estimate noise by brightness range to smooth grain in shadows while
+    preserving texture in better-lit areas.
     The multiscale analysis can be slow on large photos.
 
     Args:

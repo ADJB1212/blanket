@@ -55,7 +55,9 @@ fn coverage<const C: usize>(values: &[Samples; C], maximum: u16, key: &[u16]) ->
     hidden.select(Samples::splat(0), full)
 }
 
-pub(super) fn histogram<T: Sample, const C: usize>(source: &Frame<'_, T>, bins: &mut [u64], chroma: &mut u64, neutrals: &mut [Neutrals; 2]) -> usize {
+pub(super) fn histogram<T: Sample, const C: usize>(
+    source: &Frame<'_, T>, bins: &mut [u64], extrema: &mut [u64], chroma: &mut u64, neutrals: &mut [Neutrals; 2],
+) -> usize {
     let maximum = Wide::splat(source.maximum.into());
     let blocks = source.data.chunks_exact(16 * C);
     let done = source.data.len() - blocks.remainder().len();
@@ -65,7 +67,12 @@ pub(super) fn histogram<T: Sample, const C: usize>(source: &Frame<'_, T>, bins: 
         let gray = if C >= 3 {
             let [r, g, b] = [values[0], values[1], values[2]].map(|v| v.cast::<u32>());
             let high = r.simd_max(g).simd_max(b);
-            let range = high - r.simd_min(g).simd_min(b);
+            let low = r.simd_min(g).simd_min(b);
+            let range = high - low;
+            for ((lo, hi), opacity) in low.to_array().into_iter().zip(high.to_array()).zip(weight.to_array()) {
+                extrema[lo as usize] += u64::from(opacity);
+                extrema[hi as usize] += u64::from(opacity);
+            }
             let gray = luminance_simd(r, g, b);
             // Individual products fit u32, but their sum needs u64.
             *chroma += (weight.cast::<u32>() * range).cast::<u64>().reduce_sum();
@@ -106,7 +113,7 @@ pub(super) struct Params<'a> {
     pub settings: &'a Adjustments,
     pub balance_limit: f32,
     pub strength: f32,
-    pub noise: [f32; 3],
+    pub noise: &'a super::local::Noise,
 }
 
 #[inline]
@@ -126,12 +133,16 @@ pub(super) fn process<T: Sample, const C: usize>(source: &Frame<'_, T>, index: u
     let base = Float::splat(settings.offset) + slope * (anchor - black);
     let d = x - anchor;
     let bend = d.simd_lt(zero).select(Float::splat(settings.toe), Float::splat(settings.shoulder));
-    let v = (base + slope * d / (one + bend * d.abs())).simd_clamp(zero, one);
-    let gain = Float::splat(settings.gain);
-    let y = v * gain / (one + v * (gain - one));
+    let v = base + slope * d / (one + bend * d.abs());
+    let v = (x.simd_le(zero) | x.simd_ge(one)).select(x, v).simd_clamp(zero, one);
+    let col = index % source.width;
+    let row = index / source.width;
+    let gain = Float::splat(settings.gain) * Float::from_array(std::array::from_fn(|i| settings.exposure.gain(col + i, row, x[i])));
+    let y = v * gain / ((one - v) + v * gain);
     let inverse = one - y;
     let lift = Float::splat(settings.shadows) * (inverse * inverse * inverse) - Float::splat(settings.highlights) * (y * y * y);
-    let tone = (y + y * inverse * lift) * max;
+    let curve = if settings.gamma >= 0.0 { y.sqrt() - y } else { inverse.sqrt() - inverse };
+    let tone = (y + y * inverse * lift + Float::splat(settings.gamma) * curve) * max;
     let detail = Float::from_array(local.map(|p| p.detail));
     let target = (tone + detail * (Float::splat(4.0) * tone / max * (one - tone / max))).simd_clamp(zero, max);
     let hidden = opacity.simd_eq(Samples::splat(0));
