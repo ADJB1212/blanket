@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/kernels.cu");
     println!("cargo:rerun-if-changed=src/common.cuh");
     println!("cargo:rerun-if-changed=../gpu/src/augment.h");
+    println!("cargo:rerun-if-changed=../gpu/src/auto.h");
     println!("cargo:rerun-if-env-changed=NVCC");
     println!("cargo:rerun-if-env-changed=BLANKET_CUDA_ARCHS");
     if std::env::var_os("CARGO_FEATURE_PRECOMPILED").is_none() {

@@ -496,6 +496,8 @@ mod native {
             } else if op == operation::STATISTICS {
                 output.channels = 1;
                 output.float = true;
+            } else if op == operation::AUTO {
+                (output.channels, output.float) = blanket_gpu::auto::layout(parameters[parameter::KERNEL_OR_X], d);
             }
             let same_size = output.width == d.width && output.height == d.height;
             let valid = match op {
@@ -559,6 +561,7 @@ mod native {
                         }
                 }
                 operation::QUANTIZE => output == d && d.float && values.len() == 1 && matches!(values[0], 1023.0 | 4095.0 | 65535.0),
+                operation::AUTO => blanket_gpu::auto::valid(d, other.image.descriptor(), output, &parameters, &values),
                 operation::STATISTICS => {
                     k <= 1
                         && output.height == d.channels

@@ -30,6 +30,12 @@ pub(super) fn detail(restore: f32, clarity: f32, core: f32) -> (impl Fn(Floats) 
     (vector, scalar)
 }
 
+/// Reference intensities that span the input range from `low` to `high`.
+pub(super) fn references(low: f32, high: f32) -> impl Iterator<Item = f32> {
+    let count = ((high - low) / STEP).ceil() as usize + 1;
+    (0..count).map(move |sample| low + sample as f32 * STEP)
+}
+
 /// Rebuild `base` so that each Laplacian coefficient comes from the image
 /// `base + shape(reference)(input - reference)`, where `reference` is the
 /// local average of `input` at the coefficient's scale.
@@ -46,6 +52,7 @@ where
     }
     let top = sizes.len() - 1;
     let (low, high) = input.iter().fold((f32::MAX, f32::MIN), |(low, high), &v| (low.min(v), high.max(v)));
+    let references = references(low, high);
     // Gaussian pyramid of the input above its first level.
     let mut gaussian: Vec<Vec<f32>> = Vec::with_capacity(top);
     for &size in &sizes[..top] {
@@ -53,9 +60,7 @@ where
         gaussian.push(next);
     }
     let mut output: Vec<Vec<f32>> = sizes.iter().map(|size| vec![0.0; size.area()]).collect();
-    let count = ((high - low) / STEP).ceil() as usize + 1;
-    for sample in 0..count {
-        let reference = low + sample as f32 * STEP;
+    for reference in references {
         let (vector, scalar) = shape(reference);
         let mut current = vec![0.0; size.area()];
         rows(&mut current, size.width, |y, row| {

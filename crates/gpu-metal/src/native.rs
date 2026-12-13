@@ -31,8 +31,8 @@ const INLINE_CONTROL_BYTES: usize = 4096;
 const THREADGROUP_THREADS: usize = 256;
 // Transpose groups exchange a padded 16x16 pixel tile in threadgroup memory.
 const TRANSPOSE_TILE: usize = 16;
-// Operation IDs are contiguous through unsigned quantization.
-const OPERATION_COUNT: usize = operation::QUANTIZE as usize + 1;
+// Operation IDs are contiguous through automatic enhancement.
+const OPERATION_COUNT: usize = operation::AUTO as usize + 1;
 // Matches SPECIALIZED_OPERATION in shaders/common.metal.
 const OPERATION_CONSTANT: usize = 0;
 const CHANNELS_CONSTANT: usize = 1;
@@ -82,7 +82,9 @@ fn pixel_operation(op: u32) -> bool {
 
 fn dispatch_samples(parameters: &[u32; 8], floating: bool, samples: usize, simd_width: usize) -> usize {
     let [width, height, channels, output_width, output_height, op, radius, axis] = *parameters;
-    if op == operation::BOX_BLUR && !floating && radius >= SLIDING_BLUR_RADIUS {
+    if op == operation::AUTO {
+        blanket_gpu::auto::threads(parameters)
+    } else if op == operation::BOX_BLUR && !floating && radius >= SLIDING_BLUR_RADIUS {
         if axis == 0 {
             (width as usize).div_ceil(simd_width) * height as usize * simd_width
         } else {
@@ -678,7 +680,9 @@ impl Context {
                     constants.setConstantValue_type_atIndex(std::ptr::NonNull::from(&operation).cast(), MTLDataType::UInt, OPERATION_CONSTANT);
                     constants.setConstantValue_type_atIndex(std::ptr::NonNull::from(&channels).cast(), MTLDataType::UInt, CHANNELS_CONSTANT);
                 }
-                let name = if operation == operation::TRANSPOSE {
+                let name = if operation == operation::AUTO {
+                    if floating { "auto_f32" } else { "auto_u8" }
+                } else if operation == operation::TRANSPOSE {
                     if floating { "transpose_f32" } else { "transpose_u8" }
                 } else if pixel_operation(operation) || (floating && matches!(operation, operation::WARP | operation::REMAP)) {
                     if floating { "pixel_f32" } else { "pixel_u8" }

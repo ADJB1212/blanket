@@ -19,6 +19,10 @@ uses the assembled strings rather than filesystem includes.
 | `paste.metal`      | Native clipped, masked paste                                  |
 | `tiles.metal`      | Native packed tile copies                                     |
 
+`SHADERS` also appends the Metal/CUDA headers shared from `crates/gpu/src`:
+`augment.h` for fused batch augmentation and `auto.h` for the staged
+`ImageEnhance.auto` kernels (`auto_u8` and `auto_f32`).
+
 `SHADERS` supplies the scalar kernels to native Metal and PyTorch MPS.
 `NATIVE_SHADERS` adds optimized entry points after those shared helpers.
 `BLANKET_METAL_SPECIALIZE` enables the native operation and channel constants.

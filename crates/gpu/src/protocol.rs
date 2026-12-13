@@ -48,6 +48,40 @@ pub mod operation {
     pub const MASK: u32 = 28;
     pub const STATISTICS: u32 = 29;
     pub const QUANTIZE: u32 = 30;
+    pub const AUTO: u32 = 31;
+}
+
+pub mod auto {
+    // AUTO stages, selected by the kernel word; the axis word holds a stage option.
+    pub const PREPARE: u32 = 0;
+    pub const CONTINUITY: u32 = 1;
+    pub const HISTOGRAM: u32 = 2;
+    pub const MERGE: u32 = 3;
+    pub const THUMBNAIL: u32 = 4;
+    pub const APPLY: u32 = 5;
+    pub const FILL_DOWN: u32 = 6;
+    pub const FILL_UP: u32 = 7;
+    pub const NOISE: u32 = 8;
+    pub const DENOISE: u32 = 9;
+    pub const STATS: u32 = 10;
+    pub const TONES: u32 = 11;
+    pub const LAPLACIAN: u32 = 12;
+    pub const DOWNSAMPLE: u32 = 13;
+    pub const ACCUMULATE: u32 = 14;
+    pub const COLLAPSE: u32 = 15;
+    pub const EXCESS: u32 = 16;
+    pub const TARGET: u32 = 17;
+    pub const COMPOSE: u32 = 18;
+    // Histograms hold 4096 bins per value channel; each worker fills one row.
+    pub const BINS: u32 = 4096;
+    pub const MAX_ROWS: u32 = 512;
+    pub const MAX_CHANNELS: u32 = 3;
+    // Noise blocks are 8x8 samples inside a one-sample border.
+    pub const BLOCK: u32 = 8;
+    // Tone curves hold 257 evenly spaced knots.
+    pub const KNOTS: usize = 257;
+    // Compose controls: strength, maximum, colors, six levels, vibrance, key count, three key samples.
+    pub const COMPOSE_LEN: usize = 14;
 }
 
 pub mod enhancement {

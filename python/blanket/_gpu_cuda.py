@@ -124,7 +124,7 @@ def library(device: int) -> Callable[[str], Callable[..., None]]:
                 module = cp.RawModule(path=str(path))
                 # Resolve all entry points before removing the temporary file.
                 names = ("image_u8", "image_f32", "reduce_u8", "reduce_f32", "convert_u8_u8", "convert_u8_f32", "convert_f32_u8", "convert_f32_f32", "tile_u8", "tile_f32", "finish_statistics")
-                kernels = {name: module.get_function(name) for name in (*names, "augment_u8", "augment_f16", "augment_f32")}
+                kernels = {name: module.get_function(name) for name in (*names, "augment_u8", "augment_f16", "augment_f32", "auto_u8", "auto_f32")}
         except Exception as error:
             raise RuntimeError(f"CUDA kernel loading failed on device {device}; check NVIDIA driver and GPU architecture compatibility: {error}") from error
     return kernels.__getitem__
@@ -292,6 +292,8 @@ class CudaImage:
                     kernel_name = "reduce_f32" if source_float else "reduce_u8"
                 elif op == 29:
                     kernel_name = "image_f32" if source_float else "image_u8"
+                elif op == 31:
+                    kernel_name = "auto_f32" if floating else "auto_u8"
                 kernel = library(self.device)(kernel_name)
                 # A moderate block size covers multiple warps without assuming GPU limits.
                 threads = 128

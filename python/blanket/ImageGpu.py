@@ -71,6 +71,7 @@ _OPERATIONS = (
     "color",
     "contrast",
     "sharpness",
+    "auto_enhance",
     "color_lut",
     "linear_light_resize",
     "linear_light_composite",
@@ -164,6 +165,7 @@ def capabilities(backend: str = "metal", *, device: int = 0) -> dict[str, object
             "color",
             "contrast",
             "sharpness",
+            "auto_enhance",
             "box_blur",
             "gaussian_blur",
             "rank_filter",
@@ -231,7 +233,11 @@ def _validate(size: tuple[int, int], mode: str) -> None:
 
 
 def _dispatch_threads(parameters: list[int], channels: int, floating: bool) -> int:
-    """Return the grid size, accounting for byte blur's sliding windows."""
+    """Return the grid size, accounting for byte blur's sliding windows and AUTO stages."""
+    if parameters[5] == 31:
+        from ._gpu_auto import threads
+
+        return threads(parameters)
     if parameters[5] == 18 and not floating and parameters[6] >= 32:
         length, lines = parameters[:2] if parameters[7] == 0 else parameters[1::-1]
         return ((length + 15) // 16) * lines * channels
@@ -713,7 +719,9 @@ class GpuImage:
         resident_mean = op == 22 and k == 1 and other.mode == "RGBA;F" and other.size == (1, 1)
         coordinate_map = op == 27 and other.mode == "RGB;F" and other.size == size
         mask_band = op == 28 and other.mode == "F"
-        if not (compatible_mode or resident_mean or coordinate_map or mask_band) or not (self.size == other.size or resident_mean or coordinate_map) or self.runtime != other.runtime or self.device != other.device:
+        # AUTO stages pair images of several shapes; native and kernel checks bound them.
+        staged = op == 31
+        if not (compatible_mode or resident_mean or coordinate_map or mask_band or staged) or not (self.size == other.size or resident_mean or coordinate_map or staged) or self.runtime != other.runtime or self.device != other.device:
             raise ValueError("GPU images must have matching size, mode, and execution context")
         size = self.size if size is None else size
         mode = self.mode if mode is None else mode
@@ -740,6 +748,8 @@ class GpuImage:
                 kernel_name = f"convert_{'f32' if _MODES[self.mode][1] else 'u8'}_{'f32' if floating else 'u8'}"
             elif op == 21:
                 kernel_name = "reduce_f32" if _MODES[self.mode][1] else "reduce_u8"
+            elif staged:
+                kernel_name = "auto_f32" if floating else "auto_u8"
             kernel = getattr(_library(), kernel_name)
             kernel(src, resource, rhs, parameters, weights, threads=_dispatch_threads(parameters, channels, floating), arg_casts={3: "int32"})
         return GpuImage(resource, size, mode, self.runtime, self.info.copy(), unified_memory=self.unified_memory)
@@ -1562,6 +1572,42 @@ class GpuImage:
         if factor == 1 or min(self.size) < 3:
             return self._run(6)
         return self._run(22, k=2, values=[factor])
+
+    def auto_enhance(self, strength: float = 1.0) -> GpuImage:
+        """
+        Restore tone, color balance, and detail like ImageEnhance.auto.
+
+        Pixel stages run on the GPU: veil and white balance correction,
+        hidden-pixel filling, noise measurement and non-local means
+        denoising, and the local Laplacian tone filter. Each stage's
+        histograms or small tables are downloaded to choose the next
+        controls, so this call waits for the GPU several times.
+
+        Args:
+            strength: Fraction of the automatic correction, from 0 to 1.
+
+        Returns:
+            A new resident image with mode, alpha, and metadata preserved.
+            Transparent and transparency-keyed pixels are ignored and keep
+            their samples. Flat graphics and uniform images are unchanged.
+            Results can differ slightly from the CPU implementation.
+
+        Raises:
+            ValueError: The image is not L, LA, RGB, or RGBA, or strength is
+                outside [0, 1].
+
+        Examples:
+            ```python
+            enhanced = gpu.auto_enhance(strength=0.75)
+            ```
+
+        """
+        self._check()
+        if self.mode not in ("L", "LA", "RGB", "RGBA"):
+            raise ValueError("auto enhancement requires grayscale or RGB images with optional alpha")
+        from . import _gpu_auto
+
+        return _gpu_auto.enhance(self, _scalar(strength), 255, _gpu_auto.key(self.mode, self.info, 255))
 
     def color_lut(self, lut: Color3DLUT) -> GpuImage:
         """

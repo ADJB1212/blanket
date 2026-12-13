@@ -14,7 +14,7 @@ const CORRECTION: f32 = 0.6;
 /// mistaken for an extreme light.
 const LIMIT: f32 = 0.25;
 
-type Rgb = [f32; 3];
+pub(super) type Rgb = [f32; 3];
 
 /// Mean color of the entries ranked first by `key`.
 fn leading(mut entries: Vec<(f32, Rgb)>, fraction: f32) -> Option<Rgb> {
@@ -32,13 +32,22 @@ fn leading(mut entries: Vec<(f32, Rgb)>, fraction: f32) -> Option<Rgb> {
     Some(sum)
 }
 
+/// Cell side of the analysis thumbnail and its size in cells.
+pub(super) fn thumbnail(size: Size) -> (usize, Size) {
+    let factor = size.width.max(size.height).div_ceil(THUMBNAIL);
+    (factor, Size { width: size.width / factor, height: size.height / factor })
+}
+
+/// Whether a cell average carries color evidence: clipped or sparse cells do not.
+pub(super) fn valid(count: usize, factor: usize, color: Rgb) -> bool {
+    2 * count >= factor * factor && color.into_iter().all(|v| (0.02..0.97).contains(&v))
+}
+
 /// Per-channel gains that neutralize the estimated light color, or unit
 /// gains when the cues disagree.
 pub(super) fn gains(planes: &[Vec<f32>], known: &[bool], size: Size) -> Rgb {
-    let factor = size.width.max(size.height).div_ceil(THUMBNAIL);
-    let width = size.width / factor;
-    let height = size.height / factor;
-    // Average visible samples. Clipped or sparse cells carry no color evidence.
+    let (factor, Size { width, height }) = thumbnail(size);
+    // Average visible samples.
     let cells: Vec<Option<Rgb>> = (0..width * height)
         .map(|i| {
             let mut sum = [0.0; 3];
@@ -55,9 +64,14 @@ pub(super) fn gains(planes: &[Vec<f32>], known: &[bool], size: Size) -> Rgb {
                 }
             }
             let color = sum.map(|v| v / count as f32);
-            (2 * count >= factor * factor && color.into_iter().all(|v| (0.02..0.97).contains(&v))).then_some(color)
+            valid(count, factor, color).then_some(color)
         })
         .collect();
+    estimate(&cells, width, height)
+}
+
+/// Gains from thumbnail cells in row order, `None` where a cell is invalid.
+pub(super) fn estimate(cells: &[Option<Rgb>], width: usize, height: usize) -> Rgb {
     let mut shades = [0.0_f64; 3];
     let mut edges = [0.0_f64; 3];
     let mut bright = Vec::new();

@@ -5,6 +5,7 @@
 //! white points, and an adaptive tone curve applied through a local
 //! Laplacian filter. Color follows the tone changes.
 
+pub(crate) mod gpu;
 mod illuminant;
 mod laplacian;
 mod noise;
@@ -103,8 +104,46 @@ fn continuity<T: Sample>(data: &[T], known: &[bool], size: Size, channels: usize
             }
         }
     }
-    let share = flat as f32 / total.max(1) as f32;
+    continuous(flat as f32, total as f32)
+}
+
+/// Continuity from the weights of flat and all compared pixels.
+fn continuous(flat: f32, total: f32) -> f32 {
+    let share = flat / total.max(1.0);
     1.0 - smoothstep((share - FLAT.0) / (FLAT.1 - FLAT.0))
+}
+
+/// Colored part of each channel's black level.
+fn veils(blacks: [f32; 3]) -> [f32; 3] {
+    let common = blacks.into_iter().fold(f32::MAX, f32::min);
+    blacks.map(|black| tone::confidence(black - common) * (black - common) * (common / VEIL).min(1.0))
+}
+
+/// Noise that survives denoising, after the stretch.
+fn residue(noise: f32, slope: f32) -> f32 {
+    0.3 * noise * slope
+}
+
+/// Saturation gain for a colorfulness measured after the stretch. Muted
+/// images gain saturation. Near-monochrome ones keep their tint.
+fn vibrance(colorfulness: f32) -> f32 {
+    VIBRANCE * (1.0 - colorfulness / 0.25).max(0.0) * smoothstep((colorfulness - 0.01) / 0.03)
+}
+
+/// Shaping controls of the Laplacian filter at one reference: texture keeps
+/// its contrast ratio where the curve is flat.
+fn shaping(curve: &tone::Curve, residue: f32, reference: f32) -> (f32, f32) {
+    let mapped = |log: f32| (curve.map(log.exp() - LOG_FLOOR) + LOG_FLOOR).ln();
+    let reach = laplacian::STEP / 2.0;
+    let restore = (1.0 - (mapped(reference + reach) - mapped(reference - reach)) / (2.0 * reach)).max(0.0);
+    let core = (2.5 * residue).max(CORE) / reference.exp();
+    (restore, core)
+}
+
+/// Rational compression that maps `peak` onto 1 beyond the knee.
+fn bend(peak: f32) -> f32 {
+    let (reach, room) = (peak - KNEE, 1.0 - KNEE);
+    (reach - room) / (reach * room)
 }
 
 /// Restored local contrast can push tones past black or white. Compress the
@@ -119,8 +158,7 @@ fn contain(tones: &mut [f32]) {
         }
         let index = beyond.len() - 1 - rank;
         let (_, &mut peak, _) = beyond.select_nth_unstable_by(index, f32::total_cmp);
-        let (reach, room) = (peak - KNEE, 1.0 - KNEE);
-        let bend = (reach - room) / (reach * room);
+        let bend = bend(peak);
         plane::apply(
             tones,
             [],
@@ -164,17 +202,12 @@ fn enhance<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pac
     // amount. Remove the colored part before estimating the light. Without a
     // shared offset, a raised channel may only reflect saturated colors.
     if colors == 3 {
-        let blacks: Vec<f32> = planes
-            .iter()
-            .map(|plane| {
-                let mut histogram = tone::Histogram::new();
-                plane.iter().zip(&weights).for_each(|(&value, &weight)| histogram.add(value, weight));
-                histogram.quantile(tone::OUTLIERS)
-            })
-            .collect();
-        let common = blacks.iter().copied().fold(f32::MAX, f32::min);
-        for (plane, black) in planes.iter_mut().zip(blacks) {
-            let veil = tone::confidence(black - common) * (black - common) * (common / VEIL).min(1.0);
+        let blacks: [f32; 3] = std::array::from_fn(|c| {
+            let mut histogram = tone::Histogram::new();
+            planes[c].iter().zip(&weights).for_each(|(&value, &weight)| histogram.add(value, weight));
+            histogram.quantile(tone::OUTLIERS)
+        });
+        for (plane, veil) in planes.iter_mut().zip(veils(blacks)) {
             if veil > 0.0 {
                 plane::apply(plane, [], |v, []| (v - Floats::splat(veil)).simd_max(Floats::splat(0.0)), |v, []| (v - veil).max(0.0));
             }
@@ -220,8 +253,7 @@ fn enhance<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pac
     let flat = range.1 - range.0 < 0.5 / max;
     let levels = if flat { tone::Levels::IDENTITY } else { tone::Levels::measure(&low, &high, noise.peak()) };
     let mut tones: Vec<f32> = (0..size.area()).map(|i| levels.map(luma(&planes, i))).collect();
-    // Noise that survives denoising, after the stretch.
-    let residue = 0.3 * noise.peak() * levels.slope;
+    let residue = residue(noise.peak(), levels.slope);
     if !flat {
         // Weight tones by nearby detail: exposure should serve the textured
         // subject, not a featureless sky or backdrop.
@@ -249,10 +281,7 @@ fn enhance<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pac
             let mapped = |log: f32| (curve.map(decode(log)) + LOG_FLOOR).ln();
             let base: Vec<f32> = logs.iter().map(|&log| mapped(log)).collect();
             let filtered = laplacian::filter(&logs, &base, size, |reference| {
-                // Texture keeps its contrast ratio where the curve is flat.
-                let reach = laplacian::STEP / 2.0;
-                let restore = (1.0 - (mapped(reference + reach) - mapped(reference - reach)) / (2.0 * reach)).max(0.0);
-                let core = (2.5 * residue).max(CORE) / reference.exp();
+                let (restore, core) = shaping(&curve, residue, reference);
                 laplacian::detail(restore, CLARITY, core)
             });
             tones.iter_mut().zip(filtered).for_each(|(tone, log)| *tone = decode(log));
@@ -262,9 +291,7 @@ fn enhance<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pac
             tones.iter_mut().for_each(|tone| *tone = curve.map(*tone));
         }
     }
-    // Muted images gain saturation. Near-monochrome ones keep their tint.
-    let colorfulness = levels.slope * (chroma / f64::from(weights.iter().sum::<f32>())) as f32;
-    let vibrance = VIBRANCE * (1.0 - colorfulness / 0.25).max(0.0) * smoothstep((colorfulness - 0.01) / 0.03);
+    let vibrance = vibrance(levels.slope * (chroma / f64::from(weights.iter().sum::<f32>())) as f32);
 
     let blend = |old: T, new: f32| {
         let old = f32::from(old.into());

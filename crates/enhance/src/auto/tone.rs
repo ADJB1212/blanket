@@ -1,8 +1,8 @@
 //! Histogram-driven black and white points and an adaptive tone curve.
 
-const BINS: usize = 4096;
+pub(super) const BINS: usize = 4096;
 /// Resolution of the density estimate and the sampled tone curve.
-const KNOTS: usize = 256;
+pub(super) const KNOTS: usize = 256;
 /// Fraction of channel extremes allowed beyond the black and white points.
 pub(super) const OUTLIERS: f64 = 0.005;
 /// Margin kept at both ends of the range for detail beyond the points.
@@ -32,6 +32,17 @@ pub(super) struct Histogram {
 impl Histogram {
     pub(super) fn new() -> Self {
         Self { bins: vec![0.0; BINS], total: 0.0 }
+    }
+
+    /// Histogram from `BINS` accumulated weights.
+    pub(super) fn from_bins(bins: Vec<f64>) -> Self {
+        debug_assert_eq!(bins.len(), BINS);
+        let total = bins.iter().sum();
+        Self { bins, total }
+    }
+
+    pub(super) fn bins(&self) -> &[f64] {
+        &self.bins
     }
 
     pub(super) fn add(&mut self, value: f32, weight: f32) {
@@ -92,6 +103,11 @@ impl Levels {
         let offset = black - expansion[0];
         let bend = |gap: f32, remaining: f32| if gap > 0.0 { (slope / remaining - 1.0 / gap).max(0.0) } else { 0.0 };
         Self { black, white, offset, slope, toe: bend(black, offset), shoulder: bend(1.0 - white, 1.0 - white - expansion[1]) }
+    }
+
+    /// Black, white, offset, slope, toe, and shoulder, in that order.
+    pub(super) fn parameters(&self) -> [f32; 6] {
+        [self.black, self.white, self.offset, self.slope, self.toe, self.shoulder]
     }
 
     pub(super) fn map(&self, value: f32) -> f32 {
@@ -164,6 +180,15 @@ impl Curve {
             })
             .collect();
         Self { knots }
+    }
+
+    /// Curve through `KNOTS + 1` evenly spaced samples.
+    pub(super) fn from_knots(knots: Vec<f32>) -> Option<Self> {
+        (knots.len() == KNOTS + 1).then_some(Self { knots })
+    }
+
+    pub(super) fn knots(&self) -> &[f32] {
+        &self.knots
     }
 
     pub(super) fn map(&self, value: f32) -> f32 {

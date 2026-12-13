@@ -4,8 +4,8 @@ use std::simd::num::SimdFloat;
 
 use super::plane::{self, Floats, LANES, Size, bands};
 
-const BANDS: usize = 5;
-const BLOCK: usize = 8;
+pub(super) const BANDS: usize = 5;
+pub(super) const BLOCK: usize = 8;
 /// Fraction of blocks, ranked by roughness, assumed to hold no texture.
 const FLAT_BLOCKS: f32 = 0.25;
 /// Corrects the low-quantile bias, calibrated on white Gaussian noise.
@@ -41,6 +41,21 @@ impl Noise {
         self.bands.into_iter().fold(0.0, f32::max)
     }
 
+    pub(super) fn bands(&self) -> [f32; BANDS] {
+        self.bands
+    }
+
+    /// Patch radius: larger patches stay discriminative under heavy noise.
+    pub(super) fn patch(&self) -> usize {
+        if self.peak() > 0.06 { 2 } else { 1 }
+    }
+
+    /// Band of a block's mean brightness. Clipping hides noise near the ends
+    /// of the range.
+    pub(super) fn band(mean: f32) -> Option<usize> {
+        (0.03..0.97).contains(&mean).then(|| ((mean * BANDS as f32) as usize).min(BANDS - 1))
+    }
+
     /// Rank 8x8 blocks by the response of Immerkaer's Laplacian-difference
     /// operator, which cancels smooth image structure, and read the noise
     /// level from the flattest blocks of each brightness band.
@@ -71,12 +86,16 @@ impl Noise {
                     variance += (response * scale).powi(2);
                 }
                 mean /= (planes.len() * BLOCK * BLOCK) as f32;
-                // Clipping hides noise near the ends of the range.
-                if (0.03..0.97).contains(&mean) {
-                    blocks[((mean * BANDS as f32) as usize).min(BANDS - 1)].push(variance / planes.len() as f32);
+                if let Some(band) = Self::band(mean) {
+                    blocks[band].push(variance / planes.len() as f32);
                 }
             }
         }
+        Self::estimate(blocks, quantum)
+    }
+
+    /// Read the level of each band from the block variances it holds.
+    pub(super) fn estimate(blocks: [Vec<f32>; BANDS], quantum: f32) -> Self {
         let estimate = |values: &mut [f32]| {
             let rank = (values.len() as f32 * FLAT_BLOCKS) as usize;
             let (_, &mut variance, _) = values.select_nth_unstable_by(rank, f32::total_cmp);
@@ -111,8 +130,7 @@ fn padded(plane: &[f32], size: Size, pad: usize) -> Vec<f32> {
 pub(super) fn denoise(planes: &mut [Vec<f32>], size: Size, noise: &Noise) {
     let channels = planes.len();
     let width = size.width;
-    // Larger patches stay discriminative under heavy noise.
-    let patch = if noise.peak() > 0.06 { 2 } else { 1 };
+    let patch = noise.patch();
     let pad = SEARCH + patch;
     let stride = width + 2 * pad;
     let source: Vec<Vec<f32>> = planes.iter().map(|plane| padded(plane, size, pad)).collect();

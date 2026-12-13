@@ -405,6 +405,34 @@ class GpuUnsignedImage:
         """
         return self._result(self._image.sharpness(factor))
 
+    def auto_enhance(self, strength: float = 1.0) -> GpuUnsignedImage:
+        """
+        Restore tone, color balance, and detail like ImageEnhance.auto.
+
+        Args:
+            strength: Fraction of the automatic correction, from 0 to 1.
+
+        Returns:
+            An unsigned image in the original mode and depth. Transparent and
+            transparency-keyed pixels keep their samples; flat graphics and
+            uniform images are unchanged.
+
+        Raises:
+            ValueError: strength is outside [0, 1].
+
+        Examples:
+            ```python
+            enhanced = gpu.auto_enhance(strength=0.75)
+            ```
+
+        """
+        from . import _gpu_auto
+        from .ImageGpu import _scalar
+
+        maximum = (1 << self.bit_depth) - 1
+        image = _gpu_auto.enhance(self._image, _scalar(strength), maximum, _gpu_auto.key(self.mode, self.info, maximum))
+        return GpuUnsignedImage(image, self.mode, self.bit_depth)
+
     def box_blur(self, radius: float | tuple[float, float]) -> GpuUnsignedImage:
         """
         Apply a fractional box blur to all channels, including alpha.

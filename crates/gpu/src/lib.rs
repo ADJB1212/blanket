@@ -1,5 +1,6 @@
 //! Backend-independent GPU image descriptors and operation preparation.
 
+pub mod auto;
 mod error;
 pub mod plan;
 pub mod protocol;

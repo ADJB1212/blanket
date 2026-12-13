@@ -739,6 +739,8 @@ dependencies with barriers, and releases submitted resources after commit feedba
       filters with odd 1x1 through 7x7 windows, on native Metal and PyTorch MPS
 - [x] Color, contrast, and sharpness enhancement with resident contrast reduction;
       3D LUTs and explicit linear-light resize/compositing on native Metal and MPS
+- [x] Automatic enhancement matching `ImageEnhance.auto`, with resident pixel
+      stages and compact analysis readback, on native Metal, MPS, and CUDA
 - [x] Masked paste/compositing, affine and perspective transforms, arbitrary
       rotation, and reusable coordinate remapping
 - [x] Resident reductions for histograms, extrema, moments, and statistics;

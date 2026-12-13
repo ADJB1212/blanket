@@ -52,7 +52,93 @@ template <typename T> bool statistics_match_serial() {
     return true;
 }
 
+void run_auto(const float *src, float *dst, const float *other, const uint *p, const float *v, uint threads) {
+    for (uint i = 0; i < threads; i++) {
+        blockIdx.x = i;
+        auto_f32(src, dst, other, p, v);
+    }
+}
+
+int auto_stages_match_reference() {
+    {
+        // Row partials merge into the serial weighted histogram.
+        uint pixels = 37, rows = 4;
+        std::vector<float> source(pixels * 4);
+        std::vector<double> expected(2 * AUTO_BINS);
+        for (uint j = 0; j < pixels; j++) {
+            float *pixel = source.data() + 4 * j;
+            pixel[0] = float(j % 11) / 10.0f;
+            pixel[1] = 1.5f - float(j % 7) / 4.0f;
+            pixel[3] = float(j % 3) / 2.0f;
+            for (uint c = 0; c < 2; c++)
+                expected[c * AUTO_BINS + uint(roundf(clamp(pixel[c], 0.0f, 1.0f) * 4095.0f))] += pixel[3];
+        }
+        std::vector<float> partials(2 * AUTO_BINS * rows + 1, -123), merged(2 * AUTO_BINS + 1, -123);
+        uint histogram[8] = {pixels, 1, 4, 2 * AUTO_BINS, rows, 31, AUTO_HISTOGRAM, 2};
+        float controls[1] = {0};
+        run_auto(source.data(), partials.data(), source.data(), histogram, controls, rows + 1);
+        uint merge[8] = {2 * AUTO_BINS, rows, 1, 2 * AUTO_BINS, 1, 31, AUTO_MERGE, 0};
+        run_auto(partials.data(), merged.data(), partials.data(), merge, controls, 2 * AUTO_BINS + 1);
+        if (partials.back() != -123 || merged.back() != -123)
+            return 20;
+        for (uint bin = 0; bin < 2 * AUTO_BINS; bin++)
+            if (abs(double(merged[bin]) - expected[bin]) > 1e-5)
+                return 21;
+    }
+    {
+        // Pyramid steps reproduce constants at odd sizes.
+        uint width = 9, height = 7, cw = 5, ch = 4;
+        std::vector<float> fine(width * height * 4, 0.37f), coarse(cw * ch * 4, 0.37f), down(cw * ch * 4), up(width * height * 4);
+        float controls[3] = {0, 1, 0.01f};
+        uint p[8] = {width, height, 4, cw, ch, 31, AUTO_DOWNSAMPLE, 0};
+        run_auto(fine.data(), down.data(), fine.data(), p, controls, cw * ch);
+        uint q[8] = {width, height, 4, width, height, 31, AUTO_COLLAPSE, 0};
+        run_auto(fine.data(), up.data(), coarse.data(), q, controls, width * height);
+        for (uint j = 0; j < cw * ch; j++)
+            if (abs(down[4 * j] - 0.37f) > 1e-6f)
+                return 22;
+        for (uint j = 0; j < width * height; j++)
+            if (abs(up[4 * j + 1] - 0.74f) > 1e-6f || up[4 * j] != 0.37f)
+                return 23;
+    }
+    {
+        // Hidden pixels take the mean of the nearest visible region.
+        float fine[16] = {0.2f, 0.4f, 0.6f, 1, 9, 9, 9, 0, 9, 9, 9, 0, 0.4f, 0.6f, 0.8f, 0.5f}, coarse[4], filled[16];
+        float controls[1] = {0};
+        uint down[8] = {2, 2, 4, 1, 1, 31, AUTO_FILL_DOWN, 0}, up[8] = {2, 2, 4, 2, 2, 31, AUTO_FILL_UP, 0};
+        run_auto(fine, coarse, fine, down, controls, 1);
+        run_auto(fine, filled, coarse, up, controls, 4);
+        if (abs(filled[4] - 0.3f) > 1e-6f || abs(filled[10] - 0.7f) > 1e-6f || filled[7] != 0 || filled[0] != 0.2f || filled[15] != 0.5f)
+            return 24;
+    }
+    {
+        // The transparency key hides matching pixels.
+        float samples[6] = {0.5f, 0.25f, 1.0f, 0.5f, 0.25f, 0.0f}, working[8];
+        float controls[5] = {4, 3, 2, 1, 4};
+        uint p[8] = {2, 1, 3, 2, 1, 31, AUTO_PREPARE, 0};
+        run_auto(samples, working, samples, p, controls, 2);
+        if (working[3] != 0.0f || working[7] != 1.0f || working[4] != 0.5f)
+            return 25;
+    }
+    {
+        // Visible pixels step off the key; hidden pixels keep their samples.
+        uchar source[3] = {100, 128, 7}, output[3] = {};
+        float target[12] = {0.5f, 0.5f, 0.5f, 128.0f / 255.0f, 0.5f, 0.5f, 0.5f, 1.0f, 0, 0, 0, AUTO_HIDDEN};
+        float controls[14] = {1, 255, 1, 0, 1, 0, 1, 0, 0, 0, 1, 128, 0, 0};
+        uint p[8] = {3, 1, 1, 3, 1, 31, AUTO_COMPOSE, 0};
+        for (uint i = 0; i < 4; i++) {
+            blockIdx.x = i;
+            auto_u8(source, output, target, p, controls);
+        }
+        if (output[0] != 127 || output[1] != 255 || output[2] != 7)
+            return 26;
+    }
+    return 0;
+}
+
 int main() {
+    if (int failure = auto_stages_match_reference())
+        return failure;
     {
         uchar source[] = {0, 255, 255, 0};
         float output[] = {-1, -1, -1, -1, -1};
@@ -88,8 +174,9 @@ int main() {
             for (uint i = 0; i < count * channels; i++)
                 source[i + 1] = uchar((i * 37 + i / 11) % 256);
             uint p[8] = {count, 1, channels, count, 1, 14, 4, 0};
+            float controls[1] = {0};
             for (uint i = 0; i <= count; i++)
-                convert_image(source.data() + 1, output.data() + 1, p, i);
+                convert_image(source.data() + 1, output.data() + 1, p, controls, i);
             for (uint i = 0; i < count; i++) {
                 uint base = 1 + i * channels;
                 float expected = float(uint(source[base]) * 299 + uint(source[base + 1]) * 587 + uint(source[base + 2]) * 114) / 1000.0f;

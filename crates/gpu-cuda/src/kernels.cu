@@ -4,6 +4,7 @@
 #include "common.cuh"
 
 #include "../../gpu/src/augment.h"
+#include "../../gpu/src/auto.h"
 
 // Match CPU luminance conversion and fractional box-filter precision.
 const uint LUMA_RED = 19595, LUMA_GREEN = 38470, LUMA_BLUE = 7471, LUMA_BITS = 16;

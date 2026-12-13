@@ -13,6 +13,7 @@ use rayon::prelude::*;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(crate::auto::enhance_auto, module)?)?;
+    crate::auto::gpu::register(module)?;
     module.add_function(wrap_pyfunction!(enhance_blend, module)?)?;
     module.add_function(wrap_pyfunction!(enhance_color, module)?)?;
     module.add_function(wrap_pyfunction!(enhance_contrast, module)?)?;

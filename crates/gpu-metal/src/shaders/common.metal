@@ -59,6 +59,7 @@ enum Operation : uint {
     OP_MASK = 28,
     OP_STATISTICS = 29,
     OP_QUANTIZE = 30,
+    OP_AUTO = 31,
 };
 
 // Decompose 1D index into (x, y) using 1 division instead of 1 division + 1 modulo.
