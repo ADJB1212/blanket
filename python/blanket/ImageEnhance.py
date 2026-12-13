@@ -28,11 +28,13 @@ def auto(image: Image.Image, strength: float = 1.0) -> Image.Image:
     """
     Adjust tone, color balance, and detail from the visible image content.
 
-    Balance uneven lighting across the frame and expand faded tones.
-    Check for color casts in near-neutral areas, highlights, and edges.
-    Estimate noise by brightness range to smooth grain in shadows while
-    preserving texture in better-lit areas.
-    The multiscale analysis can be slow on large photos.
+    Remove color casts that several independent illuminant estimates agree
+    on. Measure noise by brightness range and remove it with non-local
+    means. Expand faded tones, correct exposure for the detailed parts of
+    the frame, and restore local contrast with a local Laplacian filter.
+    Flat graphics such as charts and screenshots are left alone.
+    Quality takes priority over speed: expect seconds for large photos,
+    more for noisy ones, and several float planes of working memory.
 
     Args:
         image: L, LA, RGB, RGBA, or I;16 image, including unsigned high depths.

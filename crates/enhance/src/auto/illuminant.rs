@@ -1,68 +1,110 @@
-//! Cross-check the color of bright surfaces against common edge colors.
+//! Estimate the light color from several independent statistical cues.
 
-use super::{Frame, Sample, coverage, percentile_bin};
+use super::plane::Size;
 
-impl<T: Sample> Frame<'_, T> {
-    pub(super) fn illuminant(&self, neutral: [f32; 3]) -> [f32; 3] {
-        let height = self.data.len() / self.channels / self.width;
-        if self.channels < 3 || self.width < 8 || height < 8 {
-            return neutral;
+/// Longest side of the analysis thumbnail.
+const THUMBNAIL: usize = 320;
+/// Minkowski norm for the shades-of-gray and gray-edge estimates.
+const NORM: i32 = 6;
+/// Casts weaker than this log-chromaticity distance are left alone.
+const TOLERANCE: f32 = 0.02;
+/// Largest share of an agreed cast to remove.
+const CORRECTION: f32 = 0.6;
+/// Largest log-chromaticity shift, so a dominant object color cannot be
+/// mistaken for an extreme light.
+const LIMIT: f32 = 0.25;
+
+type Rgb = [f32; 3];
+
+/// Mean color of the entries ranked first by `key`.
+fn leading(mut entries: Vec<(f32, Rgb)>, fraction: f32) -> Option<Rgb> {
+    let count = ((entries.len() as f32 * fraction) as usize).max(16);
+    if entries.len() < 2 * count {
+        return None;
+    }
+    entries.select_nth_unstable_by(count, |a, b| a.0.total_cmp(&b.0));
+    let mut sum = [0.0; 3];
+    for (_, color) in &entries[..count] {
+        for (total, value) in sum.iter_mut().zip(color) {
+            *total += value;
         }
-        let rgb = |i: usize| {
-            let p = &self.data[i * self.channels..][..self.channels];
-            (coverage(p, self.maximum, self.key) == self.maximum).then(|| [p[0], p[1], p[2]].map(|v| f32::from(v.into()) / f32::from(self.maximum)))
-        };
-        let mut highlights = [[0_u32; 256]; 3];
-        let mut ratios = [[0_u32; 256]; 2];
-        let mut samples = 0_u64;
-        let mut edges = 0_u64;
-        for y in (0..height - 1).step_by(height.div_ceil(384)) {
-            for x in (0..self.width - 1).step_by(self.width.div_ceil(384)) {
-                let i = y * self.width + x;
-                let Some(a) = rgb(i) else { continue };
-                samples += 1;
-                for (hist, v) in highlights.iter_mut().zip(a) {
-                    hist[(v * 255.0).round() as usize] += 1;
-                }
-                for j in [i + 1, i + self.width] {
-                    let Some(b) = rgb(j) else { continue };
-                    if a.into_iter().chain(b).any(|v| !(0.01..0.99).contains(&v)) {
-                        continue;
-                    }
-                    let green = a[1] - b[1];
-                    if green.abs() < 0.04 {
-                        continue;
-                    }
-                    let pair = [0, 2].map(|k| (a[k] - b[k]) / green);
-                    if pair.iter().all(|r| (0.5..2.0).contains(r)) {
-                        for (hist, ratio) in ratios.iter_mut().zip(pair) {
-                            hist[(ratio * 128.0) as usize] += 1;
+    }
+    Some(sum)
+}
+
+/// Per-channel gains that neutralize the estimated light color, or unit
+/// gains when the cues disagree.
+pub(super) fn gains(planes: &[Vec<f32>], known: &[bool], size: Size) -> Rgb {
+    let factor = size.width.max(size.height).div_ceil(THUMBNAIL);
+    let width = size.width / factor;
+    let height = size.height / factor;
+    // Average visible samples. Clipped or sparse cells carry no color evidence.
+    let cells: Vec<Option<Rgb>> = (0..width * height)
+        .map(|i| {
+            let mut sum = [0.0; 3];
+            let mut count = 0;
+            for y in i / width * factor..(i / width + 1) * factor {
+                for x in i % width * factor..(i % width + 1) * factor {
+                    let index = y * size.width + x;
+                    if known[index] {
+                        count += 1;
+                        for (total, plane) in sum.iter_mut().zip(planes) {
+                            *total += plane[index];
                         }
-                        edges += 1;
                     }
                 }
             }
+            let color = sum.map(|v| v / count as f32);
+            (2 * count >= factor * factor && color.into_iter().all(|v| (0.02..0.97).contains(&v))).then_some(color)
+        })
+        .collect();
+    let mut shades = [0.0_f64; 3];
+    let mut edges = [0.0_f64; 3];
+    let mut bright = Vec::new();
+    let mut grays = Vec::new();
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let i = y * width + x;
+            let [Some(center), Some(left), Some(right), Some(up), Some(down)] = [i, i - 1, i + 1, i - width, i + width].map(|j| cells[j]) else {
+                continue;
+            };
+            let luma = 0.299 * center[0] + 0.587 * center[1] + 0.114 * center[2];
+            bright.push((-luma, center));
+            let mut contrast = [0.0; 3];
+            for c in 0..3 {
+                shades[c] += f64::from(center[c].powi(NORM));
+                let gradient = (right[c] - left[c]).hypot(down[c] - up[c]);
+                edges[c] += f64::from(gradient.powi(NORM));
+                contrast[c] = (right[c] / left[c]).ln().hypot((down[c] / up[c]).ln());
+            }
+            // A gray surface changes all channels by the same ratio, whatever
+            // the light color (Qian et al., "On Finding Gray Pixels").
+            let mean = contrast.iter().sum::<f32>() / 3.0;
+            if mean > 0.02 && luma > 0.1 {
+                let spread = contrast.iter().map(|v| (v - mean).powi(2)).sum::<f32>().sqrt();
+                grays.push((spread / mean, center));
+            }
         }
-        if edges < 128 || samples < 512 {
-            return neutral;
-        }
-        let [r, g, b] = highlights.map(|hist| percentile_bin(hist.into_iter().enumerate().rev(), samples / 500) / 255.0);
-        if r.min(g).min(b) < 0.6 {
-            return neutral;
-        }
-        let [red, blue] = ratios.map(|hist| percentile_bin(hist.into_iter().enumerate(), edges / 2) / 128.0);
-        // Agreement between two independent estimates helps reject scenes
-        // dominated by a single object color, such as foliage.
-        let cast = |r: f32, g: f32, b: f32| {
-            let gray = 0.299 * r + 0.587 * g + 0.114 * b;
-            [r, g, b].map(|v| v / gray - 1.0)
-        };
-        let white = cast(r, g, b);
-        let edge = cast(red, 1.0, blue);
-        let agreement = white.iter().zip(edge).map(|(x, y)| 2.0 * x * y).sum::<f32>();
-        let energy = white.iter().chain(&edge).map(|v| v * v).sum::<f32>();
-        let confidence = (agreement / (energy + 0.003)).clamp(0.0, 1.0);
-        let scale = (0.32 / energy.max(0.001).sqrt()).min(1.0);
-        std::array::from_fn(|i| neutral[i] * (1.0 - confidence) - 0.45 * confidence * scale * (white[i] + edge[i]))
     }
+    let root = |sums: [f64; 3]| sums.map(|v| v.powf(1.0 / f64::from(NORM)) as f32);
+    let estimates = [(bright.len() >= 256).then(|| root(shades)), (edges[1] > 0.0).then(|| root(edges)), leading(bright, 0.03), leading(grays, 0.02)];
+    let mut casts: Vec<[f32; 2]> =
+        estimates.into_iter().flatten().filter(|e| e.iter().all(|&v| v > 0.0)).map(|[r, g, b]| [(r / g).ln(), (b / g).ln()]).collect();
+    if casts.len() < 3 {
+        return [1.0; 3];
+    }
+    // Judge each chromaticity axis alone: trust a cast only as far as it
+    // exceeds the spread between the cues.
+    let shift = [0, 1].map(|k| {
+        casts.sort_by(|a, b| a[k].total_cmp(&b[k]));
+        let median = (casts[(casts.len() - 1) / 2][k] + casts[casts.len() / 2][k]) / 2.0;
+        let dispersion = casts.iter().map(|c| (c[k] - median).abs()).sum::<f32>() / casts.len() as f32;
+        let energy = median * median;
+        let amount = CORRECTION * energy / (energy + (2.0 * dispersion).powi(2) + TOLERANCE * TOLERANCE);
+        (amount * median).clamp(-LIMIT, LIMIT)
+    });
+    let gains = [(-shift[0]).exp(), 1.0, (-shift[1]).exp()];
+    // Keep the luma of neutral surfaces.
+    let luma = 0.299 * gains[0] + 0.587 * gains[1] + 0.114 * gains[2];
+    gains.map(|v| v / luma)
 }
