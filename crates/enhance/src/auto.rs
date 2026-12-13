@@ -1,5 +1,6 @@
 //! Estimate tone, color balance, and local detail from visible pixels.
 
+mod local;
 mod simd;
 #[cfg(test)]
 mod tests;
@@ -13,8 +14,12 @@ use simd::Sample;
 
 struct Adjustments {
     gain: f32,
-    pivot: f32,
-    contrast: f32,
+    black: f32,
+    white: f32,
+    slope: f32,
+    offset: f32,
+    toe: f32,
+    shoulder: f32,
     shadows: f32,
     highlights: f32,
     balance: [f32; 3],
@@ -72,7 +77,7 @@ fn coverage<T: Copy + Into<u16>>(pixel: &[T], maximum: u16, key: &[u16]) -> u16 
     }
 }
 
-fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>, noise: f32) -> Option<Adjustments> {
+fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>, noise: [f32; 3]) -> Option<Adjustments> {
     let Frame { data: pixels, channels, maximum, key, .. } = *source;
     let mut histogram = vec![0_u64; usize::from(maximum) + 1];
     let mut chroma = 0_u64;
@@ -110,11 +115,13 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
     let mut high = 0;
     let mut dark = 0;
     let mut bright = 0;
+    let mut peak = 0;
     for (bin, weight) in histogram.into_iter().enumerate() {
         let start = cumulative.max(trim);
         cumulative += weight;
         let kept = cumulative.min(total - trim).saturating_sub(start);
         if kept > 0 {
+            peak = peak.max(kept);
             low = low.min(bin);
             high = bin;
             sum += kept * bin as u64;
@@ -126,23 +133,65 @@ fn analyze<T: Sample, const C: usize, const VECTOR: bool>(source: &Frame<'_, T>,
         }
     }
     if low == high {
-        return None;
+        // Opponent-channel noise can be invisible in the luma histogram.
+        return (noise[1] > 0.0 || noise[2] > 0.0).then_some(Adjustments {
+            gain: 1.0,
+            black: 0.0,
+            white: 1.0,
+            slope: 1.0,
+            offset: 0.0,
+            toe: 0.0,
+            shoulder: 0.0,
+            shadows: 0.0,
+            highlights: 0.0,
+            balance: [0.0; 3],
+            vibrance: 0.0,
+        });
     }
     let center = (sum as f32 / (total - 2 * trim) as f32 / f32::from(maximum)).clamp(0.001, 0.999);
     let span = (high - low) as f32 / f32::from(maximum);
     // A narrow histogram may be mostly sensor noise.
-    let signal = (1.0 - 4.0 * noise / (high - low) as f32).max(0.0);
+    let signal = (1.0 - 4.0 * noise[0] / (high - low) as f32).max(0.0);
     let color = chroma as f32 / total as f32 / f32::from(maximum);
-    let gain = (2.2 * (0.5 - center)).exp2();
+    // Expand the reliable range, reserving headroom for the trimmed tails.
+    // Limit amplification for nearly flat scenes and noisy captures.
+    let black = low as f32 / f32::from(maximum);
+    let white = high as f32 / f32::from(maximum);
+    let left = (black - 0.035).max(0.0);
+    let right = (0.965 - white).max(0.0);
+    // Large flat fills are weak evidence for a photographic black or white point.
+    let confidence = (1.0 - 1.6 * peak as f32 / total as f32).max(0.25);
+    let expansion = (0.88 * signal * confidence).min(span / (left + right).max(0.001));
+    let slope = 1.0 + expansion * (left + right) / span;
+    let offset = black - expansion * left;
+    let headroom = 1.0 - white - expansion * right;
+    // Rational tails match the interior slope and reach exact black and white.
+    let bend = |gap: f32, remaining: f32| {
+        if gap > 0.0 { (slope / remaining - 1.0 / gap).max(0.0) } else { 0.0 }
+    };
+    let mapped_center = offset + (center - black) * slope;
+    let missing = left + right;
+    let gain = ((0.5 - mapped_center) * (0.22 + 2.7 * missing)).exp2();
     let tail = |weight: u64| (weight as f32 / (total - 2 * trim) as f32 - 0.20).clamp(0.0, 0.55);
+    // Strongly backlit scenes need both tails adjusted. Be conservative
+    // with a single crowded tail in an otherwise full-range image.
+    let recovery = (0.28 + missing + 4.0 * tail(dark).min(tail(bright))).min(1.0);
+    let muted = (1.0 - 3.0 * color).max(0.0);
+    let balance = balance(neutrals, total);
+    let cast = balance.into_iter().map(f32::abs).fold(0.0, f32::max);
+    let restore_color = (slope - 1.0) * (span * 3.0).min(1.0) * (1.0 - 50.0 * cast).max(0.0);
     Some(Adjustments {
         gain,
-        pivot: expose(center, gain),
-        contrast: 0.55 * (0.85 - span).max(0.0) * signal,
-        shadows: tail(dark),
-        highlights: tail(bright),
-        balance: balance(neutrals, total),
-        vibrance: 0.24 * (1.0 - 3.0 * color).max(0.0),
+        black,
+        white,
+        slope,
+        offset,
+        toe: bend(black, offset),
+        shoulder: bend(1.0 - white, headroom),
+        shadows: recovery * tail(dark),
+        highlights: recovery * tail(bright),
+        balance,
+        vibrance: muted * (0.15 + 0.62 * restore_color),
     })
 }
 
@@ -152,75 +201,6 @@ struct Frame<'a, T> {
     channels: usize,
     maximum: u16,
     key: &'a [u16],
-}
-
-impl<T: Copy + Into<u16>> Frame<'_, T> {
-    fn opaque_gray(&self, index: usize) -> Option<f32> {
-        let pixel = &self.data[index * self.channels..][..self.channels];
-        if coverage(pixel, self.maximum, self.key) != self.maximum {
-            return None;
-        }
-        let sample = |i: usize| f32::from(pixel[i].into());
-        Some(if self.channels < 3 { sample(0) } else { 0.299 * sample(0) + 0.587 * sample(1) + 0.114 * sample(2) })
-    }
-
-    fn noise(&self) -> f32 {
-        // The diagonal difference cancels linear gradients. Estimate its
-        // median magnitude on a bounded grid of low-contrast 2x2 patches.
-        let height = self.data.len() / self.channels / self.width;
-        let mut bins = [0_u32; 64];
-        let mut count = 0;
-        let unit = f32::from(self.maximum) / 1024.0;
-        for y in (0..height - 1).step_by(height.div_ceil(256)) {
-            for x in (0..self.width - 1).step_by(self.width.div_ceil(256)) {
-                let i = y * self.width + x;
-                let [Some(a), Some(b), Some(c), Some(d)] = [i, i + 1, i + self.width, i + self.width + 1].map(|p| self.opaque_gray(p)) else {
-                    continue;
-                };
-                if a.max(b).max(c).max(d) - a.min(b).min(c).min(d) > 96.0 * unit {
-                    continue;
-                }
-                let residual = ((a - b) - (c - d)).abs() * 0.5;
-                bins[((residual / unit).round() as usize).min(63)] += 1;
-                count += 1;
-            }
-        }
-        if count < 16 {
-            return 0.0;
-        }
-        let mut cumulative = 0;
-        for (i, weight) in bins.into_iter().enumerate() {
-            cumulative += weight;
-            if cumulative * 2 >= count {
-                return (1.48 * i as f32).min(32.0) * unit;
-            }
-        }
-        0.0
-    }
-
-    fn detail(&self, index: usize, gray: f32, noise: f32) -> f32 {
-        let w = self.width;
-        if index < w || index + w >= self.data.len() / self.channels || index.is_multiple_of(w) || (index + 1).is_multiple_of(w) {
-            return 0.0;
-        }
-        let mut sum = 0.0;
-        let mut edge = 0.0_f32;
-        for neighbor in [index - 1, index + 1, index - w, index + w] {
-            let Some(value) = self.opaque_gray(neighbor) else {
-                return 0.0;
-            };
-            sum += value;
-            edge = edge.max((gray - value).abs());
-        }
-        let residual = gray - sum * 0.25;
-        let max = f32::from(self.maximum);
-        // Smooth small fluctuations and sharpen moderate detail. Suppress
-        // both effects near hard edges to avoid ringing.
-        let protection = (2.0 - edge / (0.08 * max)).clamp(0.0, 1.0);
-        let smooth = if noise > 0.0 { (2.0 - edge / (2.0 * noise)).clamp(0.0, 1.0) } else { 0.0 };
-        let signal = (residual.abs() - 2.0 * noise - max / 1024.0).max(0.0);
-        protection * (0.55 * signal.copysign(residual) - 0.5 * smooth * residual)
-    }
 }
 
 fn apply<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pack: impl Fn(u16) -> T + Sync + Send) {
@@ -250,11 +230,12 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
     let balance_limit = 0.75 / cast_range.max(f32::EPSILON);
     let params = simd::Params { settings: &settings, balance_limit, strength, noise };
     let tone = |gray: f32| {
-        let x = expose(gray / max, settings.gain);
-        let delta = settings.contrast * (x - settings.pivot);
-        // Taper each side to its endpoint without clipping the tails.
-        let taper = if delta < 0.0 { x / settings.pivot } else { (1.0 - x) / (1.0 - settings.pivot) };
-        let y = x + delta * taper;
+        let x = gray / max;
+        let anchor = x.clamp(settings.black, settings.white);
+        let base = settings.offset + settings.slope * (anchor - settings.black);
+        let d = x - anchor;
+        let bend = if d < 0.0 { settings.toe } else { settings.shoulder };
+        let y = expose((base + settings.slope * d / (1.0 + bend * d.abs())).clamp(0.0, 1.0), settings.gain);
         let inverse = 1.0 - y;
         let lift = settings.shadows * inverse.powi(3) - settings.highlights * y.powi(3);
         (y + y * inverse * lift) * max
@@ -276,7 +257,7 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
         let mut output = chunk;
         while !output.is_empty() {
             let x = index % source.width;
-            if VECTOR && output.len() >= C * 16 && x + 16 <= source.width && simd::process::<T, C>(&source, index, x, output, &params) {
+            if VECTOR && output.len() >= C * 16 && x + 16 <= source.width && simd::process::<T, C>(&source, index, output, &params) {
                 index += 16;
                 output = &mut output[16 * C..];
                 continue;
@@ -289,10 +270,10 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
             if opacity == 0 {
                 continue;
             }
+            let local = source.local(current, noise);
             let adjust = |gray: f32| {
-                let y = tone(gray);
-                let detail = if opacity == maximum { source.detail(current, gray, noise) } else { 0.0 };
-                (y + detail * (4.0 * y / max * (1.0 - y / max))).clamp(0.0, max)
+                let y = tone(gray + local.smooth);
+                (y + local.detail * (4.0 * y / max * (1.0 - y / max))).clamp(0.0, max)
             };
             if channels < 3 {
                 let original = pixel[0].into();
@@ -302,13 +283,14 @@ fn apply_channels<T: Sample, const C: usize, const VECTOR: bool>(
                 continue;
             }
             let original = [pixel[0], pixel[1], pixel[2]].map(Into::into);
-            let [r, g, b] = original.map(f32::from);
-            let gray = 0.299 * r + 0.587 * g + 0.114 * b;
+            let gray = 0.299 * f32::from(original[0]) + 0.587 * f32::from(original[1]) + 0.114 * f32::from(original[2]);
+            let rgb = std::array::from_fn(|i| f32::from(original[i]) + local.color[i]);
+            let [r, g, b] = rgb;
             let target = adjust(gray);
             let range = r.max(g).max(b) - r.min(g).min(b);
             // Protect exact grays and taper correction on strongly colored pixels.
             let amount = gray.min(balance_limit * range) * (1.0 - range / max).powi(2);
-            let corrected = std::array::from_fn(|i| f32::from(original[i]) + amount * settings.balance[i]);
+            let corrected = std::array::from_fn(|i| rgb[i] + amount * settings.balance[i]);
             let [red, green, blue] = corrected;
             let low = red.min(green).min(blue);
             let high = red.max(green).max(blue);

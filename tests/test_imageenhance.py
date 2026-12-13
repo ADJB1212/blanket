@@ -30,6 +30,47 @@ def test_auto_exposure_and_contrast():
     assert ImageEnhance.auto(Image.frombytes("L", (256, 1), ramp)).tobytes() == ramp
 
 
+@pytest.mark.parametrize(("offset", "scale"), [(60, 0.52), (0, 0.46)])
+def test_auto_restores_faded_and_underexposed_photo(offset, scale):
+    photo = hopper("RGB")
+    reference = photo.tobytes()
+    degraded = bytes(round(offset + scale * v) for v in reference)
+    restored = ImageEnhance.auto(Image.frombytes("RGB", photo.size, degraded)).tobytes()
+
+    def squared_error(data: bytes) -> int:
+        return sum((a - b) ** 2 for a, b in zip(data, reference, strict=True))
+
+    assert squared_error(restored) < squared_error(degraded) / 4
+
+
+def test_auto_color_noise_at_constant_luminance():
+    rng = Random(42)
+    # The two patches have nearly identical luma but distinct hues.
+    raw = bytearray()
+    for _ in range(64):
+        for x in range(64):
+            shift = rng.randrange(-5, 6)
+            red = (90 if x < 32 else 166) + 2 * shift
+            green = (147 if x < 32 else 109) - shift
+            raw.extend((red, green, 128))
+    image = Image.frombytes("RGB", (64, 64), bytes(raw))
+    result = ImageEnhance.auto(image)
+    for box in [(4, 4, 32, 60), (32, 4, 60, 60)]:
+        before = image.crop(box).tobytes()[::3]
+        after = result.crop(box).tobytes()[::3]
+        assert pstdev(after) < 0.65 * pstdev(before)
+        assert abs(sum(after) - sum(before)) < len(before)
+
+
+def test_auto_enhances_broad_texture_without_ringing_at_hard_edges():
+    stripe = bytes([110] * 8 + [125] * 8 + [220] * 16 + [35] * 16) * 2
+    row = ImageEnhance.auto(Image.frombytes("L", (96, 1), stripe)).tobytes()
+    field = ImageEnhance.auto(Image.frombytes("L", (96, 64), stripe * 64)).tobytes()
+    middle = field[32 * 96 : 33 * 96]
+    assert middle[58] - middle[53] > row[58] - row[53]
+    assert middle[16:48] == row[16:48]
+
+
 def test_auto_backlit_tones_preserve_endpoints():
     raw = bytes((0, 10, 20, 30, 225, 235, 245, 255))
     out = ImageEnhance.auto(Image.frombytes("L", (8, 1), raw)).tobytes()

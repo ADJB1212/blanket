@@ -102,44 +102,15 @@ fn gray<const C: usize>(values: &[Samples; C]) -> Float {
     Float::splat(0.299) * values[0].cast() + Float::splat(0.587) * values[1].cast() + Float::splat(0.114) * values[2].cast()
 }
 
-#[inline]
-fn detail<T: Sample, const C: usize>(source: &Frame<'_, T>, index: usize, center: Float, opacity: Samples, noise: f32) -> Float {
-    let w = source.width;
-    let zero = Float::splat(0.0);
-    if index < w || index + w + 16 > source.data.len() / C {
-        return zero;
-    }
-    let full = Samples::splat(source.maximum);
-    let mut opaque = opacity.simd_eq(full);
-    let mut sum = zero;
-    let mut edge = zero;
-    for neighbor in [index - 1, index + 1, index - w, index + w] {
-        let values = T::read::<C>(&source.data[neighbor * C..]);
-        opaque &= coverage(&values, source.maximum, source.key).simd_eq(full);
-        let value = gray(&values);
-        sum += value;
-        edge = edge.simd_max((center - value).abs());
-    }
-    let residual = center - sum * Float::splat(0.25);
-    let max = f32::from(source.maximum);
-    let one = Float::splat(1.0);
-    let two = Float::splat(2.0);
-    let protection = (two - edge / Float::splat(0.08 * max)).simd_clamp(zero, one);
-    let smooth = if noise > 0.0 { (two - edge / Float::splat(2.0 * noise)).simd_clamp(zero, one) } else { zero };
-    let signal = (residual.abs() - Float::splat(2.0 * noise) - Float::splat(max / 1024.0)).simd_max(zero);
-    let result = protection * (Float::splat(0.55) * signal.copysign(residual) - Float::splat(0.5) * smooth * residual);
-    opaque.select(result, zero)
-}
-
 pub(super) struct Params<'a> {
     pub settings: &'a Adjustments,
     pub balance_limit: f32,
     pub strength: f32,
-    pub noise: f32,
+    pub noise: [f32; 3],
 }
 
 #[inline]
-pub(super) fn process<T: Sample, const C: usize>(source: &Frame<'_, T>, index: usize, x: usize, output: &mut [T], params: &Params<'_>) -> bool {
+pub(super) fn process<T: Sample, const C: usize>(source: &Frame<'_, T>, index: usize, output: &mut [T], params: &Params<'_>) -> bool {
     let settings = params.settings;
     let zero = Float::splat(0.0);
     let one = Float::splat(1.0);
@@ -147,25 +118,22 @@ pub(super) fn process<T: Sample, const C: usize>(source: &Frame<'_, T>, index: u
     let mut values = T::read::<C>(&source.data[index * C..]);
     let opacity = coverage(&values, source.maximum, source.key);
     let center = gray(&values);
-    let mut local = detail::<T, C>(source, index, center, opacity, params.noise);
-    // Horizontal loads can cross a row only in these two lanes.
-    if x == 0 {
-        local[0] = 0.0;
-    }
-    if x + 16 == source.width {
-        local[15] = 0.0;
-    }
-    let v = center / max;
+    let local = std::array::from_fn(|i| source.local(index + i, params.noise));
+    let x = (center + Float::from_array(local.map(|p| p.smooth))) / max;
+    let black = Float::splat(settings.black);
+    let anchor = x.simd_clamp(black, Float::splat(settings.white));
+    let slope = Float::splat(settings.slope);
+    let base = Float::splat(settings.offset) + slope * (anchor - black);
+    let d = x - anchor;
+    let bend = d.simd_lt(zero).select(Float::splat(settings.toe), Float::splat(settings.shoulder));
+    let v = (base + slope * d / (one + bend * d.abs())).simd_clamp(zero, one);
     let gain = Float::splat(settings.gain);
-    let pivot = Float::splat(settings.pivot);
-    let exposed = v * gain / (one + v * (gain - one));
-    let delta = Float::splat(settings.contrast) * (exposed - pivot);
-    let taper = delta.simd_lt(zero).select(exposed / pivot, (one - exposed) / (one - pivot));
-    let y = exposed + delta * taper;
+    let y = v * gain / (one + v * (gain - one));
     let inverse = one - y;
     let lift = Float::splat(settings.shadows) * (inverse * inverse * inverse) - Float::splat(settings.highlights) * (y * y * y);
     let tone = (y + y * inverse * lift) * max;
-    let target = (tone + local * (Float::splat(4.0) * tone / max * (one - tone / max))).simd_clamp(zero, max);
+    let detail = Float::from_array(local.map(|p| p.detail));
+    let target = (tone + detail * (Float::splat(4.0) * tone / max * (one - tone / max))).simd_clamp(zero, max);
     let hidden = opacity.simd_eq(Samples::splat(0));
     let blend = |old: Samples, new: Float| {
         let v = old.cast::<f32>();
@@ -175,7 +143,7 @@ pub(super) fn process<T: Sample, const C: usize>(source: &Frame<'_, T>, index: u
     if C < 3 {
         values[0] = blend(values[0], target);
     } else {
-        let rgb = [values[0], values[1], values[2]].map(|c| c.cast::<f32>());
+        let rgb = std::array::from_fn(|i| values[i].cast::<f32>() + Float::from_array(local.map(|p| p.color[i])));
         let [r, g, b] = rgb;
         let range = r.simd_max(g).simd_max(b) - r.simd_min(g).simd_min(b);
         let muted = one - range / max;
