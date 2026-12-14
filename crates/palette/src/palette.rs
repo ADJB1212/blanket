@@ -313,7 +313,10 @@ fn palette_gradient(py: Python<'_>, segments: Vec<(Vec<f64>, usize)>) -> PyResul
 #[pyfunction]
 fn palette_save(mode: &str, data: &[u8], path: &str) -> PyResult<()> {
     let text = format_palette(mode, data)?;
-    std::fs::write(path, text.as_bytes()).map_err(|e| PyOSError::new_err(e.to_string()))
+    std::fs::write(path, text.as_bytes()).map_err(|error| match error.raw_os_error() {
+        Some(code) => PyOSError::new_err((code, error.to_string(), path.to_owned())),
+        None => PyOSError::new_err(format!("{path}: {error}")),
+    })
 }
 
 /// Format a 256-entry text palette as a string without writing to disk.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import random
 from array import array
 from io import StringIO
@@ -37,6 +38,14 @@ def test_sequence_colors_keep_first_index_and_partial_entry(container, mode):
     entry = tuple(range(len(mode)))
     palette = ImagePalette.ImagePalette(mode, container(entry * 2 + (17, 23)))
     assert palette.colors == {entry: 0, (17, 23): 2}
+
+
+def test_save_missing_directory(tmp_path: Path) -> None:
+    path = tmp_path / "missing" / "palette.txt"
+    with pytest.raises(OSError) as exc:
+        ImagePalette.wedge().save(path)
+    assert exc.value.errno == errno.ENOENT
+    assert exc.value.filename == str(path)
 
 
 def test_save_path(tmp_path: Path) -> None:
