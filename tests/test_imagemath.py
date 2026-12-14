@@ -11,6 +11,16 @@ from PIL import Image as PILImage, ImageMath as PILMath
 from blanket import Image, ImageMath
 
 
+def test_pillow_negative_power_and_float_comparison_bits() -> None:
+    integer = Image.new("I", (1, 1), -2)
+    power = ImageMath.lambda_eval(lambda args: args["x"] ** 3, x=integer)
+    assert power.getpixel((0, 0)) == -7
+    floating = Image.new("F", (1, 1), 1.0)
+    equal = ImageMath.lambda_eval(lambda args: args["equal"](args["x"], args["x"]), x=floating)
+    assert equal.mode == "I"
+    assert equal.getpixel((0, 0)) == 0x3F800000
+
+
 def pair(mode: str, size: tuple[int, int] = (3, 2)) -> tuple[Image.Image, PILImage.Image]:
     values = [-7, -2, 0, 1, 3, 12] if mode in ("I", "F") else [0, 1, 12, 127, 128, 255]
     if mode == "F":

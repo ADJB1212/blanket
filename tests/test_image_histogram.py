@@ -16,6 +16,12 @@ def test_wide_histogram_rejects_byte_samples(mode: str) -> None:
         wide_histogram(Image.new(mode, (3, 1)).im, None, (0, 65535))
 
 
+def test_pillow_signed_histogram_span_wraps() -> None:
+    image = Image.new("I", (3, 1))
+    image.putdata([-(2**31), 0, 2**31 - 1])
+    assert image.histogram() == [1] + [0] * 254 + [1]
+
+
 def test_histogram() -> None:
     def histogram(mode: str) -> tuple[int, int, int]:
         h = hopper(mode).histogram()

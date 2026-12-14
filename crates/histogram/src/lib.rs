@@ -73,6 +73,7 @@ fn sample_histogram<const N: usize>(
     }
     let mut bins = vec![0_u64; channels << 8];
     let scale = match mode {
+        // Pillow uses signed 32-bit differences for both the span and sample offsets.
         PixelMode::I => 255.0 / (high as i32).wrapping_sub(low as i32) as f32,
         PixelMode::F | PixelMode::RgbF | PixelMode::RgbaF => {
             if high as f32 == low as f32 {

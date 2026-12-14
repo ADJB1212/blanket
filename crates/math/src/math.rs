@@ -196,6 +196,7 @@ impl Operation {
                     a.wrapping_rem(b)
                 }
             }
+            // Pillow adds 0.5 before truncating even for negative results.
             Self::Pow => (f64::from(a).powf(f64::from(b)) + 0.5) as i32,
             Self::And => a & b,
             Self::Or => a | b,
@@ -417,6 +418,7 @@ fn math_apply(
                 reverse,
             )
         })?;
+        // Pillow's integer-output comparisons reinterpret the float result bits.
         return if integer_output {
             Image::from_integer_bytes(width as u32, height as u32, PixelMode::I, output)
         } else {
