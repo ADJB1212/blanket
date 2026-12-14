@@ -138,6 +138,7 @@ name = "blanket"
 version = "0.9.0"
 dependencies = [
  "blanket-cms",
+ "blanket-codec-common",
  "blanket-codec-extended",
  "blanket-codec-jpeg2000",
  "blanket-codecs",
@@ -149,6 +150,7 @@ dependencies = [
  "blanket-enhance",
  "blanket-filter",
  "blanket-font",
+ "blanket-gpu",
  "blanket-gpu-python",
  "blanket-image-ops",
  "blanket-ops",

@@ -1,5 +1,7 @@
 #![feature(default_field_values)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use blanket_core::Image;
 use blanket_core::progress::Progress;
 use pyo3::buffer::PyBuffer;
@@ -269,7 +271,15 @@ fn diagnostic_kind(message: &str, fallback: CodecErrorKind) -> CodecErrorKind {
 }
 
 /// Maximum decoded pixels per image or sequence, matching Pillow's hard limit.
-pub const MAX_IMAGE_PIXELS: usize = 178_956_970;
+static MAX_IMAGE_PIXELS: AtomicUsize = AtomicUsize::new(178_956_970);
+
+pub fn max_image_pixels() -> usize {
+    MAX_IMAGE_PIXELS.load(Ordering::Relaxed)
+}
+
+pub fn set_max_image_pixels(limit: std::num::NonZeroU32) {
+    MAX_IMAGE_PIXELS.store(limit.get() as usize, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageHeader {
@@ -348,8 +358,9 @@ pub struct SequenceInfo {
 pub fn validate_frame_budget(total: &mut usize, width: u32, height: u32) -> Result<(), String> {
     validate_dimensions(width, height)?;
     *total = total.checked_add((width as usize) * (height as usize)).ok_or("frame pixel count overflow")?;
-    if *total > MAX_IMAGE_PIXELS {
-        return Err(format!("sequence exceeds Blanket limit of {MAX_IMAGE_PIXELS} decoded pixels"));
+    let limit = max_image_pixels();
+    if *total > limit {
+        return Err(format!("sequence exceeds Blanket limit of {limit} decoded pixels"));
     }
     Ok(())
 }
@@ -392,8 +403,9 @@ pub struct SaveOptions<'a> {
 
 pub fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     let pixels = (width as usize).checked_mul(height as usize).ok_or_else(|| "image dimensions overflow addressable memory".to_owned())?;
-    if pixels > MAX_IMAGE_PIXELS {
-        return Err(format!("image size ({pixels} pixels) exceeds Blanket limit of {MAX_IMAGE_PIXELS} pixels"));
+    let limit = max_image_pixels();
+    if pixels > limit {
+        return Err(format!("image size ({pixels} pixels) exceeds Blanket limit of {limit} pixels"));
     }
     Ok(())
 }
@@ -443,7 +455,7 @@ mod tests {
 
     #[test]
     fn frame_budget_checks_cumulative_pixels_and_overflow() {
-        let mut total = MAX_IMAGE_PIXELS - 2;
+        let mut total = max_image_pixels() - 2;
         assert!(validate_frame_budget(&mut total, 2, 1).is_ok());
         assert!(validate_frame_budget(&mut total, 1, 1).is_err());
         let mut overflowing = usize::MAX;

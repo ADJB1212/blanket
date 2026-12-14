@@ -222,10 +222,46 @@ Credentials in JPEG, PNG, WebP, HEIF, and AVIF. The report includes the active
 manifest label, COSE algorithm, signer certificate chain, and encoded
 assertions. Inspection is read-only and reports unverified metadata.
 
-## Deterministic execution
+## Runtime configuration
 
-Need the same result on the next CPU run? Set `BLANKET_DETERMINISTIC=1` before
-starting Python. Blanket works through pixel partitions and compression
+Use `blanket.config` to change process-wide settings before starting work.
+
+```python
+from blanket import config
+
+config.set_max_image_pixels("10M")
+config.set_max_gpu_pixels(50_000_000)
+config.set_max_decoded_bytes("2GiB")
+config.enable_determinism()
+
+# Process images here.
+
+config.disable_determinism()
+config.reset()  # Restore all settings to their import-time values.
+```
+
+Limits accept positive integers or whole-number strings. Suffixes ignore
+case. `K` means thousand, `M` million, and `B` or `G` billion. Video also
+accepts decimal bytes (`1GB` = 1,000,000,000) and binary bytes
+(`1GiB` = 1,073,741,824).
+
+- `set_max_image_pixels` sets a hard decode limit for images and cumulative
+  sequence pixels. It also sets `Image.MAX_IMAGE_PIXELS` to the same value.
+  By default Blanket warns above 89,478,485 pixels and rejects above
+  178,956,970. The largest configurable limit is 4,294,967,295 pixels.
+- `set_max_gpu_pixels` limits GPU images and batches. The default is
+  178,956,970 pixels. GPU indexing allows up to 1,073,741,823 pixels.
+- `set_max_decoded_bytes` limits fully decoded videos (default 5 GiB).
+  Use `Video.iter_frames()` to stream frames outside this budget.
+
+Codec and device limits still apply. Raising limits increases potential
+memory use. Configure them before starting concurrent operations.
+
+### Deterministic execution
+
+Call `config.enable_determinism()` or set `BLANKET_DETERMINISTIC=1` before
+starting Python. Check the current mode with `config.is_deterministic()`.
+Blanket works through pixel partitions and compression
 candidates in serial order. `ImageBatch.Pipeline` takes sources one
 at a time in input order, even when given a larger `max_workers`. Each call to
 `image.effect_spread()` or `ImagePalette.random()` starts from the same seed.

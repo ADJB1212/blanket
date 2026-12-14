@@ -15,6 +15,8 @@ doctest = false
 
 [dependencies]
 blanket-core-python.workspace = true
+blanket-codec-common.workspace = true
+blanket-gpu.workspace = true
 blanket-image-ops.workspace = true
 blanket-gpu-python = { workspace = true, optional = true }
 blanket-font.workspace = true

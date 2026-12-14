@@ -4,11 +4,25 @@ pub mod auto;
 mod error;
 pub mod plan;
 pub mod protocol;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 pub use error::{GpuError, GpuErrorKind};
 use protocol::{PARAMETER_COUNT, resampling, weights};
 
-// Match Blanket's CPU decoded-image pixel ceiling.
-const MAX_PIXELS: u64 = 178_956_970;
+static MAX_PIXELS: AtomicU32 = AtomicU32::new(178_956_970);
+
+pub fn max_pixels() -> u32 {
+    MAX_PIXELS.load(Ordering::Relaxed)
+}
+
+pub fn set_max_pixels(limit: u32) -> Result<(), GpuError> {
+    if limit == 0 || limit > u32::MAX / MAX_CHANNELS {
+        return Err(GpuError::invalid("GPU pixel limit must fit 32-bit RGBA indexing"));
+    }
+    MAX_PIXELS.store(limit, Ordering::Relaxed);
+    Ok(())
+}
+
 // Packed grayscale through RGBA images have at most four channels.
 const MAX_CHANNELS: u32 = 4;
 const MAX_EXACT_F32_INDEX: u32 = 1 << f32::MANTISSA_DIGITS;
@@ -32,7 +46,7 @@ pub struct Descriptor {
 impl Descriptor {
     pub fn byte_len(self) -> Result<usize, GpuError> {
         let pixels = u64::from(self.width) * u64::from(self.height);
-        if pixels == 0 || pixels > MAX_PIXELS || !(1..=MAX_CHANNELS).contains(&self.channels) {
+        if pixels == 0 || pixels > u64::from(max_pixels()) || !(1..=MAX_CHANNELS).contains(&self.channels) {
             return Err(GpuError::invalid("invalid GPU image dimensions or channel count"));
         }
         let sample_bytes = if self.float { size_of::<f32>() } else { size_of::<u8>() };

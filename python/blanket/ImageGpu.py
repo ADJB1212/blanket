@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 _MODES = {"L": (1, False), "LA": (2, False), "RGB": (3, False), "RGBA": (4, False), "F": (1, True), "RGB;F": (3, True), "RGBA;F": (4, True)}
 _FORMATS = tuple(_MODES)
-_MAX_PIXELS = 178_956_970
+
 _OPERATIONS = (
     "augment_batch",
     "resize",
@@ -228,7 +228,7 @@ def _validate(size: tuple[int, int], mode: str) -> None:
     """Validate the mode, positive integer dimensions, and decoded-pixel limit."""
     if mode not in _MODES:
         raise ValueError(f"unsupported GPU image mode: {mode!r}")
-    if len(size) != 2 or any(type(v) is not int or v <= 0 or v > 0xFFFFFFFF for v in size) or size[0] * size[1] > _MAX_PIXELS:
+    if len(size) != 2 or any(type(v) is not int or v <= 0 or v > 0xFFFFFFFF for v in size) or size[0] * size[1] > _blanket._max_gpu_pixels():
         raise ValueError(f"invalid GPU image dimensions: {size!r}")
 
 
@@ -456,7 +456,7 @@ def augment_batch(
     _validate((width, height), "L")
     _validate(size, "L")
     dw, dh = size
-    if not 1 <= channels <= 4 or count < 1 or max(width, height, dw, dh) > 2**23 or count * max(width * height, dw * dh) > _MAX_PIXELS:
+    if not 1 <= channels <= 4 or count < 1 or max(width, height, dw, dh) > 2**23 or count * max(width * height, dw * dh) > _blanket._max_gpu_pixels():
         raise ValueError("invalid GPU batch dimensions or channel count")
     values = _batch_controls((count, height, width, channels), boxes, affines, mean, std)
     transform_stride = 0 if boxes is None and affines is None else 10
@@ -1343,7 +1343,7 @@ class GpuImage:
         clamp_alpha = has_alpha and floating and not premultiply_alpha
         result = self._run(4) if alpha else (self._run(24) if clamp_alpha else self)
         axes = (1, 0) if resample != 0 and self.size[1] - size[1] > 0 and self.size[1] - size[1] > (self.size[0] - size[0]) * 2 else (0, 1)
-        if size[axes[0]] * self.size[axes[1]] > _MAX_PIXELS:
+        if size[axes[0]] * self.size[axes[1]] > _blanket._max_gpu_pixels():
             axes = axes[::-1]
         for axis in axes:
             target = (size[0], result.size[1]) if axis == 0 else (result.size[0], size[1])

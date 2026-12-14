@@ -82,7 +82,7 @@ pub fn decode_frames(
     }
     let mut options = gif::DecodeOptions::new();
     options.check_frame_consistency(true);
-    options.set_memory_limit(gif::MemoryLimit::Bytes(std::num::NonZeroU64::new(blanket_codec_common::MAX_IMAGE_PIXELS as u64 * 4).unwrap()));
+    options.set_memory_limit(gif::MemoryLimit::Bytes(std::num::NonZeroU64::new(blanket_codec_common::max_image_pixels() as u64 * 4).unwrap()));
     let mut decoder = options.read_info(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
     let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
     blanket_codec_common::validate_dimensions(width, height)?;
@@ -313,7 +313,7 @@ fn decode_first_frame(data: &[u8]) -> Result<blanket_codec_common::Frame, String
 fn first_frame(data: &[u8]) -> Result<(blanket_codec_common::Frame, bool), String> {
     let mut options = gif::DecodeOptions::new();
     options.check_frame_consistency(true);
-    options.set_memory_limit(gif::MemoryLimit::Bytes(std::num::NonZeroU64::new(blanket_codec_common::MAX_IMAGE_PIXELS as u64 * 4).unwrap()));
+    options.set_memory_limit(gif::MemoryLimit::Bytes(std::num::NonZeroU64::new(blanket_codec_common::max_image_pixels() as u64 * 4).unwrap()));
     let mut decoder = options.read_info(std::io::Cursor::new(data)).map_err(|error| error.to_string())?;
     let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
     blanket_codec_common::validate_dimensions(width, height)?;

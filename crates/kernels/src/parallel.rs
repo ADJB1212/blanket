@@ -1,6 +1,6 @@
 //! Coarse, disjoint output partitions with a serial path for small images.
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
@@ -13,11 +13,16 @@ const MIN_CANDIDATE_BYTES: usize = 128 * 1024;
 // Four input-sized buffers per encoder share an approximate 256 MiB budget.
 const CANDIDATE_INPUT_BUDGET: usize = 64 * 1024 * 1024;
 
-static DETERMINISTIC: LazyLock<bool> = LazyLock::new(|| std::env::var_os("BLANKET_DETERMINISTIC").is_some_and(|value| value == "1"));
+static DETERMINISTIC: LazyLock<AtomicBool> =
+    LazyLock::new(|| AtomicBool::new(std::env::var_os("BLANKET_DETERMINISTIC").is_some_and(|value| value == "1")));
 
-/// Whether deterministic execution is enabled. Read the mode once per process.
+/// Whether deterministic execution is enabled.
 pub fn deterministic() -> bool {
-    *DETERMINISTIC
+    DETERMINISTIC.load(Ordering::Relaxed)
+}
+
+pub fn set_deterministic(enabled: bool) {
+    DETERMINISTIC.store(enabled, Ordering::Relaxed);
 }
 
 /// Seed for stochastic operations in deterministic mode.

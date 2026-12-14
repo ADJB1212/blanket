@@ -16,11 +16,12 @@ if TYPE_CHECKING:
 
     from ._typing import Writable
 
+from ._blanket import _max_image_pixels
 from ._io import write_all
 from ._plugin import PluginImage
 
 _MAGIC = b"\x89PNG\r\n\x1a\n"
-_MAX_PIXELS = 178_956_970
+
 _SYNTAX_ERROR = SyntaxError
 
 
@@ -84,7 +85,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
         if chunks[0][2] != b"IHDR" or len(ihdr) != 13:
             return data, None, None
         width, height = int.from_bytes(ihdr[:4], "big"), int.from_bytes(ihdr[4:8], "big")
-        if not width or not height or width * height > _MAX_PIXELS:
+        if not width or not height or width * height > _max_image_pixels():
             return data, None, None
         warnings.warn("Invalid APNG, will use default PNG image if possible", UserWarning, stacklevel=3)
         output = bytearray(_MAGIC)
@@ -122,7 +123,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
             need_data = False
     total_frames = num_frames + int(has_idat and not has_fctl_before_idat)
     ihdr = chunks[0][3]
-    if len(ihdr) >= 8 and int.from_bytes(ihdr[:4], "big") * int.from_bytes(ihdr[4:8], "big") * total_frames > _MAX_PIXELS:
+    if len(ihdr) >= 8 and int.from_bytes(ihdr[:4], "big") * int.from_bytes(ihdr[4:8], "big") * total_frames > _max_image_pixels():
         return data, None, None
     if need_data or fctl_count == 0:
         return _strip_apng(view, chunks), _SYNTAX_ERROR("APNG missing frame data"), total_frames

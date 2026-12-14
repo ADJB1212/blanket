@@ -13,6 +13,31 @@ fn _deterministic_seed() -> Option<u64> {
     blanket_core::parallel::deterministic_seed()
 }
 
+#[pyfunction]
+fn _set_deterministic(enabled: bool) {
+    blanket_core::parallel::set_deterministic(enabled);
+}
+
+#[pyfunction]
+fn _max_image_pixels() -> usize {
+    blanket_codec_common::max_image_pixels()
+}
+
+#[pyfunction]
+fn _set_max_image_pixels(limit: std::num::NonZeroU32) {
+    blanket_codec_common::set_max_image_pixels(limit);
+}
+
+#[pyfunction]
+fn _max_gpu_pixels() -> u32 {
+    blanket_gpu::max_pixels()
+}
+
+#[pyfunction]
+fn _set_max_gpu_pixels(limit: u32) -> PyResult<()> {
+    blanket_gpu::set_max_pixels(limit).map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
+}
+
 /// Native implementation details for the public `blanket` Python package.
 #[pymodule]
 fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -21,6 +46,11 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add("UnidentifiedImageError", module.py().get_type::<UnidentifiedImageError>())?;
     module.add_class::<Image>()?;
+    module.add_function(wrap_pyfunction!(_set_deterministic, module)?)?;
+    module.add_function(wrap_pyfunction!(_max_image_pixels, module)?)?;
+    module.add_function(wrap_pyfunction!(_set_max_image_pixels, module)?)?;
+    module.add_function(wrap_pyfunction!(_max_gpu_pixels, module)?)?;
+    module.add_function(wrap_pyfunction!(_set_max_gpu_pixels, module)?)?;
     module.add_function(wrap_pyfunction!(_deterministic_seed, module)?)?;
     module.add_class::<blanket_core::raster::PixelAccess>()?;
     blanket_image_ops::register(module)?;

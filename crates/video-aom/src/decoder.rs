@@ -2,7 +2,7 @@ use std::ffi::{CStr, c_int, c_uint};
 use std::ptr::{null, null_mut};
 
 use aom_sys as ffi;
-use blanket_codec_common::{CodecErrorKind, MAX_IMAGE_PIXELS};
+use blanket_codec_common::{CodecErrorKind, max_image_pixels};
 use blanket_core::Image;
 use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, borrow_plane, yuv_to_rgb_image};
 use pyo3::prelude::*;
@@ -49,7 +49,7 @@ impl Av1Decoder {
             check(ffi::aom_codec_control(
                 &raw mut *context.0,
                 ffi::aom_dec_control_id_AOMD_SET_FRAME_SIZE_LIMIT as c_int,
-                MAX_IMAGE_PIXELS as c_uint,
+                max_image_pixels() as c_uint,
             ))?;
         }
         let mut pending_config = Vec::new();

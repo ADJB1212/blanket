@@ -2,7 +2,7 @@ use std::ffi::{CStr, c_int};
 use std::ptr::{NonNull, null_mut};
 use std::sync::Once;
 
-use blanket_codec_common::{CodecErrorKind, MAX_IMAGE_PIXELS};
+use blanket_codec_common::{CodecErrorKind, max_image_pixels};
 use blanket_core::Image;
 use blanket_video::{
     ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, borrow_plane, iter_length_prefixed_nals, yuv_to_rgb_image,
@@ -55,7 +55,7 @@ impl HevcDecoder {
         unsafe {
             let limits = ffi::de265_get_security_limits(context.0.as_ptr());
             if !limits.is_null() {
-                (*limits).max_image_size_pixels = MAX_IMAGE_PIXELS as u32;
+                (*limits).max_image_size_pixels = max_image_pixels() as u32;
             }
             ffi::de265_set_parameter_bool(context.0.as_ptr(), ffi::DE265_DECODER_PARAM_SUPPRESS_FAULTY_PICTURES, 1);
             let threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().min(8)) as c_int;
