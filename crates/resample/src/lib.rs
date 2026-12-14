@@ -362,6 +362,15 @@ fn premultiplied_crop(source: &[u8], width: u32, bounds: (u32, u32, u32, u32), c
     Ok(pixels)
 }
 
+fn reduction_average(count: u64) -> impl Fn(u64) -> u8 {
+    // Preserve Pillow's fixed-point rounding while the reciprocal is representable.
+    let multiplier = ((1_u64 << 24) as f32 / count as f32) as u64;
+    move |sum| {
+        let rounded = sum + count / 2;
+        if count > 1 << 24 { (rounded / count) as u8 } else { ((rounded * multiplier) >> 24) as u8 }
+    }
+}
+
 fn reduce_pixels<const C: usize>(
     source: &[u8], output: &mut [u8], width: u32, size: (u32, u32), factor: (u32, u32), bounds: (u32, u32, u32, u32), progress: &Progress,
 ) -> PyResult<()> {
@@ -385,7 +394,7 @@ fn reduce_pixels<const C: usize>(
             let y1 = y0.saturating_add(fy).min(bottom);
             if fx == 1 {
                 let count = u64::from(y1 - y0);
-                let multiplier = ((1_u64 << 24) as f32 / count as f32) as u64;
+                let average = reduction_average(count);
                 column_sums.fill(0);
                 for sy in y0..y1 {
                     let start = sy as usize * width as usize + left as usize;
@@ -394,7 +403,7 @@ fn reduce_pixels<const C: usize>(
                     }
                 }
                 for (dst, sum) in row.iter_mut().zip(&column_sums) {
-                    *dst = (((sum + count / 2) * multiplier) >> 24) as u8;
+                    *dst = average(*sum);
                 }
                 continue;
             }
@@ -481,8 +490,7 @@ fn reduce_pixels<const C: usize>(
                 let x0 = left + x as u32 * fx;
                 let x1 = x0.saturating_add(fx).min(right);
                 let count = u64::from(x1 - x0) * u64::from(y1 - y0);
-                // Match Pillow's 24-bit reciprocal, including its rounding.
-                let multiplier = ((1_u64 << 24) as f32 / count as f32) as u64;
+                let average = reduction_average(count);
                 let mut sums = [0_u64; C];
                 for sy in y0..y1 {
                     let start = sy as usize * width as usize;
@@ -493,7 +501,7 @@ fn reduce_pixels<const C: usize>(
                     }
                 }
                 for channel in 0..C {
-                    dst[channel] = (((sums[channel] + count / 2) * multiplier) >> 24) as u8;
+                    dst[channel] = average(sums[channel]);
                 }
             }
         }
@@ -1716,6 +1724,16 @@ mod tests {
                 assert!(!std::sync::Arc::ptr_eq(&actual, &changed));
             }
         }
+    }
+
+    #[test]
+    fn reduction_handles_large_blocks_without_losing_the_reciprocal() {
+        for count in [1 << 24, (1 << 24) + 1, 4100 * 4100] {
+            for value in [0, 73, 128, 255] {
+                assert_eq!(reduction_average(count)(count * value), value as u8);
+            }
+        }
+        assert_eq!(reduction_average(1_000_000)(255_000_000), 243);
     }
 
     #[test]
