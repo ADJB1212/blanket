@@ -7,6 +7,13 @@ from helpers import assert_raises
 from pillow_helpers import hopper
 
 from blanket import Image
+from blanket._blanket import wide_histogram
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_wide_histogram_rejects_byte_samples(mode: str) -> None:
+    with pytest.raises(ValueError, match="multi-byte samples"):
+        wide_histogram(Image.new(mode, (3, 1)).im, None, (0, 65535))
 
 
 def test_histogram() -> None:

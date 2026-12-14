@@ -22,6 +22,9 @@ pub fn validate_mask<'a>(mask: Option<&'a Image>, image: &Image) -> PyResult<Opt
 
 #[pyfunction(signature = (image, mask=None, extrema=None))]
 pub fn wide_histogram(py: Python<'_>, image: &Image, mask: Option<&Image>, extrema: Option<(f64, f64)>) -> PyResult<Vec<u64>> {
+    if image.raw_bytes_per_pixel() == image.pixel_mode().channels() {
+        return Err(PyValueError::new_err("wide histogram requires multi-byte samples"));
+    }
     let raw = image.raw_data()?;
     let mask_data = validate_mask(mask, image)?;
     py.detach(|| match image.pixel_mode() {
