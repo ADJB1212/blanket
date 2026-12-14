@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use blanket_codecs::codecs::{ImageFormat, SaveOptions};
 use blanket_core::progress::Progress;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -89,7 +90,7 @@ pub struct CompressionReport {
     #[pyo3(get)]
     pub metric: Option<String>,
     #[pyo3(get)]
-    pub selected_index: usize,
+    selected_index: usize,
     candidates: Vec<CompressionCandidate>,
 }
 
@@ -119,21 +120,39 @@ impl Default for Recorder {
 }
 
 impl Recorder {
+    /// Finalize the recorded search.
+    ///
+    /// # Errors
+    /// Returns an error for poisoned records, a missing baseline size, or an invalid selection.
     pub fn finish(
         self, format: ImageFormat, selected_index: usize, output_size: usize, target_size: Option<u64>, metric: Option<String>,
-    ) -> CompressionReport {
-        let candidates = self.candidates.into_inner().expect("candidate records");
-        CompressionReport {
+    ) -> PyResult<CompressionReport> {
+        let candidates = self.candidates.into_inner().map_err(|_| PyRuntimeError::new_err("compression records are poisoned"))?;
+        let baseline_size =
+            candidates.first().and_then(|candidate| candidate.size).ok_or_else(|| PyValueError::new_err("missing compression baseline"))?;
+        if selected_index >= candidates.len() {
+            return Err(PyValueError::new_err("invalid selected candidate"));
+        }
+        Ok(CompressionReport {
             format: format.as_str(),
-            baseline_size: candidates[0].size.expect("baseline size was recorded"),
+            baseline_size,
             output_size,
             target_size,
             elapsed_seconds: self.started.elapsed().as_secs_f64(),
             metric,
             selected_index,
             candidates,
-        }
+        })
     }
+}
+
+#[test]
+fn finish_rejects_missing_baselines_and_invalid_selections() {
+    let format = ImageFormat::Png;
+    assert!(Recorder::default().finish(format, 0, 10, None, None).is_err());
+    let recorder = Recorder::default();
+    Search::new(&Progress::default(), Some(&recorder)).baseline(format, SaveOptions { .. }, 10);
+    assert!(recorder.finish(format, 1, 10, None, None).is_err());
 }
 
 #[derive(Clone, Copy, Debug)]

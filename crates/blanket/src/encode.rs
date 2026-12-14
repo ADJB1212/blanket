@@ -112,7 +112,12 @@ pub(crate) fn _encode(
         search.baseline(format, options, encoded.len());
     }
     let selected = search.selected;
-    let report = recorder.map(|recorder| recorder.finish(format, selected.expect("an encoding was selected"), encoded.len(), target_size, metric));
+    let report = recorder
+        .map(|recorder| {
+            let index = selected.ok_or_else(|| PyValueError::new_err("missing compression selection"))?;
+            recorder.finish(format, index, encoded.len(), target_size, metric)
+        })
+        .transpose()?;
     if let Some(output) = output {
         write_path(py, &output, encoded)?;
         return Ok((None, report));

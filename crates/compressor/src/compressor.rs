@@ -1126,7 +1126,7 @@ mod tests {
                     let work_bytes = image.raw_data().unwrap().len() * 4;
                     let actual = parallel.install(|| compressor.optimize_jxl_parallel(&image, options, work_bytes, &mut search)).unwrap();
                     let selected = search.selected.unwrap();
-                    let report = recorder.finish(ImageFormat::Jxl, selected, actual.len(), None, None);
+                    let report = recorder.finish(ImageFormat::Jxl, selected, actual.len(), None, None).unwrap();
                     assert_eq!(report.selected().size, Some(actual.len()));
                     assert_eq!(report.selected().rmse, Some(0.0));
                     assert_eq!(actual, expected, "mode={mode:?}, depth={depth}, lossless={lossless}");
