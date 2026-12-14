@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_int, c_longlong, c_short, c_uchar, c_uint, c_void};
 use std::mem::{align_of, offset_of, size_of};
 use std::option::Option;
 
-pub const X265_BUILD: u32 = 217;
+pub const X265_BUILD: u32 = 224;
 pub const X265_MAX_STRING_SIZE: u32 = 256;
 pub const X265_LOOKAHEAD_MAX: u32 = 250;
 pub const X265_CPU_MMX: u32 = 1;
@@ -1674,7 +1674,7 @@ unsafe extern "C" {
     pub fn x265_free_analysis_data(param: *mut x265_param, analysis: *mut x265_analysis_data);
 }
 unsafe extern "C" {
-    pub fn x265_encoder_open_217(arg1: *mut x265_param) -> *mut x265_encoder;
+    pub fn x265_encoder_open_224(arg1: *mut x265_param) -> *mut x265_encoder;
 }
 unsafe extern "C" {
     pub fn x265_encoder_parameters(arg1: *mut x265_encoder, arg2: *mut x265_param);
@@ -1853,7 +1853,7 @@ const _: () = {
     ["Offset of field: x265_api::zone_param_parse"][offset_of!(x265_api, zone_param_parse) - 296usize];
 };
 unsafe extern "C" {
-    pub fn x265_api_get_217(bitDepth: c_int) -> *const x265_api;
+    pub fn x265_api_get_224(bitDepth: c_int) -> *const x265_api;
 }
 unsafe extern "C" {
     pub fn x265_api_query(bitDepth: c_int, apiVersion: c_int, err: *mut c_int) -> *const x265_api;

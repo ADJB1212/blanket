@@ -85,9 +85,9 @@ impl Encoder {
         let api = {
             let _guard = API_LOOKUP.lock().expect("x265 API lookup does not unwind");
             // SAFETY: The lookup takes a bit depth and returns a stable function table or null.
-            unsafe { ffi::x265_api_get_217(i32::from(depth)) }
+            unsafe { ffi::x265_api_get_224(i32::from(depth)) }
         };
-        // SAFETY: Read only the prefix shared by the build-217 API tables.
+        // SAFETY: Read only the prefix shared by the build-224 API tables.
         unsafe {
             if api.is_null() || (*api).bit_depth != i32::from(depth) {
                 return Err(PyOSError::new_err(format!("the linked x265 library does not support {depth}-bit encoding")));

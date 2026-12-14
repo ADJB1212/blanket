@@ -3,7 +3,7 @@ use std::process::Command;
 use std::{env, fs};
 
 const LIB: &str = "x265";
-const VERSION: &str = "4.3";
+const VERSION: &str = "4.4";
 const REPO: &str = "https://github.com/Multicorewareinc/x265.git";
 
 fn main() {
