@@ -43,7 +43,7 @@ fn image_new(py: Python<'_>, mode: &str, size: (u32, u32), color: Vec<u8>, bit_d
                 4 => fill_pixels::<8>(spare, &color),
                 _ => unreachable!(),
             }
-            // Each complete sample pixel was initialized by the fill kernel.
+            // SAFETY: The fill kernel initialized all complete sample pixels in the reserved range.
             unsafe { pixels.set_len(len) };
         });
         return Image::from_sample_bytes(size.0, size.1, mode, pixels, bit_depth, None);
@@ -69,7 +69,7 @@ fn image_new(py: Python<'_>, mode: &str, size: (u32, u32), color: Vec<u8>, bit_d
             PixelMode::Rgb | PixelMode::Hsv | PixelMode::YCbCr | PixelMode::Lab => fill_pixels::<3>(spare, &color),
             PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx | PixelMode::Cmyk => fill_pixels::<4>(spare, &color),
         }
-        // All reserved bytes above have been initialized, including empty images.
+        // SAFETY: Each mode fills exactly len bytes, including the empty case.
         unsafe { pixels.set_len(len) };
     });
     if mode.is_float() {
@@ -587,7 +587,7 @@ fn constant_alpha<const S: usize, const D: usize>(source: &[u8], alpha: &[u8], b
             }
         },
     );
-    // Every color and alpha byte in each reserved pixel was initialized above.
+    // SAFETY: Each input pixel initializes all color and alpha bytes of one output pixel.
     unsafe { pixels.set_len(len) };
     Ok(pixels)
 }

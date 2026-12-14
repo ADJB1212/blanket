@@ -61,7 +61,7 @@ pub fn enhance_blend(py: Python<'_>, first: &Image, second: &Image, factor: f32)
             let start = i * CHUNK_PIXELS * first.pixel_mode().channels();
             blend_bytes_uninit(&first_pixels[start..start + dst.len()], &second_pixels[start..start + dst.len()], dst, factor);
         });
-        // Every reserved byte is written by the SIMD kernel or its scalar tail.
+        // SAFETY: The SIMD kernel and scalar tail initialize all len bytes.
         unsafe { pixels.set_len(len) };
     });
     output(first, pixels)
@@ -503,7 +503,7 @@ mod tests {
         let mut storage: Vec<_> = output.iter().copied().map(std::mem::MaybeUninit::new).collect();
         blend_bytes_uninit(first, second, &mut storage, factor);
         for (dst, value) in output.iter_mut().zip(storage) {
-            // The kernel initializes every output byte.
+            // SAFETY: The kernel initializes every output byte.
             *dst = unsafe { value.assume_init() };
         }
     }
@@ -571,7 +571,7 @@ mod tests {
                 for factor in [0.35_f32, 0.54, -1.5, 2.5, f32::MAX, f32::NAN, f32::INFINITY] {
                     let mut storage = vec![std::mem::MaybeUninit::new(93); offset + count + 16];
                     blend_bytes_uninit(&first[offset..], &second[offset..], &mut storage[offset..offset + count], factor);
-                    // Guards are initialized above; the kernel writes the image bytes.
+                    // SAFETY: Guards start initialized and the kernel writes every image byte.
                     let output: Vec<_> = storage.into_iter().map(|value| unsafe { value.assume_init() }).collect();
                     for i in 0..count {
                         let a = f32::from(first[offset + i]);

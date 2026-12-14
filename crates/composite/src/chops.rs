@@ -411,7 +411,7 @@ pub fn chops_binary(py: Python<'_>, first: &Image, second: &Image, operation: &s
             }
         });
     });
-    // Every output sample is initialized by the disjoint row partitions.
+    // SAFETY: The disjoint row partitions initialize every output sample.
     unsafe { pixels.set_len(length) };
     let mut result = Image::from_pixels(width, height, first.pixel_mode(), pixels, None)?;
     // Channel arithmetic creates an empty output palette, as Pillow does.
@@ -498,7 +498,7 @@ pub fn chops_invert(py: Python<'_>, image: &Image) -> PyResult<Image> {
             }
         });
     });
-    // The loop initializes exactly source.len() bytes, including the tail.
+    // SAFETY: The loop initializes exactly source.len() bytes, including the tail.
     unsafe { pixels.set_len(source.len()) };
     let mut result = Image::from_pixels(image.width(), image.height(), image.pixel_mode(), pixels, None)?;
     result.set_palette_data(image.palette().as_ref().map(|_| (PixelMode::Rgb, Vec::new())))?;
