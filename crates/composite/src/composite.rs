@@ -261,7 +261,7 @@ fn paste_integer(py: Python<'_>, image: &mut Image, source: &Image, position: (i
     py.detach(|| {
         image.ensure_owned()?;
         let pixels = image.pixels_mut()?;
-        if mask_pixels.is_none() {
+        let Some((mask_pixels, mc)) = mask_pixels else {
             let row_bytes = (right - left) as usize * stride;
             if left == 0 && right == width && width as u32 == source.width() {
                 let src = (top - position.1) as usize * row_bytes;
@@ -276,8 +276,7 @@ fn paste_integer(py: Python<'_>, image: &mut Image, source: &Image, position: (i
                 }
             }
             return Ok(());
-        }
-        let (mask_pixels, mc) = mask_pixels.unwrap();
+        };
         let count = (right - left) as usize;
         let row_bytes = width as usize * stride;
         let band = &mut pixels[top as usize * row_bytes..bottom as usize * row_bytes];
