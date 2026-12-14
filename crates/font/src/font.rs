@@ -1,7 +1,7 @@
 //! Font shaping and coverage masks without FreeType.
 
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ab_glyph::{Font, FontVec, Glyph, GlyphId, Outline, OutlinedGlyph, PxScale, ScaleFont, VariableFont, point};
 use blanket_core::{Image, PixelMode};
@@ -101,6 +101,23 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+fn outline_cache() -> ByteLru<GlyphId, Arc<Option<Outline>>> {
+    ByteLru::new(NonZeroUsize::new(2048).unwrap(), 4 * 1024 * 1024)
+}
+
+fn shape_cache() -> ByteLru<ShapeKey, Arc<Vec<ShapedGlyph>>> {
+    ByteLru::new(NonZeroUsize::new(256).unwrap(), 2 * 1024 * 1024)
+}
+
+fn lock_cache<T>(cache: &Mutex<T>, empty: fn() -> T) -> MutexGuard<'_, T> {
+    cache.lock().unwrap_or_else(|error| {
+        let mut guard = error.into_inner();
+        *guard = empty();
+        cache.clear_poison();
+        guard
+    })
+}
+
 #[pyclass(module = "blanket._blanket", frozen)]
 pub struct NativeFont {
     font: FontVec,
@@ -138,14 +155,7 @@ impl NativeFont {
         if rustybuzz::Face::from_slice(font.font_data(), index).is_none() {
             return Err(PyOSError::new_err("invalid font face"));
         }
-        Ok(Self {
-            font,
-            index,
-            variations,
-            fallbacks,
-            outlines: Mutex::new(ByteLru::new(NonZeroUsize::new(2048).unwrap(), 4 * 1024 * 1024)),
-            shapes: Mutex::new(ByteLru::new(NonZeroUsize::new(256).unwrap(), 2 * 1024 * 1024)),
-        })
+        Ok(Self { font, index, variations, fallbacks, outlines: Mutex::new(outline_cache()), shapes: Mutex::new(shape_cache()) })
     }
 
     fn metrics(&self, size: f32) -> PyResult<(f32, f32)> {
@@ -391,19 +401,19 @@ impl NativeFont {
     }
 
     fn outline(&self, id: GlyphId) -> Arc<Option<Outline>> {
-        let cached = self.outlines.lock().unwrap_or_else(|error| error.into_inner()).get(&id).cloned();
+        let cached = lock_cache(&self.outlines, outline_cache).get(&id).cloned();
         if let Some(outline) = cached {
             return outline;
         }
         let outline = Arc::new(self.font.outline(id));
         let bytes = size_of::<Option<Outline>>()
             + outline.as_ref().as_ref().map_or(0, |outline| outline.curves.capacity() * size_of::<ab_glyph::OutlineCurve>());
-        self.outlines.lock().unwrap_or_else(|error| error.into_inner()).insert(id, Arc::clone(&outline), bytes);
+        lock_cache(&self.outlines, outline_cache).insert(id, Arc::clone(&outline), bytes);
         outline
     }
 
     fn shape(&self, key: ShapeKey, features: &[Feature], language: Option<rustybuzz::Language>) -> Arc<Vec<ShapedGlyph>> {
-        let cached = self.shapes.lock().unwrap_or_else(|error| error.into_inner()).get(&key).cloned();
+        let cached = lock_cache(&self.shapes, shape_cache).get(&key).cloned();
         if let Some(shape) = cached {
             return shape;
         }
@@ -498,7 +508,7 @@ impl NativeFont {
             + size_of::<Vec<ShapedGlyph>>()
             + glyphs.capacity() * size_of::<ShapedGlyph>();
         let glyphs = Arc::new(glyphs);
-        self.shapes.lock().unwrap_or_else(|error| error.into_inner()).insert(key, Arc::clone(&glyphs), bytes);
+        lock_cache(&self.shapes, shape_cache).insert(key, Arc::clone(&glyphs), bytes);
         glyphs
     }
 
@@ -663,6 +673,21 @@ fn stroke_mask(data: &[u8], width: usize, stroke: usize, output: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_cache_is_replaced_before_reuse() {
+        let cache = Mutex::new(outline_cache());
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let mut guard = cache.lock().unwrap();
+                guard.insert(GlyphId(1), Arc::new(None), 1);
+                panic!("interrupted cache update");
+            });
+            assert!(worker.join().is_err());
+        });
+        assert!(lock_cache(&cache, outline_cache).get(&GlyphId(1)).is_none());
+        assert!(!cache.is_poisoned());
+    }
 
     #[test]
     fn splits_scripts_at_utf8_boundaries_and_keeps_marks() {
