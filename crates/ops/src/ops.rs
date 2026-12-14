@@ -486,7 +486,7 @@ fn ops_lut(py: Python<'_>, image: &Image, lut: Vec<u8>) -> PyResult<Image> {
                     }
                 });
             });
-            // Every reserved byte was initialized by its disjoint partition.
+            // SAFETY: Each disjoint partition initialized every reserved byte in its span.
             unsafe { pixels.set_len(len) };
             return output(image, (image.width(), image.height()), pixels);
         }

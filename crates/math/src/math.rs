@@ -441,7 +441,7 @@ fn math_apply(
             }
             dispatch!(Abs, Neg, Invert, Add, Sub, Mul, Div, Mod, Pow, And, Or, Xor, Lshift, Rshift, Eq, Ne, Lt, Le, Gt, Ge, Min, Max);
         });
-        // Every output pixel was initialized by its disjoint partition.
+        // SAFETY: Each disjoint partition initialized every output pixel in its span.
         unsafe { output.set_len(len / 4) };
         Image::from_integer_bytes(width as u32, height as u32, PixelMode::I, output.into_flattened())
     }
