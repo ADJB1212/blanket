@@ -180,7 +180,7 @@ fn render(
                     } else {
                         values[0]
                     };
-                    let factor = luminance.powf(gamma - 1.0);
+                    let factor = if luminance == 0.0 { 0.0 } else { luminance.powf(gamma - 1.0) };
                     for value in &mut values[..colors] {
                         *value = (*value * factor * peak / reference_white).min(1e30);
                     }
@@ -227,6 +227,20 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hlg_black_stays_black_below_unit_gamma() {
+        Python::initialize();
+        Python::attach(|py| {
+            let black = Image::from_pixels(1, 1, PixelMode::Rgb, vec![0; 3], None).unwrap();
+            for peak in [100.0, 300.0, 1000.0] {
+                let mapped = hdr_tone_map(py, &black, "reinhard", "hlg", "srgb", 0.0, 100.0, peak, 8).unwrap();
+                assert_eq!(mapped.raw_data().unwrap(), [0; 3]);
+                let linear = hdr_linear(py, &black, "hlg", "srgb", 100.0, peak).unwrap();
+                assert_eq!(linear.raw_data().unwrap(), [0; 12]);
+            }
+        });
+    }
 
     #[test]
     fn reduced_depth_tables_match_direct_transfer() {
