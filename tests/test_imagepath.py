@@ -8,6 +8,7 @@ from helpers import assert_raises
 from PIL import ImagePath as PillowPath
 
 from blanket import Image, ImageDraw, ImagePath
+from blanket._blanket import _Path
 
 
 @pytest.mark.parametrize("coordinates", [[], 3, [1, 2, 3.5, -4], [(1, 2), (3.5, -4)], [[1, 2], [3.5, -4]], [(1, 2), 3.5, -4], array("f", [1, 2, 3.5, -4]), struct.pack("=ffff", 1, 2, 3.5, -4)])
@@ -27,6 +28,21 @@ def test_path_construction_and_sequences(coordinates: object) -> None:
     if copy:
         copy[0] = (99, 99)
         assert actual[0] != copy[0]
+
+
+def test_native_path_checks_callback_mutation_and_slice_bounds() -> None:
+    path = _Path([(1, 1), (1, 1)])
+
+    def compact(x: float, y: float) -> tuple[float, float]:
+        path.compact(1)
+        return x, y
+
+    with pytest.raises(ValueError, match="compacted"):
+        path.map(compact)
+    with pytest.raises(IndexError):
+        path.slice(0, 2)
+    with pytest.raises(IndexError):
+        path.slice(1, 0)
 
 
 def test_oversized_coordinate_sequence() -> None:

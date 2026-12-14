@@ -103,11 +103,12 @@ impl Path {
         Self { points: self.points.clone(), objects: None }
     }
 
-    fn slice(&self, py: Python<'_>, start: usize, stop: usize) -> Self {
-        Self {
-            points: self.points[start..stop].to_vec(),
+    fn slice(&self, py: Python<'_>, start: usize, stop: usize) -> PyResult<Self> {
+        let points = self.points.get(start..stop).ok_or_else(|| PyIndexError::new_err("invalid path slice"))?;
+        Ok(Self {
+            points: blanket_core::buffers::copy(points)?,
             objects: self.objects.as_ref().map(|objects| objects.bind(py).get_slice(start, stop).unbind()),
-        }
+        })
     }
 
     fn __len__(&self) -> usize {
@@ -177,16 +178,21 @@ impl Path {
     }
 
     fn map(slf: Py<Self>, py: Python<'_>, function: &Bound<'_, PyAny>) -> PyResult<()> {
-        let length = slf.borrow(py).points.len();
+        let length = slf.try_borrow(py)?.points.len();
+        let compacted = || PyValueError::new_err("Path compacted during mapping");
         for index in 0..length {
-            let point = slf.borrow(py).points[index];
+            let point = *slf.try_borrow(py)?.points.get(index).ok_or_else(compacted)?;
             let result = function.call1(point)?;
             let pair = result.cast::<PyTuple>().map_err(|_| PyTypeError::new_err("coordinate must be a tuple"))?;
             if pair.len() != 2 {
                 return Err(PyValueError::new_err("coordinate list must contain exactly 2 coordinates"));
             }
             let point = (coordinate(&pair.get_item(0)?)?, coordinate(&pair.get_item(1)?)?);
-            slf.borrow_mut(py).set(py, index, point)?;
+            let mut path = slf.try_borrow_mut(py)?;
+            if path.points.len() != length {
+                return Err(compacted());
+            }
+            path.set(py, index, point)?;
         }
         Ok(())
     }
