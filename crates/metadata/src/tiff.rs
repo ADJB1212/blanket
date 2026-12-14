@@ -162,6 +162,75 @@ impl<'a> Tiff<'a> {
         if self.little { value.to_le_bytes() } else { value.to_be_bytes() }
     }
 
+    fn offsets(&self, pos: usize) -> PyResult<Vec<usize>> {
+        let width = match self.short(pos + 2)? {
+            3 => 2,
+            4 | 13 => 4,
+            _ => return Err(invalid("invalid TIFF offset type")),
+        };
+        let data = self.value(pos)?;
+        let start = if data.len() <= 4 { pos + 8 } else { self.long(pos + 8)? as usize };
+        (start..start + data.len())
+            .step_by(width)
+            .map(|i| if width == 2 { self.short(i).map(usize::from) } else { self.long(i).map(|v| v as usize) })
+            .collect()
+    }
+
+    // Keep live payloads at their original offsets so opaque MakerNotes stay valid.
+    // The caller appends a new root. Unreachable directories and values are discarded.
+    pub(super) fn without_gps(&self) -> PyResult<Vec<u8>> {
+        let mut output = vec![0; self.data.len()];
+        let mut end = 8;
+        let mut budget = self.data.len().saturating_mul(4);
+        let mut keep = |start: usize, len: usize| -> PyResult<()> {
+            budget = budget.checked_sub(len).ok_or_else(|| invalid("excessive overlapping TIFF data"))?;
+            let bytes = slice(self.data, start, len)?;
+            output[start..start + len].copy_from_slice(bytes);
+            end = end.max(start + len);
+            Ok(())
+        };
+        keep(0, 8)?;
+        let mut pending = vec![self.root];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(offset) = pending.pop() {
+            if offset == 0 || !seen.insert(offset) {
+                continue;
+            }
+            let (positions, next) = self.directory(offset)?;
+            if offset != self.root {
+                keep(offset, positions.len() * 12 + 6)?;
+            }
+            pending.push(next as usize);
+            for pos in positions {
+                let tag = self.short(pos)?;
+                if tag == 34853 && offset == self.root {
+                    continue;
+                }
+                let len = self.value(pos)?.len();
+                if len > 4 {
+                    keep(self.long(pos + 8)? as usize, len)?;
+                }
+                if matches!(tag, 330 | 34665 | 40965) || self.short(pos + 2)? == 13 {
+                    pending.extend(self.offsets(pos)?);
+                }
+            }
+            // Strip, tile and JPEG thumbnail payloads are referenced indirectly.
+            for (starts, lengths) in [(273, 279), (324, 325), (513, 514)] {
+                let Some(pos) = self.find(offset, starts)? else { continue };
+                let sizes = self.find(offset, lengths)?.ok_or_else(|| invalid("missing TIFF image byte counts"))?;
+                let (starts, lengths) = (self.offsets(pos)?, self.offsets(sizes)?);
+                if starts.len() != lengths.len() {
+                    return Err(invalid("mismatched TIFF image byte counts"));
+                }
+                for (start, len) in starts.into_iter().zip(lengths) {
+                    keep(start, len)?;
+                }
+            }
+        }
+        output.truncate(end);
+        Ok(output)
+    }
+
     pub(super) fn append_directory(&self, output: &mut Vec<u8>, offset: usize, changes: &[(u16, Option<Field>)]) -> PyResult<u32> {
         let (positions, next) = self.directory(offset)?;
         let mut entries = Vec::new();

@@ -78,7 +78,7 @@ fn ascii(tag: u16, value: String) -> (u16, Option<Field>) {
 
 fn update(raw: &[u8], pointer: u16, changes: Option<Vec<(u16, Option<Field>)>>) -> PyResult<Vec<u8>> {
     let tiff = Tiff::new(raw)?;
-    let mut output = tiff.data.to_vec();
+    let mut output = if pointer == 34853 && changes.is_none() { tiff.without_gps()? } else { tiff.data.to_vec() };
     let value = if let Some(changes) = changes {
         let offset = tiff.append_directory(&mut output, tiff.nested(pointer)?, &changes)?;
         Some(Field { tag: pointer, kind: 4, count: 1, bytes: tiff.put_long(offset).to_vec() })
@@ -280,6 +280,26 @@ mod tests {
                 assert_eq!(actual.2, value.2);
                 let cleared = set_gps(&raw, None).unwrap();
                 assert_eq!(gps(&Tiff::new(&cleared).unwrap()).unwrap(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_gps_discards_previous_coordinates_and_preserves_capture_time() {
+        for little in [true, false] {
+            let first = set_gps(&empty(little), Some((37.125, -122.25, Some(10.0)))).unwrap();
+            let stamp = (2024, 2, 29, 1, 2, 3, 123456, Some(60));
+            let dated = set_capture_time(&first, Some(stamp)).unwrap();
+            let last = set_gps(&dated, Some((48.25, 12.125, None))).unwrap();
+            let cleared = set_gps(&last, None).unwrap();
+            assert_eq!(capture_time(&cleared).unwrap(), Some(stamp));
+            for raw in [&first, &last] {
+                let tiff = Tiff::new(raw).unwrap();
+                for tag in [2, 4] {
+                    let pos = tiff.find(tiff.nested(34853).unwrap(), tag).unwrap().unwrap();
+                    let bytes = tiff.value(pos).unwrap();
+                    assert!(!cleared.windows(bytes.len()).any(|window| window == bytes));
+                }
             }
         }
     }
