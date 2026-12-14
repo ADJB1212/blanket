@@ -8,6 +8,8 @@ use blanket_kernels::pixels::{Bytes, load, load_sample_bytes, load_u16, store, s
 pub use blanket_kernels::pixels::{bilevel_to_l_into, extract_channel, extract_sample_channel, extract_two_channel, samples_in_range};
 use blanket_modes::PixelMode;
 
+/// # Panics
+/// Panics unless the depth is 10, 12, or 16 bits and the source covers the output.
 pub fn samples_to_be16(source: &[u8], output: &mut [u8], depth: u8) {
     fn convert<const DEPTH: u16>(source: &[u8], output: &mut [u8]) {
         blanket_kernels::parallel::chunks_mut_above(output, 128 * 1024, 4 * 1024 * 1024, |chunk, dst| {
@@ -38,11 +40,14 @@ pub fn samples_to_be16(source: &[u8], output: &mut [u8], depth: u8) {
         10 => convert::<10>(source, output),
         12 => convert::<12>(source, output),
         16 => convert::<16>(source, output),
-        _ => unreachable!("wide codecs require 10-, 12-, or 16-bit samples"),
+        _ => panic!("expected 10-, 12-, or 16-bit samples"),
     }
 }
 
+/// # Panics
+/// Panics unless the depth is 10, 12, or 16 bits.
 pub fn samples_from_be16(samples: &mut [u8], depth: u8) {
+    assert!(matches!(depth, 10 | 12 | 16), "expected 10-, 12-, or 16-bit samples");
     blanket_kernels::parallel::chunks_mut_above(samples, 128 * 1024, 4 * 1024 * 1024, |_, bytes| {
         let (groups, tail) = bytes.as_chunks_mut::<32>();
         for group in groups {
@@ -55,10 +60,12 @@ pub fn samples_from_be16(samples: &mut [u8], depth: u8) {
     });
 }
 
+/// # Panics
+/// Panics unless both depths are 8, 10, 12, or 16 bits.
 pub fn rescale_samples(source: &[u8], source_depth: u8, target_depth: u8) -> Vec<u8> {
     fn convert<const SOURCE_MAX: u32>(source: &[u8], target_depth: u8) -> Vec<u8> {
         let source_bytes = if SOURCE_MAX == u32::from(u8::MAX) { 1 } else { 2 };
-        let target_bytes = if target_depth == 8 { 1 } else { 2 };
+        let target_bytes = crate::sample_bytes(target_depth);
         let target_max = (1_u32 << target_depth) - 1;
         let mut output = vec![0; source.len() / source_bytes * target_bytes];
         chunks_mut(&mut output, CHUNK_PIXELS * target_bytes, |chunk, dst| {
@@ -72,10 +79,12 @@ pub fn rescale_samples(source: &[u8], source_depth: u8, target_depth: u8) -> Vec
         10 => convert::<1023>(source, target_depth),
         12 => convert::<4095>(source, target_depth),
         16 => convert::<65535>(source, target_depth),
-        _ => unreachable!("validated sample depth"),
+        _ => panic!("expected 8-, 10-, 12-, or 16-bit samples"),
     }
 }
 
+/// # Panics
+/// Panics for unsupported channel pairs or depths outside 8, 10, 12, and 16 bits.
 pub fn convert_samples(source: &[u8], from: PixelMode, to: PixelMode, source_depth: u8, target_depth: u8) -> Vec<u8> {
     fn depths<const S: usize, const D: usize>(source: &[u8], source_depth: u8, target_depth: u8) -> Vec<u8> {
         match source_depth {
@@ -83,9 +92,10 @@ pub fn convert_samples(source: &[u8], from: PixelMode, to: PixelMode, source_dep
             10 => convert_samples_inner::<S, D, 1023>(source, target_depth),
             12 => convert_samples_inner::<S, D, 4095>(source, target_depth),
             16 => convert_samples_inner::<S, D, 65535>(source, target_depth),
-            _ => unreachable!("validated sample depth"),
+            _ => panic!("expected 8-, 10-, 12-, or 16-bit samples"),
         }
     }
+    assert!(matches!(target_depth, 8 | 10 | 12 | 16));
     let target_depth = if to == PixelMode::One { 1 } else { target_depth };
     match (from.channels(), to.channels()) {
         (1, 1) => depths::<1, 1>(source, source_depth, target_depth),
@@ -98,7 +108,7 @@ pub fn convert_samples(source: &[u8], from: PixelMode, to: PixelMode, source_dep
         (4, 1) => depths::<4, 1>(source, source_depth, target_depth),
         (4, 2) => depths::<4, 2>(source, source_depth, target_depth),
         (4, 3) => depths::<4, 3>(source, source_depth, target_depth),
-        _ => unreachable!("validated sample conversion modes"),
+        _ => panic!("unsupported sample conversion from {from:?} to {to:?}"),
     }
 }
 
@@ -919,6 +929,9 @@ pub fn pillow_luma(r: u8, g: u8, b: u8) -> u8 {
 
 /// Fixed divisors let LLVM vectorize exact wide-sample normalization. Preserve
 /// the existing rounded full-range mapping, including 16-bit identity input.
+///
+/// # Panics
+/// Panics unless the depth is 10, 12, or 16 bits.
 pub fn normalize_u16(source: &[u8], depth: u8) -> Vec<u16> {
     use blanket_kernels::parallel::should_parallel;
     use rayon::prelude::*;
@@ -945,7 +958,7 @@ pub fn normalize_u16(source: &[u8], depth: u8) -> Vec<u16> {
         10 => convert::<1023>(source),
         12 => convert::<4095>(source),
         16 => convert::<65535>(source),
-        _ => unreachable!("validated wide depth"),
+        _ => panic!("expected 10-, 12-, or 16-bit samples"),
     }
 }
 
@@ -1154,6 +1167,12 @@ mod tests {
             assert_eq!(pixel, &[gray[0], gray[1], gray[0], gray[1], gray[0], gray[1], 255, 255]);
         }
         assert_eq!(convert_samples(&rgba, PixelMode::Rgba, PixelMode::L, 16, 16), source);
+    }
+
+    #[test]
+    #[should_panic(expected = "expected 10-")]
+    fn rejects_invalid_png_depth_even_for_empty_input() {
+        samples_from_be16(&mut [], 17);
     }
 
     #[test]

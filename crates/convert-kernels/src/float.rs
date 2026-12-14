@@ -62,17 +62,20 @@ pub fn alpha(values: &mut [f32], operation: AlphaOperation) {
     }
 }
 
+/// # Panics
+/// Panics unless the output depth is 8, 10, 12, or 16 bits.
 pub fn quantize(source: &[f32], depth: u8) -> Vec<u8> {
-    assert!(matches!(depth, 8 | 10 | 12 | 16));
-    let stride = if depth == 8 { 1 } else { 2 };
+    let stride = crate::sample_bytes(depth);
     let mut output = vec![0; source.len() * stride];
     quantize_into(source, &mut output, depth);
     output
 }
 
+/// # Panics
+/// Panics for depths outside 8, 10, 12, or 16 bits or an incorrectly sized output.
 pub fn quantize_into(source: &[f32], output: &mut [u8], depth: u8) {
+    let stride = crate::sample_bytes(depth);
     let maximum = ((1_u32 << depth) - 1) as f32;
-    let stride = if depth == 8 { 1 } else { 2 };
     assert_eq!(source.len() * stride, output.len());
     let end = source.len() / 16 * 16;
     for i in (0..end).step_by(16) {
@@ -94,14 +97,19 @@ pub fn quantize_into(source: &[f32], output: &mut [u8], depth: u8) {
     }
 }
 
+/// # Panics
+/// Panics if the depth does not match the representation (32-bit float or
+/// 8-, 10-, 12-, or 16-bit unsigned samples) or the input is too short.
 pub fn decode_values(data: &[u8], floating: bool, depth: u8, result: &mut [f32]) {
     if floating {
+        assert_eq!(depth, 32);
+        assert!(data.len() / 4 >= result.len());
         for (dst, src) in result.iter_mut().zip(data.as_chunks::<4>().0) {
             *dst = f32::from_le_bytes(*src);
         }
     } else {
+        let bytes = crate::sample_bytes(depth);
         let maximum = ((1_u32 << depth) - 1) as f32;
-        let bytes = if depth == 8 { 1 } else { 2 };
         let end = result.len() / 16 * 16;
         for i in (0..end).step_by(16) {
             let samples: Simd<f32, 16> = if bytes == 1 {
@@ -160,6 +168,12 @@ pub fn transfer_colors(values: &mut [f32], channels: usize, decode: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "expected 8-")]
+    fn quantize_into_rejects_invalid_depth_before_shifting() {
+        quantize_into(&[], &mut [], 32);
+    }
 
     #[test]
     fn linear_transfer_preserves_alpha_and_signed_zero() {
