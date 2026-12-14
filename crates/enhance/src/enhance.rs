@@ -568,7 +568,7 @@ mod tests {
             for offset in 0..16 {
                 let first: Vec<u8> = (0..count + offset).map(|i| (i * 37) as u8).collect();
                 let second: Vec<u8> = (0..count + offset).map(|i| (i * 53 + 17) as u8).collect();
-                for factor in [0.35_f32, -1.5, 2.5, f32::MAX, f32::NAN, f32::INFINITY] {
+                for factor in [0.35_f32, 0.54, -1.5, 2.5, f32::MAX, f32::NAN, f32::INFINITY] {
                     let mut storage = vec![std::mem::MaybeUninit::new(93); offset + count + 16];
                     blend_bytes_uninit(&first[offset..], &second[offset..], &mut storage[offset..offset + count], factor);
                     // Guards are initialized above; the kernel writes the image bytes.
@@ -577,7 +577,7 @@ mod tests {
                         let a = f32::from(first[offset + i]);
                         let b = f32::from(second[offset + i]);
                         #[cfg(target_arch = "aarch64")]
-                        let expected = if i < count / 16 * 16 { factor.mul_add(b - a, a) } else { a + factor * (b - a) };
+                        let expected = factor.mul_add(b - a, a);
                         #[cfg(not(target_arch = "aarch64"))]
                         let expected = a + factor * (b - a);
                         assert_eq!(output[offset + i], expected as u8);
