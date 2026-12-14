@@ -17,7 +17,13 @@ fn crop_size(source: (u32, u32), size: (u32, u32)) -> PyResult<(f64, f64)> {
     }
     let (width, height) = (f64::from(source.0), f64::from(source.1));
     let ratio = f64::from(size.0) / f64::from(size.1);
-    Ok(if width / height > ratio { (height * ratio, height) } else { (width, width / ratio) })
+    let lhs = u64::from(source.0) * u64::from(size.1);
+    let rhs = u64::from(source.1) * u64::from(size.0);
+    Ok(match lhs.cmp(&rhs) {
+        std::cmp::Ordering::Equal => (width, height),
+        std::cmp::Ordering::Greater => ((height * ratio).min(width), height),
+        std::cmp::Ordering::Less => (width, (width / ratio).min(height)),
+    })
 }
 
 #[pyfunction]
@@ -144,6 +150,14 @@ fn axis_position(scores: &[f64], fraction: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equivalent_ratios_skip_thumbnail_even_with_inexact_division() {
+        for size in [(1, 49), (2, 98)] {
+            assert_eq!(ops_smart_crop_size((1, 49), size).unwrap(), None);
+            assert_eq!(crop_size((1, 49), size).unwrap(), (1.0, 49.0));
+        }
+    }
 
     #[test]
     fn flat_and_transparent_images_are_centered() {
