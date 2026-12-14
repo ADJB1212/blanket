@@ -529,7 +529,7 @@ fn image_putalpha_constant(py: Python<'_>, image: &mut Image, alpha: u16) -> PyR
         return Err(PyValueError::new_err("high-depth putalpha requires RGB or RGBA"));
     }
     image.raw_data()?;
-    let bytes = alpha.to_le_bytes();
+    let bytes = alpha.min(blanket_core::samples::maximum(image)).to_le_bytes();
     let sample_bytes = if image.bit_depth() == 8 { 1 } else { 2 };
     let alpha = &bytes[..sample_bytes];
     if matches!(image.pixel_mode(), PixelMode::La | PixelMode::Pa | PixelMode::Rgba) {
@@ -683,6 +683,24 @@ fn image_putalpha(py: Python<'_>, image: &mut Image, alpha: &Image) -> PyResult<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn constant_alpha_saturates_before_writing() {
+        use super::*;
+
+        Python::initialize();
+        Python::attach(|py| {
+            for depth in [8, 10, 12, 16] {
+                let bytes = if depth == 8 { 1 } else { 2 };
+                for mode in [PixelMode::Rgb, PixelMode::Rgba] {
+                    let mut image = Image::from_raw_bytes(1, 1, mode, vec![0; mode.channels() * bytes], depth).unwrap();
+                    let maximum = blanket_core::samples::maximum(&image);
+                    image_putalpha_constant(py, &mut image, maximum.saturating_add(1)).unwrap();
+                    assert_eq!(&image.raw_data().unwrap()[3 * bytes..], &maximum.to_le_bytes()[..bytes]);
+                }
+            }
+        });
+    }
+
     #[test]
     fn float_paste_matches_scalar_with_guards() {
         let values = [-0.0_f32, 0.0, -2.0, 0.5, f32::MAX, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
