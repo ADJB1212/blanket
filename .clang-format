@@ -1,4 +1,3 @@
-Language: Cpp
 BasedOnStyle: LLVM
 IndentWidth: 4
 ColumnLimit: 150
@@ -9,4 +8,5 @@ BinPackParameters: "BinPack"
 BinPackArguments: false
 AllowShortFunctionsOnASingleLine: Empty
 MaxEmptyLinesToKeep: 1
+BreakBeforeBraces: Attach
 Standard: Latest
