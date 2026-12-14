@@ -67,21 +67,12 @@ bash scripts/collect_release_licenses.sh "$source_dir" "$prefix/share/blanket-li
 
 case "$name" in
 x265)
-	for depth in 12 10; do
-		main12=OFF
-		if [[ $depth == 12 ]]; then main12=ON; fi
-		cmake -S "$source_dir/source" -B "$source_dir/build-$depth" -G Ninja \
-			-DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-			-DHIGH_BIT_DEPTH=ON -DENABLE_HDR10_PLUS=ON -DMAIN12="$main12" \
-			-DEXPORT_C_API=OFF -DENABLE_SHARED=OFF -DBUILD_SHARED_LIBS=OFF -DENABLE_CLI=OFF
-		cmake --build "$source_dir/build-$depth" --parallel
-	done
+	x265_archiver=llvm-ar
 	cmake -S "$source_dir/source" -B "$source_dir/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
 		-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIB_INSTALL_DIR=lib \
 		-DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
-		-DHIGH_BIT_DEPTH=OFF -DLINKED_10BIT=ON -DLINKED_12BIT=ON \
-		-DEXTRA_LIB="$source_dir/build-10/libx265.a;$source_dir/build-12/libx265.a"
+		-DENABLE_MULTILIB=ON -DMULTILIB_ARCHIVER="$x265_archiver" -DENABLE_HDR10_PLUS=ON -DENABLE_LIBNUMA=OFF
 	;;
 dav1d)
 	meson setup "$source_dir/build" "$source_dir" \
@@ -155,13 +146,6 @@ if [[ $name == dav1d ]]; then
 else
 	cmake --build "$source_dir/build" --parallel
 	cmake --install "$source_dir/build"
-fi
-
-if [[ $name == x265 ]]; then
-	# CMake links the extra depths into shared builds but does not merge static archives.
-	llvm-ar qcLs "$source_dir/libx265.a" "$source_dir/build/libx265.a" \
-		"$source_dir/build-10/libx265.a" "$source_dir/build-12/libx265.a"
-	mv "$source_dir/libx265.a" "$prefix/lib/libx265.a"
 fi
 
 if [[ $name == aom || $name == x265 ]]; then
