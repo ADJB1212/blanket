@@ -677,10 +677,10 @@ mod tests {
     #[test]
     fn poisoned_cache_is_replaced_before_reuse() {
         let cache = Mutex::new(outline_cache());
+        cache.lock().unwrap().insert(GlyphId(1), Arc::new(None), 1);
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
-                let mut guard = cache.lock().unwrap();
-                guard.insert(GlyphId(1), Arc::new(None), 1);
+                let _guard = cache.lock().unwrap();
                 panic!("interrupted cache update");
             });
             assert!(worker.join().is_err());
