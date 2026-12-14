@@ -10,7 +10,7 @@ from math import ceil, floor, isfinite
 from typing import TYPE_CHECKING, cast
 
 from . import ImageFont
-from ._blanket import draw_text_positions
+from ._blanket import _line_breaks, _paragraph_rtl, draw_text_positions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from .ImageDraw import Color
 
 __all__ = ["Text"]
+
+type _Line = tuple[str, str | None, bool]  # content, base direction, paragraph end
 
 
 class Text[T: (str, bytes)]:
@@ -54,6 +56,7 @@ class Text[T: (str, bytes)]:
         self.embedded_color = False
         self.stroke_width: float = 0
         self.stroke_fill: Color = None
+        self._wrapped: tuple[T, int, list[_Line]] | None = None
 
     def embed_color(self) -> None:
         """
@@ -133,7 +136,8 @@ class Text[T: (str, bytes)]:
                 horizontal layout and `"lt"` for vertical layout.
             align: Alignment of horizontal lines within the widest line.
                 Use `"left"`, `"center"`, `"right"`, or `"justify"`.
-                Justification leaves the last line at its natural width.
+                After wrapping, justification expands spaces to the requested
+                width and leaves the last line of each paragraph unchanged.
             embedded_color: Include embedded color glyphs in the bounds.
 
         Returns:
@@ -154,8 +158,8 @@ class Text[T: (str, bytes)]:
 
         """
         boxes = []
-        for (x, y), line, line_anchor in self._layout(xy, anchor, align, embedded_color=embedded_color):
-            left, top, right, bottom = self._bbox(line, self.font, line_anchor, embedded_color=embedded_color)
+        for (x, y), line, line_anchor, style in self._layout(xy, anchor, align, embedded_color=embedded_color):
+            left, top, right, bottom = style._bbox(line, style.font, line_anchor, embedded_color=embedded_color)
             boxes.append((x + left, y + top, x + right, y + bottom))
         return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)
 
@@ -176,47 +180,69 @@ class Text[T: (str, bytes)]:
             raise ValueError("spacing must be finite")
         return font.getbbox("A", "RGBA" if embedded_color else self._fontmode, None, self.features, self.language, self.stroke_width)[3]
 
-    def _layout(self, xy: tuple[float, float], anchor: str | None, align: str, *, embedded_color: bool = False) -> list[tuple[tuple[float, float], str | bytes, str]]:
+    def _layout(self, xy: tuple[float, float], anchor: str | None, align: str, *, embedded_color: bool = False) -> list[tuple[tuple[float, float], str, str, Text[T]]]:
         vertical = self.direction == "ttb"
         if anchor is None:
             anchor = "lt" if vertical else "la"
         if len(anchor) != 2:
             raise ValueError("anchor must be a 2 character string")
-        lines = self.text.split("\n") if isinstance(self.text, str) else self.text.split(b"\n")
-        if len(lines) == 1:
-            return [(xy, lines[0], anchor)]
+        source = self.text if isinstance(self.text, str) else self.text.decode()
+        wrapped = self._wrapped if self._wrapped and self._wrapped[0] == self.text else None
+        if wrapped:
+            lines = wrapped[2]
+        else:
+            content = source.split("\n")
+            lines = [(s, self.direction, i == len(content) - 1) for i, s in enumerate(content)]
+        if not lines:
+            return [(xy, "", anchor, self)]
+        if len(lines) == 1 and lines[0][2]:
+            return [(xy, lines[0][0], anchor, self)]
 
         height = self._line_height(self.font, embedded_color=embedded_color)
         if vertical:
             step = height + self.stroke_width + self.spacing
-            return [((xy[0] + i * step, xy[1]), line, anchor) for i, line in enumerate(lines)]
+            return [((xy[0] + i * step, xy[1]), line, anchor, self) for i, (line, _, _) in enumerate(lines)]
         if anchor[1] in "tb":
             raise ValueError("anchor not supported for multiline text")
         if align not in ("left", "center", "right", "justify"):
             raise ValueError("align must be left, center, right, or justify")
-        widths = [self._length(line) for line in lines]
-        positions = draw_text_positions(xy, widths, height, self.stroke_width, self.spacing, anchor, "left" if align == "justify" else align)
-        if align != "justify":
-            return [(position, line, anchor) for position, line in zip(positions, lines, strict=True)]
-
-        max_width = max(widths)
+        styles = []
+        widths = []
+        for line, direction, _ in lines:
+            style = copy(self)
+            style.direction = self.direction or direction
+            styles.append(style)
+            widths.append(style._length(line))
+        target = wrapped[1] - 2 * ceil(self.stroke_width) if wrapped else max(widths)
+        justified = [align == "justify" and not final and " " in line and width < target for (line, _, final), width in zip(lines, widths, strict=True)]
+        advances = [target if stretch else width for stretch, width in zip(justified, widths, strict=True)]
+        positions = draw_text_positions(xy, advances, height, self.stroke_width, self.spacing, anchor, "left" if align == "justify" else align)
         parts = []
-        for i, ((x, y), line, width) in enumerate(zip(positions, lines, widths, strict=True)):
-            words = line.split(" ") if isinstance(line, str) else line.split(b" ")
-            if i == len(lines) - 1 or width == max_width or len(words) == 1:
-                parts.append(((x, y), line, anchor))
+        for i, ((x, y), (line, _, _), style) in enumerate(zip(positions, lines, styles, strict=True)):
+            if not justified[i]:
+                parts.append(((x, y), line, anchor, style))
                 continue
-            x -= {"l": 0, "m": width / 2, "r": width}[anchor[0]]
-            advances = [self._length(word) for word in words]
-            gap = (max_width - sum(advances)) / (len(words) - 1)
-            for word, advance in zip(words, advances, strict=True):
-                parts.append(((x, y), word, "l" + anchor[1]))
+            x -= {"l": 0, "m": target / 2, "r": target}[anchor[0]]
+            if isinstance(style.font, ImageFont.TrueTypeFont):
+                font = copy(style.font)
+                font._justify_width = target
+                if wrapped:
+                    left, _, right, _ = style._bbox(line, font, embedded_color=embedded_color)
+                    font._justify_width -= max(0, right - left - wrapped[1])
+                style.font = font
+                parts.append(((x, y), line, "l" + anchor[1], style))
+                continue
+            words = line.split(" ")
+            lengths = [style._length(word) for word in words]
+            gap = (target - sum(lengths)) / (len(words) - 1)
+            for word, advance in zip(words, lengths, strict=True):
+                parts.append(((x, y), word, "l" + anchor[1], style))
                 x += advance + gap
         return parts
 
     def wrap(self, width: int, height: int | None = None, scaling: str | tuple[str, int] | None = None) -> Text[T] | None:
         """
-        Reflow left-to-right text at word boundaries.
+        Reflow horizontal paragraphs at Unicode line breaks.
 
         Replace the stored text with the lines that fit. Successful scaling
         also updates the stored font.
@@ -247,8 +273,10 @@ class Text[T: (str, bytes)]:
             ```
 
         """
-        if self.direction not in (None, "ltr"):
-            raise ValueError("Only ltr direction supported")
+        if self.direction not in (None, "ltr", "rtl"):
+            raise ValueError("wrapping requires horizontal text")
+        if not isfinite(width) or width <= 0:
+            raise ValueError("width must be finite and positive")
         if scaling is None:
             lines, consumed = self._wrap(width, height, self.font, scaling=False)
         else:
@@ -259,52 +287,65 @@ class Text[T: (str, bytes)]:
         if consumed < len(self.text):
             remainder = copy(self)
             remainder.text = self.text[consumed:]
-        if isinstance(self.text, str):
-            self.text = cast("T", "\n".join(cast("list[str]", lines)))
-        else:
-            self.text = cast("T", b"\n".join(cast("list[bytes]", lines)))
+        result = "\n".join(line for line, _, _ in lines)
+        self.text = cast("T", result if isinstance(self.text, str) else result.encode())
+        self._wrapped = self.text, width, lines
         return remainder
 
-    def _wrap(self, width: int, height: int | None, font: ImageFont.ImageFont, *, scaling: bool) -> tuple[list[T], int]:
-        lines: list[T] = []
-        consumed = 0
-        line_start = 0
-        line_end = 0
+    def _wrap(self, width: int, height: int | None, font: ImageFont.ImageFont, *, scaling: bool) -> tuple[list[_Line], int]:
+        source = self.text if isinstance(self.text, str) else self.text.decode()
+        if ImageFont.MAX_STRING_LENGTH is not None and len(source) > ImageFont.MAX_STRING_LENGTH:
+            raise ValueError("text exceeds MAX_STRING_LENGTH")
+        lines: list[_Line] = []
         step = self._line_height(font) + self.stroke_width + self.spacing if height is not None else 0
+        consumed = 0
 
-        def add_line() -> bool:
-            line = self.text[line_start:line_end]
-            if height is not None and len(lines) * step + self._bbox(line, font)[3] > height:
-                return False
-            lines.append(line)
-            return True
+        def overflow() -> tuple[list[_Line], int]:
+            return lines, consumed if isinstance(self.text, str) else len(source[:consumed].encode())
 
-        pattern = r"[^\S\n]*\n|[^\S\n]*\S+"
-        source = self.text.rstrip()
-        tokens = re.finditer(pattern, source) if isinstance(source, str) else re.finditer(pattern.encode("ascii"), source)
-        for token in tokens:
-            word = token[0]
-            if word[-1:] in ("\n", b"\n"):
-                if not add_line():
-                    return lines, consumed
-                consumed = token.end()
-                line_start = consumed
-            elif self._bbox(self.text[line_start : token.end()], font)[2] > width:
-                if line_start < line_end:
-                    if not add_line():
-                        return lines, consumed
-                    consumed = line_end
-                line_start = token.end() - len(word.lstrip())
-                if self._bbox(self.text[line_start : token.end()], font)[2] > width:
+        start = 0
+        for separator in re.finditer(r"\r\n|[\r\n\v\f\x85\u2028\u2029]|\Z", source):
+            paragraph = source[start : separator.start()]
+            style = copy(self)
+            if self.direction is None and isinstance(font, ImageFont.TrueTypeFont):
+                style.direction = "rtl" if _paragraph_rtl(paragraph) else "ltr"
+            data = paragraph.encode()
+            breaks = _line_breaks(paragraph) or [0]
+            first = 0
+            left = 0
+            while first < len(breaks):
+                # Probe exponentially, then bisect the last interval.
+                best = first - 1
+                stop = len(breaks)
+                probe = first
+                while best + 1 < stop:
+                    line = data[left : breaks[probe]].decode().rstrip(" \t")
+                    box = style._bbox(line, font)
+                    if box[2] - box[0] <= width:
+                        best = probe
+                        if stop == len(breaks):
+                            probe = min(stop - 1, first + 2 * (probe - first) + 1)
+                            continue
+                    else:
+                        stop = probe
+                    probe = (best + stop) // 2
+                if best < first:
                     if scaling:
-                        return lines, consumed
+                        return overflow()
                     raise ValueError("Word does not fit within line")
-            line_end = token.end()
-        if line_start < line_end and add_line():
-            consumed = line_end
-        return lines, consumed
+                chunk = data[left : breaks[best]].decode()
+                line = chunk.rstrip(" \t")
+                if height is not None and len(lines) * step + style._bbox(line, font)[3] > height:
+                    return overflow()
+                first = best + 1
+                lines.append((line, style.direction, first == len(breaks)))
+                consumed = start + len(line)
+                start += len(chunk)
+                left = breaks[best]
+            start = consumed = separator.end()
+        return lines, len(self.text)
 
-    def _scale(self, width: int, height: int | None, scaling: str | tuple[str, int]) -> tuple[list[T], int, ImageFont.TrueTypeFont]:
+    def _scale(self, width: int, height: int | None, scaling: str | tuple[str, int]) -> tuple[list[_Line], int, ImageFont.TrueTypeFont]:
         font = self.font
         if not isinstance(font, ImageFont.TrueTypeFont):
             raise ValueError("'scaling' only supports TrueTypeFont")
@@ -315,7 +356,7 @@ class Text[T: (str, bytes)]:
             raise ValueError("scaling must be grow or shrink")
 
         lines, consumed = self._wrap(width, height, font, scaling=True)
-        if not self.text:
+        if not self.text.strip():
             return lines, consumed, font
         if direction == "shrink":
             minimum = max(1, 1 if limit is None else limit)

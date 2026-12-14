@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 from . import Image, ImageChops
 from ._blanket import (
+    ops_adaptive_threshold,
     ops_adjust_oklch,
     ops_apply_tone_table,
     ops_autocontrast,
@@ -34,6 +35,7 @@ from ._blanket import (
     ops_canvas,
     ops_color_wheels,
     ops_colorize_stops,
+    ops_connected_components,
     ops_contain_size,
     ops_cover_size,
     ops_embed_lsb,
@@ -63,22 +65,27 @@ __all__ = [
     "Alignment",
     "Homography",
     "SupportsGetMesh",
+    "adaptive_threshold",
     "adjust_oklch",
     "autocontrast",
     "bit_plane",
     "blend_oklab",
+    "closing",
     "color_transfer",
     "color_wheels",
     "colorize",
     "colorize_scientific",
+    "connected_components",
     "contain",
     "cover",
     "crop",
     "deform",
     "deskew",
+    "dilate",
     "document_corners",
     "embed_lsb",
     "equalize",
+    "erode",
     "estimate_homography",
     "exif_transpose",
     "expand",
@@ -90,6 +97,7 @@ __all__ = [
     "match_histogram",
     "match_homography",
     "mirror",
+    "opening",
     "pad",
     "phase_correlate",
     "posterize",
@@ -106,6 +114,48 @@ __all__ = [
 
 Color = str | int | tuple[int, ...]
 Border = int | tuple[int, ...]
+
+
+def erode(image: Image.Image, size: int = 3) -> Image.Image:
+    """Take the per-band minimum in an odd square with replicated edges."""
+    from . import ImageFilter
+
+    return image.filter(ImageFilter.MinFilter(index(size)))
+
+
+def dilate(image: Image.Image, size: int = 3) -> Image.Image:
+    """Take the per-band maximum in an odd square with replicated edges."""
+    from . import ImageFilter
+
+    return image.filter(ImageFilter.MaxFilter(index(size)))
+
+
+def opening(image: Image.Image, size: int = 3) -> Image.Image:
+    """Erode then dilate to remove small bright features."""
+    return dilate(erode(image, size), size)
+
+
+def closing(image: Image.Image, size: int = 3) -> Image.Image:
+    """Dilate then erode to fill small dark gaps."""
+    return erode(dilate(image, size), size)
+
+
+def connected_components(image: Image.Image, connectivity: int = 8) -> tuple[Image.Image, int]:
+    """Label nonzero scalar regions in scan order, returning an I image and foreground count. Use 4 or 8 neighbors."""
+    if not isinstance(image, Image.Image):
+        raise TypeError("expected a Blanket Image")
+    labels, count = ops_connected_components(image._native, index(connectivity))
+    return Image.Image(labels), count
+
+
+def adaptive_threshold(image: Image.Image, size: int = 3, offset: float = 0) -> Image.Image:
+    """Return an L mask where scalar samples exceed the clipped local square mean minus offset in sample units."""
+    if not isinstance(image, Image.Image):
+        raise TypeError("expected a Blanket Image")
+    size = index(size)
+    if size <= 0:
+        raise ValueError("size must be positive")
+    return Image.Image(ops_adaptive_threshold(image._native, size, offset))
 
 
 def colorize_scientific(image: Image.Image, colormap: str, *, vmin: float, vmax: float, nan_color: tuple[int, int, int] = (0, 0, 0)) -> Image.Image:

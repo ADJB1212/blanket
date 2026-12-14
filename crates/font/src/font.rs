@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
-use ab_glyph::{Font, FontVec, Glyph, GlyphId, Outline, OutlinedGlyph, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontVec, Glyph, GlyphId, Outline, OutlinedGlyph, PxScale, ScaleFont, VariableFont, point};
 use blanket_core::{Image, PixelMode};
 use blanket_kernels::cache::ByteLru;
 use pyo3::exceptions::{PyOSError, PyValueError};
@@ -14,6 +14,7 @@ use rustybuzz::ttf_parser::{GlyphId as TableGlyphId, RgbaColor};
 use rustybuzz::{Direction, Feature, UnicodeBuffer};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::{Script, UnicodeScript};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color::{self, Bitmap};
 
@@ -66,12 +67,34 @@ impl ShapeKey {
 }
 
 struct ShapedGlyph {
+    font: usize,
+    space: bool,
     id: GlyphId,
     cluster: usize,
     position: rustybuzz::GlyphPosition,
 }
 
+#[pyfunction]
+fn _line_breaks(text: &str) -> Vec<usize> {
+    let mut boundaries = text.grapheme_indices(true).map(|(i, _)| i).chain([text.len()]).peekable();
+    unicode_linebreak::linebreaks(text)
+        .filter_map(|(i, _)| {
+            while boundaries.peek().is_some_and(|&b| b < i) {
+                boundaries.next();
+            }
+            (boundaries.peek() == Some(&i)).then_some(i)
+        })
+        .collect()
+}
+
+#[pyfunction]
+fn _paragraph_rtl(text: &str) -> bool {
+    BidiInfo::new(text, None).paragraphs.first().is_some_and(|p| p.level.is_rtl())
+}
+
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(_line_breaks, module)?)?;
+    module.add_function(wrap_pyfunction!(_paragraph_rtl, module)?)?;
     module.add_class::<NativeFont>()?;
     module.add_function(wrap_pyfunction!(_font_stroke, module)?)?;
     module.add_function(wrap_pyfunction!(_font_stroke_image, module)?)?;
@@ -81,6 +104,8 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyclass(module = "blanket._blanket", frozen)]
 pub struct NativeFont {
     font: FontVec,
+    variations: Vec<rustybuzz::Variation>,
+    fallbacks: Vec<Py<NativeFont>>,
     index: u32,
     outlines: Mutex<ByteLru<GlyphId, Arc<Option<Outline>>>>,
     shapes: Mutex<ByteLru<ShapeKey, Arc<Vec<ShapedGlyph>>>>,
@@ -95,14 +120,29 @@ impl std::fmt::Debug for NativeFont {
 #[pymethods]
 impl NativeFont {
     #[new]
-    fn new(data: &[u8], index: u32) -> PyResult<Self> {
-        let font = FontVec::try_from_vec_and_index(data.to_vec(), index).map_err(|_| PyOSError::new_err("invalid or unsupported font"))?;
+    #[pyo3(signature = (data, index, axes=Vec::new(), fallbacks=Vec::new()))]
+    fn new(data: &[u8], index: u32, axes: Vec<(String, f32)>, fallbacks: Vec<Py<NativeFont>>) -> PyResult<Self> {
+        let mut font = FontVec::try_from_vec_and_index(data.to_vec(), index).map_err(|_| PyOSError::new_err("invalid or unsupported font"))?;
+        let mut variations = Vec::new();
+        for (name, value) in axes {
+            let axis = font
+                .variations()
+                .into_iter()
+                .find(|a| a.tag == name.as_bytes())
+                .ok_or_else(|| PyValueError::new_err(format!("unknown variation axis {name}")))?;
+            if !(axis.min_value..=axis.max_value).contains(&value) || !font.set_variation(&axis.tag, value) {
+                return Err(PyValueError::new_err(format!("invalid value for variation axis {name}")));
+            }
+            variations.push(rustybuzz::Variation { tag: rustybuzz::ttf_parser::Tag::from_bytes(&axis.tag), value });
+        }
         if rustybuzz::Face::from_slice(font.font_data(), index).is_none() {
             return Err(PyOSError::new_err("invalid font face"));
         }
         Ok(Self {
             font,
             index,
+            variations,
+            fallbacks,
             outlines: Mutex::new(ByteLru::new(NonZeroUsize::new(2048).unwrap(), 4 * 1024 * 1024)),
             shapes: Mutex::new(ByteLru::new(NonZeroUsize::new(256).unwrap(), 2 * 1024 * 1024)),
         })
@@ -110,8 +150,21 @@ impl NativeFont {
 
     fn metrics(&self, size: f32) -> PyResult<(f32, f32)> {
         self.validate_size(size)?;
-        let factor = size / self.font.units_per_em().unwrap();
-        Ok((self.font.ascent_unscaled() * factor, -self.font.descent_unscaled() * factor))
+        let mut metrics = (0_f32, 0_f32);
+        for font in self.fonts() {
+            let factor = size / font.font.units_per_em().unwrap();
+            metrics.0 = metrics.0.max(font.font.ascent_unscaled() * factor);
+            metrics.1 = metrics.1.max(-font.font.descent_unscaled() * factor);
+        }
+        Ok(metrics)
+    }
+
+    fn axes(&self) -> Vec<(String, f32, f32, f32)> {
+        self.font
+            .variations()
+            .into_iter()
+            .map(|a| (String::from_utf8_lossy(&a.tag).into_owned(), a.min_value, a.default_value, a.max_value))
+            .collect()
     }
 
     fn name(&self) -> (String, String) {
@@ -120,30 +173,42 @@ impl NativeFont {
         (find(1), find(2))
     }
 
-    #[pyo3(signature = (text, size, direction, features, language, render, start, advance_only=false, foreground=None))]
+    #[pyo3(signature = (text, size, direction, features, language, render, start, advance_only=false, foreground=None, justify_width=0.0))]
     fn layout(
         &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, render: bool,
-        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>,
+        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>, justify_width: f32,
     ) -> PyResult<MaskResult> {
-        let (advance, bounds, data) = self.layout_raster(py, text, size, direction, features, language, render, start, advance_only, foreground)?;
+        let (advance, bounds, data) =
+            self.layout_raster(py, text, size, direction, features, language, render, start, advance_only, foreground, justify_width)?;
         Ok((advance, bounds, PyBytes::new(py, &data).unbind()))
     }
 
-    #[pyo3(signature = (text, size, direction, features, language, start, foreground))]
+    #[pyo3(signature = (text, size, direction, features, language, start, foreground, justify_width=0.0))]
     fn color_image(
         &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, start: (f32, f32),
-        foreground: [u8; 4],
+        foreground: [u8; 4], justify_width: f32,
     ) -> PyResult<(f32, Bounds, Image)> {
-        let (advance, bounds, data) = self.layout_raster(py, text, size, direction, features, language, true, start, false, Some(foreground))?;
+        let (advance, bounds, data) =
+            self.layout_raster(py, text, size, direction, features, language, true, start, false, Some(foreground), justify_width)?;
         let image = Image::from_pixels((bounds.2 - bounds.0) as u32, (bounds.3 - bounds.1) as u32, PixelMode::Rgba, data, None)?;
         Ok((advance, bounds, image))
     }
 }
 
 impl NativeFont {
+    fn fonts(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(self.fallbacks.iter().map(Py::get))
+    }
+
+    fn face(&self) -> rustybuzz::Face<'_> {
+        let mut face = rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap();
+        face.set_variations(&self.variations);
+        face
+    }
+
     fn layout_raster(
         &self, py: Python<'_>, text: &str, size: f32, direction: Option<&str>, features: Vec<String>, language: Option<&str>, render: bool,
-        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>,
+        start: (f32, f32), advance_only: bool, foreground: Option<[u8; 4]>, justify_width: f32,
     ) -> PyResult<(f32, Bounds, Vec<u8>)> {
         self.validate_size(size)?;
         if !start.0.is_finite() || !start.1.is_finite() || start.0.abs() > 1.0 || start.1.abs() > 1.0 {
@@ -152,18 +217,34 @@ impl NativeFont {
         let (key, parsed_features, parsed_language) = ShapeKey::parse(text, direction, features, language)?;
         py.detach(|| {
             let color = foreground.map(|[r, g, b, a]| RgbaColor::new(r, g, b, a));
-            let face = (!advance_only).then(|| rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap());
-            let units_per_em = self.font.units_per_em().unwrap();
-            let factor = size / units_per_em;
-            let scale = PxScale::from(size * self.font.height_unscaled() / units_per_em);
-            let scale_factor = self.font.as_scaled(scale).scale_factor();
+            let fonts: Vec<_> = self
+                .fonts()
+                .map(|font| {
+                    let units = font.font.units_per_em().unwrap();
+                    let scale = PxScale::from(size * font.font.height_unscaled() / units);
+                    (font, size / units, scale, font.font.as_scaled(scale).scale_factor())
+                })
+                .collect();
+            let faces: Vec<_> = self.fonts().filter(|_| !advance_only).map(Self::face).collect();
             let vertical = direction == Some("ttb");
             let shaped = self.shape(key, &parsed_features, parsed_language);
+            let spacing = if justify_width > 0.0 && !vertical {
+                let mut natural = 0.0;
+                let mut spaces = 0;
+                for glyph in shaped.iter() {
+                    natural += glyph.position.x_advance as f32 * fonts[glyph.font].1;
+                    spaces += usize::from(glyph.space);
+                }
+                if spaces > 0 { (justify_width - natural).max(0.0) / spaces as f32 } else { 0.0 }
+            } else {
+                0.0
+            };
             let mut pen = point(0.0, 0.0);
             let mut glyphs = Vec::new();
-            let mut glyph_outlines: FxHashMap<GlyphId, Arc<Option<Outline>>> = FxHashMap::default();
+            let mut glyph_outlines: FxHashMap<(usize, GlyphId), Arc<Option<Outline>>> = FxHashMap::default();
             let mut ink: Option<Bounds> = None;
             for info in shaped.iter() {
+                let (font, factor, scale, scale_factor) = fonts[info.font];
                 let position = &info.position;
                 let glyph = Glyph {
                     id: info.id,
@@ -172,40 +253,47 @@ impl NativeFont {
                 };
                 if !advance_only {
                     let mut outline = |glyph: Glyph, color| -> PyResult<()> {
-                        if let Some(outline) = glyph_outlines.entry(glyph.id).or_insert_with(|| self.outline(glyph.id)).as_ref() {
+                        if let Some(outline) = glyph_outlines.entry((info.font, glyph.id)).or_insert_with(|| font.outline(glyph.id)).as_ref() {
                             let bounds = extend_bounds(&mut ink, outline.px_bounds(scale_factor, glyph.position))?;
                             if render {
-                                glyphs.push((bounds, Raster::Outline(glyph, color)));
+                                glyphs.push((bounds, info.font, scale_factor, Raster::Outline(glyph, color)));
                             }
                         }
                         Ok(())
                     };
                     let id = TableGlyphId(glyph.id.0);
-                    let bitmap = face.as_ref().and_then(|face| Bitmap::matching(face, id, size));
-                    let layers =
-                        if bitmap.is_none() { face.as_ref().zip(color).and_then(|(face, color)| color::layers(face, id, color)) } else { None };
+                    let face = &faces[info.font];
+                    let bitmap = Bitmap::matching(face, id, size);
+                    let layers = if bitmap.is_none() { color.and_then(|color| color::layers(face, id, color)) } else { None };
                     if let Some(layers) = layers {
                         for (id, color) in layers {
                             outline(Glyph { id: GlyphId(id.0), ..glyph }, Some(color))?;
                         }
-                    } else if let Some(bitmap) =
-                        bitmap.or_else(|| face.as_ref().zip(color).and_then(|(face, _)| Bitmap::scaled_color(face, id, size)))
-                    {
+                    } else if let Some(bitmap) = bitmap.or_else(|| color.and_then(|_| Bitmap::scaled_color(face, id, size))) {
                         let bounds = extend_bounds(&mut ink, bitmap.rect(glyph.position))?;
                         if render {
-                            glyphs.push((bounds, Raster::Bitmap(bitmap)));
+                            glyphs.push((bounds, info.font, scale_factor, Raster::Bitmap(bitmap)));
                         }
                     } else {
                         outline(glyph, color)?;
                     }
                 }
                 pen.x += position.x_advance as f32 * factor;
+                if info.space {
+                    pen.x += spacing;
+                }
                 pen.y -= position.y_advance as f32 * factor;
                 if !pen.x.is_finite() || !pen.y.is_finite() || pen.x.abs().max(pen.y.abs()) > MAX_OUTLINE_COORDINATE {
                     return Err(PyValueError::new_err("text layout is too large"));
                 }
             }
-            let advance = if vertical { pen.y } else { pen.x };
+            let advance = if vertical {
+                pen.y
+            } else if spacing > 0.0 {
+                justify_width
+            } else {
+                pen.x
+            };
             let mut bounds = ink.unwrap_or((0, 0, 0, 0));
             if vertical {
                 bounds.1 = bounds.1.min(0);
@@ -218,7 +306,7 @@ impl NativeFont {
             let mut data = if render { allocate_mask_channels(bounds, channels)? } else { Vec::new() };
             if render {
                 let width = (bounds.2 - bounds.0) as usize;
-                for (rect, raster) in glyphs {
+                for (rect, font, scale_factor, raster) in glyphs {
                     let x = (rect.0 - bounds.0) as usize;
                     let y = (rect.1 - bounds.1) as usize;
                     let mut paint = |gx, gy, ink, coverage| {
@@ -232,7 +320,7 @@ impl NativeFont {
                     };
                     match raster {
                         Raster::Outline(glyph, color) => {
-                            let raw_outline = glyph_outlines[&glyph.id].as_ref().as_ref().unwrap().clone();
+                            let raw_outline = glyph_outlines[&(font, glyph.id)].as_ref().as_ref().unwrap().clone();
                             OutlinedGlyph::new(glyph, raw_outline, scale_factor).draw(|gx, gy, coverage| {
                                 let value = (coverage * 255.0).round() as u8;
                                 paint(gx as usize, gy as usize, color, value);
@@ -267,12 +355,13 @@ impl NativeFont {
         }
         let (key, features, language) = ShapeKey::parse(text, direction, features, language)?;
         let shaped = self.shape(key, &features, language);
-        let face = rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap();
-        let factor = f64::from(size) / f64::from(self.font.units_per_em().unwrap());
-        let scale = Affine::scale_non_uniform(factor, -factor);
+        let faces: Vec<_> = self.fonts().map(Self::face).collect();
         let mut path = BezPath::new();
         let mut pen = Vec2::ZERO;
         for cluster in shaped.chunk_by(|a, b| a.cluster == b.cluster) {
+            let face = &faces[cluster[0].font];
+            let factor = f64::from(size) / f64::from(face.units_per_em());
+            let scale = Affine::scale_non_uniform(factor, -factor);
             let advance = cluster.iter().map(|glyph| f64::from(glyph.position.x_advance) * factor).sum::<f64>();
             let midpoint = pen.x + advance * 0.5;
             let placement = place(midpoint);
@@ -342,13 +431,38 @@ impl NativeFont {
                 }
             }
         }
-        let face = rustybuzz::Face::from_slice(self.font.font_data(), self.index).unwrap();
+        let faces: Vec<_> = self.fonts().map(Self::face).collect();
         let mut buffer = UnicodeBuffer::new();
         let mut glyphs = Vec::new();
         // Ranged features use logical character indices even when runs are in visual order.
         let ranged = features.iter().any(|feature| feature.start != 0 || feature.end != u32::MAX);
         let offsets = (ranged && !key.text.is_ascii()).then(|| key.text.char_indices().map(|(i, _)| i).collect::<Vec<_>>());
+        let mut runs = Vec::new();
         for (range, direction) in segments {
+            if faces.len() == 1 {
+                runs.push((range, direction, 0));
+                continue;
+            }
+            let start = runs.len();
+            for (offset, cluster) in key.text[range.clone()].grapheme_indices(true) {
+                let font = faces
+                    .iter()
+                    .position(|face| {
+                        cluster.chars().all(|ch| matches!(ch, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}') || face.glyph_index(ch).is_some())
+                    })
+                    .unwrap_or(0);
+                let i = range.start + offset;
+                if runs.len() > start && runs.last().unwrap().2 == font {
+                    runs.last_mut().unwrap().0.end = i + cluster.len();
+                } else {
+                    runs.push((i..i + cluster.len(), direction, font));
+                }
+            }
+            if direction == Direction::RightToLeft {
+                runs[start..].reverse();
+            }
+        }
+        for (range, direction, font) in runs {
             let cluster_base = if ranged {
                 let first = offsets.as_ref().map_or(range.start, |indices| indices.partition_point(|&i| i < range.start));
                 for (i, ch) in key.text[range].chars().enumerate() {
@@ -364,12 +478,15 @@ impl NativeFont {
                 buffer.set_language(language);
             }
             buffer.guess_segment_properties();
-            let shaped = rustybuzz::shape(&face, features, buffer);
-            glyphs.extend(shaped.glyph_infos().iter().zip(shaped.glyph_positions()).map(|(info, position)| ShapedGlyph {
-                id: GlyphId(info.glyph_id as u16),
-                cluster: cluster_base + info.cluster as usize,
-                position: *position,
-            }));
+            let shaped = rustybuzz::shape(&faces[font], features, buffer);
+            let mut previous = None;
+            for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                let cluster = cluster_base + info.cluster as usize;
+                let byte = offsets.as_ref().map_or(cluster, |indices| indices[cluster]);
+                let space = previous != Some(cluster) && key.text.as_bytes()[byte] == b' ';
+                previous = Some(cluster);
+                glyphs.push(ShapedGlyph { id: GlyphId(info.glyph_id as u16), font, space, cluster, position: *position });
+            }
             buffer = shaped.clear();
         }
         let bytes = size_of::<ShapeKey>()

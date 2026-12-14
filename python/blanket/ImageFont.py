@@ -22,7 +22,7 @@ from ._blanket import NativeFont, _font_stroke
 from ._draw_font import BitmapFont, BitmapMask, PublicDomainFont
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from typing import BinaryIO
 
 __all__ = ["MAX_STRING_LENGTH", "ImageFont", "Layout", "TrueTypeFont", "load", "load_default", "truetype"]
@@ -347,7 +347,17 @@ class TrueTypeFont(ImageFont):
     positions within each line and exclude the end. Support depends on the font.
     """
 
-    def __init__(self, font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None) -> None:
+    def __init__(
+        self,
+        font: str | bytes | os.PathLike[str] | BinaryIO,
+        size: float = 10,
+        index: int = 0,
+        encoding: str = "",
+        layout_engine: Layout | int | None = None,
+        *,
+        variations: Mapping[str, float] | None = None,
+        fallbacks: Sequence[TrueTypeFont] | None = None,
+    ) -> None:
         """
         Load a font face from a path or binary stream at the given pixels per em.
 
@@ -360,6 +370,8 @@ class TrueTypeFont(ImageFont):
             index: Nonnegative collection face index.
             encoding: Empty string or ``"unic"``.
             layout_engine: ``Layout`` value. None selects the native shaper.
+            variations: Axis tags mapped to design coordinates. Omit to retain the face defaults or current settings.
+            fallbacks: Ordered outline fonts for missing clusters, rendered at the primary size.
 
         Raises:
             ValueError: The size, index, or encoding is unsupported.
@@ -382,23 +394,36 @@ class TrueTypeFont(ImageFont):
             self.font_bytes = Path(os.fsdecode(font)).read_bytes()
         else:
             self.font_bytes = font.read()
-        self._native = NativeFont(self.font_bytes, index)
+        self._variations = dict(variations or {})
+        self._fallbacks = tuple(fallbacks or ())
+        chain = []
+        for fallback in self._fallbacks:
+            if not isinstance(fallback, TrueTypeFont):
+                raise TypeError("fallbacks must contain TrueTypeFont instances")
+            chain.extend(fallback._chain)
+        self._native = NativeFont(self.font_bytes, index, list(self._variations.items()), chain)
+        self._chain = (self._native, *chain)
+        self._justify_width = 0.0
         self._name: tuple[str, str] | None = None
         ascent, descent = self._native.metrics(size)
         self._ascent, self._descent = ceil(ascent), ceil(descent)
+
+    def get_variation_axes(self) -> dict[str, tuple[float, float, float]]:
+        """Return each axis tag mapped to its minimum, default and maximum."""
+        return {tag: (low, default, high) for tag, low, default, high in self._native.axes()}
 
     @override
     def _layout(
         self, text: str, direction: str | None, features: Sequence[str] | None, language: str | None, render: bool, start: tuple[float, float] = (0, 0), *, foreground: tuple[int, int, int, int] | None = None
     ) -> tuple[float, tuple[int, int, int, int], bytes]:
         """Shape outline text and optionally rasterize it through the native font."""
-        return self._native.layout(text, self.size, direction, [] if features is None else list(features), language, render, start, foreground=foreground)
+        return self._native.layout(text, self.size, direction, [] if features is None else list(features), language, render, start, foreground=foreground, justify_width=self._justify_width)
 
     def _color_image(
         self, text: str, foreground: tuple[int, int, int, int], anchor: str | None, start: tuple[float, float], *, direction: str | None = None, features: Sequence[str] | None = None, language: str | None = None
     ) -> tuple[Image.Image, tuple[int, int]]:
         """Render embedded colors and fallback outlines into a straight RGBA image."""
-        advance, bounds, raster = self._native.color_image(_text(text), self.size, direction, [] if features is None else list(features), language, start, foreground)
+        advance, bounds, raster = self._native.color_image(_text(text), self.size, direction, [] if features is None else list(features), language, start, foreground, self._justify_width)
         x, y = self._anchor(bounds, advance, anchor, direction)
         return Image.Image(raster), (bounds[0] + x, bounds[1] + y)
 
@@ -451,9 +476,19 @@ class TrueTypeFont(ImageFont):
 
         """
         del mode
-        return self._native.layout(_text(text), self.size, direction, [] if features is None else list(features), language, False, (0, 0), True)[0]
+        return self._native.layout(_text(text), self.size, direction, [] if features is None else list(features), language, False, (0, 0), True, justify_width=self._justify_width)[0]
 
-    def font_variant(self, font: str | bytes | os.PathLike[str] | BinaryIO | None = None, size: float | None = None, index: int | None = None, encoding: str | None = None, layout_engine: Layout | int | None = None) -> TrueTypeFont:
+    def font_variant(
+        self,
+        font: str | bytes | os.PathLike[str] | BinaryIO | None = None,
+        size: float | None = None,
+        index: int | None = None,
+        encoding: str | None = None,
+        layout_engine: Layout | int | None = None,
+        *,
+        variations: Mapping[str, float] | None = None,
+        fallbacks: Sequence[TrueTypeFont] | None = None,
+    ) -> TrueTypeFont:
         """
         Create another face, reusing the loaded bytes unless `font` is set.
 
@@ -463,6 +498,8 @@ class TrueTypeFont(ImageFont):
             index: Replacement collection face. None keeps the current index.
             encoding: Replacement encoding. None keeps the current encoding.
             layout_engine: Replacement layout engine. None keeps the current engine.
+            variations: Axis tags mapped to design coordinates. Omit to retain the face defaults or current settings.
+            fallbacks: Ordered outline fonts for missing clusters, rendered at the primary size.
 
         Returns:
             A new face with the requested changes.
@@ -488,10 +525,14 @@ class TrueTypeFont(ImageFont):
             self.index if index is None else index,
             self.encoding if encoding is None else encoding,
             self.layout_engine if layout_engine is None else layout_engine,
+            variations=self._variations if variations is None and font is None and index is None else variations,
+            fallbacks=self._fallbacks if fallbacks is None else fallbacks,
         )
 
 
-def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None) -> TrueTypeFont:
+def truetype(
+    font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, index: int = 0, encoding: str = "", layout_engine: Layout | int | None = None, *, variations: Mapping[str, float] | None = None, fallbacks: Sequence[TrueTypeFont] | None = None
+) -> TrueTypeFont:
     """
     Load a .ttf/.otf file or a collection face from a path or binary stream.
 
@@ -504,6 +545,8 @@ def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, 
         index: Nonnegative collection face index.
         encoding: Empty string or ``"unic"``.
         layout_engine: ``Layout`` value. None selects the native shaper.
+        variations: Axis tags mapped to design coordinates. Omit to retain the face defaults or current settings.
+        fallbacks: Ordered outline fonts for missing clusters, rendered at the primary size.
 
     Returns:
         The loaded outline font.
@@ -520,7 +563,7 @@ def truetype(font: str | bytes | os.PathLike[str] | BinaryIO, size: float = 10, 
         ```
 
     """
-    return TrueTypeFont(font, size, index, encoding, layout_engine)
+    return TrueTypeFont(font, size, index, encoding, layout_engine, variations=variations, fallbacks=fallbacks)
 
 
 def load_default(size: float | None = None) -> ImageFont:

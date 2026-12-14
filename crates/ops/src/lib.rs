@@ -15,5 +15,6 @@ pub mod ops_simd;
 mod procedural;
 mod projective;
 mod scientific_color;
+mod segmentation;
 pub mod smart_crop;
 mod white_balance;

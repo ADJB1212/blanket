@@ -372,13 +372,13 @@ with new processing semantics exposed explicitly.
 
 #### Drawing and Analysis
 
-- [ ] **Font fallback and variable fonts** — explicit fallback chains,
+- [x] **Font fallback and variable fonts** — explicit fallback chains,
       variation-axis selection, and metrics consistent with rendered glyphs
-- [ ] **Paragraph layout** — width-constrained wrapping, Unicode line breaking,
+- [x] **Paragraph layout** — width-constrained wrapping, Unicode line breaking,
       and justification integrated with shaping and bidirectional text
-- [ ] **Morphology and segmentation** — explicit erosion, dilation, opening,
+- [x] **Morphology and segmentation** — explicit erosion, dilation, opening,
       closing, connected components, and adaptive thresholding APIs
-- [ ] **Image comparison metrics** — sample-aware error metrics and difference
+- [x] **Image comparison metrics** — sample-aware error metrics and difference
       maps with documented alpha and color-space handling
 
 #### Interoperability

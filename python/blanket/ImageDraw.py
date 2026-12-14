@@ -1098,12 +1098,10 @@ class ImageDraw:
         if isinstance(text, Text):
             color = text.embedded_color or embedded_color
             self._check_embedded_color(color)
-            options = self._font_options(text.direction, text.features, text.language)
             mode = "1" if self.mode in ("I", "F") else self.fontmode
-            for position, line, line_anchor in text._layout(xy, anchor, align, embedded_color=color):
-                if isinstance(line, bytes):
-                    line = line.decode("utf-8")
-                self._draw_text_line(position, line, fill, text.font, line_anchor, text.stroke_width, text.stroke_fill, options, mode, embedded_color=color)
+            for position, line, line_anchor, style in text._layout(xy, anchor, align, embedded_color=color):
+                options = self._font_options(style.direction, style.features, style.language)
+                self._draw_text_line(position, line, fill, style.font, line_anchor, text.stroke_width, text.stroke_fill, options, mode, embedded_color=color)
             return
         if isinstance(text, bytes):
             text = text.decode("utf-8")

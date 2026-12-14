@@ -17,6 +17,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_justified_advance_stays_within_wrap_width(font: ImageFont.TrueTypeFont) -> None:
+    scaled = font.font_variant(size=17)
+    for width in (89, 90, 113, 125):
+        text = ImageText.Text("AV AV AV AV AV AV AV AV", scaled)
+        assert text.wrap(width) is None
+        assert text.get_bbox(align="justify")[2] == width
+
+
 def _u16(*values: int) -> bytes:
     return struct.pack(">" + "H" * len(values), *values)
 
@@ -27,7 +35,7 @@ def font_data() -> bytes:
     return _font_data()
 
 
-def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | None = None) -> bytes:
+def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | None = None, variable: bool = False, missing: str = "") -> bytes:
     chars = " AVfiéΩЖאב\u0633\u0644\u0627\u0645क\u0301😀"
     mapping = {ord(char): i + 1 for i, char in enumerate(chars)}
     count = len(chars) + 2
@@ -47,6 +55,8 @@ def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | Non
         offsets.append(offsets[-1] + len(data))
     head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x10000, 0x10000, 0, 0x5F0F3CF5, 0, 1000, 0, 0, 0, -200, 700, 800, 0, 8, 2, 1, 0)
     hhea = struct.pack(">IhhhH" + "h" * 11 + "H", 0x10000, 800, -200, 0, 700, 0, 0, 700, 1, 0, 0, 0, 0, 0, 0, 0, count)
+    for char in missing:
+        del mapping[ord(char)]
     groups = b"".join(struct.pack(">III", char, char, glyph) for char, glyph in sorted(mapping.items()))
     cmap = _u16(0, 1, 3, 10) + struct.pack(">I", 12) + _u16(12, 0) + struct.pack(">III", 16 + len(groups), 0, len(mapping)) + groups
     names = ["Blanket Test", "Regular"]
@@ -67,6 +77,14 @@ def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | Non
         b"name": name,
         b"post": struct.pack(">I", 0x30000) + bytes(28),
     }
+    if variable:
+        tables[b"fvar"] = _u16(1, 0, 16, 2, 1, 20, 0, 8) + b"wght" + struct.pack(">IIIHH", 100 << 16, 400 << 16, 900 << 16, 0, 256)
+        # Move the right edge and right phantom point of A by 100 units.
+        deltas = bytes([7, 0, 100, 100, 0, 0, 100, 0, 0, 0x87])
+        variation = _u16(1, 10, len(deltas), 0x8000, 0x4000) + deltas
+        start = 20 + 4 * (count + 1)
+        tables[b"gvar"] = struct.pack(">HHHHIHHI", 1, 0, 1, 0, start, count, 1, start)
+        tables[b"gvar"] += b"".join(struct.pack(">I", len(variation) if i > mapping[ord("A")] else 0) for i in range(count + 1)) + variation
     if color == "colr":
         tables[b"COLR"] = struct.pack(">HHIIH", 0, 1, 14, 20, 2) + _u16(mapping[ord("A")], 0, 2)
         tables[b"COLR"] += _u16(mapping[ord("A")], 0, mapping[ord("i")], 1)
@@ -83,6 +101,47 @@ def _font_data(color: str | None = None, *, bitmap: tuple[int, int, bytes] | Non
     if bitmap is not None:
         tables.update(_bitmap_tables(mapping[ord("A")], mapping[ord("A")], *bitmap))
     return _sfnt(tables)
+
+
+def test_variations_change_ink_and_advance() -> None:
+    base = ImageFont.truetype(BytesIO(_font_data(variable=True)), 50)
+    assert base.get_variation_axes() == {"wght": (100, 400, 900)}
+    bold = base.font_variant(variations={"wght": 900})
+    assert bold.getlength("A") == pytest.approx(base.getlength("A") + 5)
+    assert bytes(bold.getmask("A")).count(255) > bytes(base.getmask("A")).count(255)
+    assert bold.font_variant(size=100).getlength("A") == pytest.approx(2 * bold.getlength("A"))
+    for axes in ({"wdth": 200}, {"wght": 1000}, {"wght": float("nan")}):
+        with pytest.raises(ValueError, match="variation axis"):
+            base.font_variant(variations=axes)
+
+
+def test_fallback_shaping_and_ink(font: ImageFont.TrueTypeFont) -> None:
+    primary = ImageFont.truetype(BytesIO(_font_data(missing="אבΩ")), 20)
+    chain = primary.font_variant(fallbacks=[primary, font.font_variant(size=40)])
+    for text in ("Ω", "אב AV", "AΩא"):
+        assert bytes(chain.getmask(text)) == bytes(font.getmask(text))
+        assert chain.getbbox(text) == font.getbbox(text)
+        assert chain.getlength(text) == font.getlength(text)
+        assert bytes(chain.getmask(text)) != bytes(primary.getmask(text))
+
+
+def test_unicode_paragraphs(font: ImageFont.TrueTypeFont) -> None:
+    text = ImageText.Text("日本語文\r\n日本\u2028語".encode(), font)
+    assert text.wrap(24) is None
+    assert text.text == "日本\n語文\n日本\n語".encode()
+    with pytest.raises(ValueError, match="Word does not fit"):
+        ImageText.Text("A\u00a0V", font).wrap(15)
+    paragraph = ImageText.Text("אב A אב\nA V", font, direction="rtl")
+    assert paragraph.wrap(50) is None
+    assert paragraph.text == "אב A\nאב\nA V"
+    assert paragraph.get_bbox(align="justify")[2] == 50
+    canvas = Image.new("L", (60, 80))
+    ImageDraw.Draw(canvas).text((0, 0), paragraph, 255, align="justify")
+    expected = Image.new("L", (60, 80))
+    draw = ImageDraw.Draw(expected)
+    draw.text((0, 0), "A", 255, font)
+    draw.text((26, 0), "אב", 255, font, direction="rtl")
+    assert canvas.crop((0, 0, 60, 20)).tobytes() == expected.crop((0, 0, 60, 20)).tobytes()
 
 
 def _substitutions(mapping: dict[int, int], fi: int) -> bytes:

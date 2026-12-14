@@ -7,7 +7,7 @@ Integer samples are normalized by their depth; float color samples must be
 finite and in [0, 1]. For comparisons, grayscale is replicated to RGB and
 inputs may differ in mode and depth. Other modes require explicit conversion.
 
-Alpha is ignored, including hidden color samples. Composite both images onto
+Alpha is ignored. Hidden color samples still contribute. Composite both images onto
 the same background first to score their displayed appearance. Samples are
 assumed to be SDR sRGB; no ICC, cICP, gamma, or EXIF orientation is applied.
 SSIM and MS-SSIM operate on encoded channels; SSIMULACRA2 linearizes sRGB and
@@ -16,10 +16,46 @@ uses XYB internally. Pixels, metadata, and frame positions are unchanged.
 
 from __future__ import annotations
 
-from . import Image
-from ._blanket import image_focus_measure, image_metric
+from math import inf, log10, sqrt
+from typing import cast
 
-__all__ = ["focus_measure", "ms_ssim", "ssim", "ssimulacra2"]
+from . import Image
+from ._blanket import _Image, image_error, image_focus_measure, image_metric
+
+__all__ = ["difference_map", "focus_measure", "mae", "ms_ssim", "mse", "psnr", "rmse", "ssim", "ssimulacra2"]
+
+
+def _error(reference: Image.Image, distorted: Image.Image, algorithm: str) -> tuple[float, _Image | None]:
+    if not isinstance(reference, Image.Image) or not isinstance(distorted, Image.Image):
+        raise TypeError("reference and distorted must be Blanket Images")
+    return image_error(reference._native, distorted._native, algorithm)
+
+
+def mae(reference: Image.Image, distorted: Image.Image) -> float:
+    """Return mean absolute error across normalized encoded RGB samples."""
+    return _error(reference, distorted, "mae")[0]
+
+
+def mse(reference: Image.Image, distorted: Image.Image) -> float:
+    """Return mean squared error across normalized encoded RGB samples."""
+    return _error(reference, distorted, "mse")[0]
+
+
+def rmse(reference: Image.Image, distorted: Image.Image) -> float:
+    """Return root mean squared error in normalized sample units."""
+    return sqrt(mse(reference, distorted))
+
+
+def psnr(reference: Image.Image, distorted: Image.Image) -> float:
+    """Return peak signal-to-noise ratio in dB with unit peak, or infinity for zero error."""
+    error = mse(reference, distorted)
+    return -10 * log10(error) if error else inf
+
+
+def difference_map(reference: Image.Image, distorted: Image.Image) -> Image.Image:
+    """Return per-channel absolute normalized errors as an RGB;F image."""
+    _, raster = _error(reference, distorted, "map")
+    return Image.Image(cast("_Image", raster))
 
 
 def focus_measure(image: Image.Image) -> float:

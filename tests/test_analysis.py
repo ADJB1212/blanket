@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from math import inf, log10, sqrt
+
+import numpy as np
+import pytest
+
+from blanket import Image, ImageMetrics, ImageOps
+
+
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+def test_morphology_and_local_mean(depth: int) -> None:
+    data = np.zeros((5, 5), dtype=np.uint8 if depth == 8 else np.uint16)
+    data[2, 2] = (1 << depth) - 1
+    image = Image.fromarray(data, bit_depth=depth)
+    expanded = ImageOps.dilate(image)
+    assert expanded.bit_depth == depth
+    assert expanded.getbbox() == (1, 1, 4, 4)
+    assert ImageOps.erode(expanded).tobytes() == image.tobytes()
+    assert ImageOps.opening(image).getbbox() is None
+    assert ImageOps.closing(image).tobytes() == image.tobytes()
+    assert ImageOps.adaptive_threshold(image).getbbox() == (2, 2, 3, 3)
+    with pytest.raises(ValueError):
+        ImageOps.erode(image, 2)
+
+
+@pytest.mark.parametrize("dtype", [">u2", "i4", "f4"])
+def test_threshold_clips_edges(dtype: str) -> None:
+    samples = np.arange(35).reshape(5, 7).astype(dtype)
+    image = Image.frombytes("I;16B", (7, 5), samples.tobytes()) if dtype == ">u2" else Image.fromarray(samples)
+    for radius in (0, 1, 2, 10):
+        mask = ImageOps.adaptive_threshold(image, 2 * radius + 1, offset=0.25)
+        assert mask.mode == "L"
+        for y, x in np.ndindex(samples.shape):
+            window = samples[max(0, y - radius) : y + radius + 1, max(0, x - radius) : x + radius + 1]
+            assert mask.getpixel((x, y)) == 255 * (samples[y, x] > window.mean() - 0.25)
+
+
+def test_component_labels() -> None:
+    image = Image.fromarray(np.array([[1, 0, 2], [0, -1, 2], [0, 0, 0]], dtype=np.int32))
+    labels, count = ImageOps.connected_components(image, 4)
+    assert (labels.mode, count) == ("I", 2)
+    assert np.asarray(labels).tolist() == [[1, 0, 2], [0, 2, 2], [0, 0, 0]]
+    assert ImageOps.connected_components(image, 8)[1] == 1
+    assert ImageOps.connected_components(Image.new("1", (2, 2)))[1] == 0
+    with pytest.raises(ValueError, match="connectivity"):
+        ImageOps.connected_components(image, 6)
+    with pytest.raises(ValueError):
+        ImageOps.adaptive_threshold(image, 0)
+    for operation in (ImageOps.connected_components, ImageOps.adaptive_threshold):
+        with pytest.raises(ValueError):
+            operation(Image.new("F", (1, 1), float("nan")))
+        with pytest.raises(ValueError):
+            operation(Image.new("RGB", (2, 1)))
+
+
+def test_normalized_errors() -> None:
+    reference = Image.frombytes("I;16B", (1, 1), bytes([0, 1]))
+    other = Image.new("RGBA", (1, 1), (255, 0, 0, 0))
+    low = 1 / 65535
+    squared = ((1 - low) ** 2 + 2 * low**2) / 3
+    assert ImageMetrics.mse(reference, other) == pytest.approx(squared)
+    assert ImageMetrics.rmse(reference, other) == pytest.approx(sqrt(squared))
+    assert ImageMetrics.mae(reference, other) == pytest.approx((1 + low) / 3)
+    assert ImageMetrics.psnr(reference, other) == pytest.approx(-10 * log10(squared))
+    assert ImageMetrics.psnr(other, Image.new("RGB", (1, 1), "red")) == inf
+    diff = ImageMetrics.difference_map(reference, other)
+    assert diff.mode == "RGB;F"
+    assert diff.getpixel((0, 0)) == pytest.approx((1 - low, low, low))
+    with pytest.raises(ValueError):
+        ImageMetrics.mse(reference, Image.new("F", (1, 1), inf))
+    with pytest.raises(ValueError):
+        ImageMetrics.difference_map(reference, Image.new("L", (2, 1)))

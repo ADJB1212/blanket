@@ -18,6 +18,7 @@ const WEIGHTS: [f64; 5] = [0.0448, 0.2856, 0.3001, 0.2363, 0.1333];
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(image_metric, module)?)?;
+    module.add_function(wrap_pyfunction!(image_error, module)?)?;
     module.add_function(wrap_pyfunction!(image_focus_measure, module)?)?;
     Ok(())
 }
@@ -71,6 +72,35 @@ fn normalized<'a>(image: &Image, data: &'a [u8]) -> impl Iterator<Item = PyResul
             rgb = [rgb[0]; 3];
         }
         Ok(rgb)
+    })
+}
+
+#[pyfunction]
+fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: &str) -> PyResult<(f64, Option<Image>)> {
+    py.detach(|| {
+        validate_mode(reference)?;
+        validate_mode(distorted)?;
+        let (w, h) = reference.size();
+        if reference.size() != distorted.size() || w == 0 || h == 0 {
+            return Err(PyValueError::new_err("metric image dimensions must match and be nonempty"));
+        }
+        let a = normalized(reference, reference.raw_data()?);
+        let b = normalized(distorted, distorted.raw_data()?);
+        let mut map = if algorithm == "map" { blanket_core::buffers::reserved_buffer((w, h), 12)? } else { Vec::new() };
+        let mut sum = 0.0;
+        for (left, right) in a.zip(b) {
+            for (x, y) in left?.into_iter().zip(right?) {
+                let error = (x - y).abs();
+                match algorithm {
+                    "map" => map.extend_from_slice(&(error as f32).to_le_bytes()),
+                    "mae" => sum += error,
+                    "mse" => sum += error * error,
+                    _ => return Err(PyValueError::new_err("unknown error metric")),
+                }
+            }
+        }
+        let result = if map.is_empty() { None } else { Some(Image::from_color_float_bytes(w, h, PixelMode::RgbF, map)?) };
+        Ok((sum / (3.0 * f64::from(w) * f64::from(h)), result))
     })
 }
 
