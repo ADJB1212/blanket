@@ -47,6 +47,9 @@ fn palette_channels<'py>(py: Python<'py>, data: &[u8], source: &str, destination
 
 #[pyfunction]
 fn palette_remap<'py>(py: Python<'py>, entries: &[u8], channels: usize, positions: Vec<u8>) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    if positions.len() > 256 {
+        return Err(PyValueError::new_err("palette cannot contain more than 256 entries"));
+    }
     if !matches!(channels, 3 | 4)
         || !entries.len().is_multiple_of(channels)
         || positions.iter().any(|&value| usize::from(value) * channels + channels > entries.len())

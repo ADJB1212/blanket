@@ -10,9 +10,19 @@ from helpers import assert_raises
 from PIL import Image as PillowImage, ImagePalette as PillowPalette
 
 from blanket import Image, ImagePalette
+from blanket._blanket import palette_remap
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def test_native_remap_destination_limit() -> None:
+    for count in (255, 256):
+        mapping, entries = palette_remap(bytes(6), 3, [0] * (count - 1) + [1])
+        assert mapping[1] == count - 1
+        assert len(entries) == count * 3
+    with pytest.raises(ValueError, match="256 entries"):
+        palette_remap(bytes(6), 3, [0] * 256 + [1])
 
 
 def test_gimp_palette_rejects_long_lines(tmp_path: Path) -> None:
