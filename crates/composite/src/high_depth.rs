@@ -2,6 +2,7 @@ use std::simd::cmp::SimdPartialEq;
 use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
+use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
 use blanket_core::pixels::{Samples, load_sample_bytes, load_samples, store_sample_bytes};
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
@@ -83,25 +84,31 @@ pub(crate) fn paste(image: &mut Image, source: &Image, position: (i64, i64), mas
     let pixels = image.pixels_mut()?;
     let count = (right - left) as usize;
     let row_bytes = count * channels * 2;
-    for y in top..bottom {
-        let src_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
-        let src_start = src_pixel * channels * 2;
-        let dst_start = (y as usize * width + left as usize) * channels * 2;
-        let dst = &mut pixels[dst_start..dst_start + row_bytes];
-        let src = &source_bytes[src_start..src_start + row_bytes];
-        if let Some((mask, mc, maximum)) = &mask_values {
-            let mask = mask.slice(src_pixel * mc);
-            match (channels, big_endian) {
-                (1, true) => paste_row::<1, true>(dst, src, &mask, *mc, *maximum, fill),
-                (1, false) => paste_row::<1, false>(dst, src, &mask, *mc, *maximum, fill),
-                (3, false) => paste_row::<3, false>(dst, src, &mask, *mc, *maximum, fill),
-                (4, false) => paste_row::<4, false>(dst, src, &mask, *mc, *maximum, fill),
-                _ => unreachable!(),
+    let image_row_bytes = width * channels * 2;
+    let band = &mut pixels[top as usize * image_row_bytes..bottom as usize * image_row_bytes];
+    let threshold = if mask_values.is_some() { MIN_PARALLEL_BYTES } else { 4 << 20 };
+    chunks_mut_above(band, image_row_bytes * 16, threshold, |chunk, rows| {
+        for (index, row) in rows.chunks_exact_mut(image_row_bytes).enumerate() {
+            let y = top + (chunk * 16 + index) as i64;
+            let src_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
+            let src_start = src_pixel * channels * 2;
+            let dst_start = left as usize * channels * 2;
+            let dst = &mut row[dst_start..dst_start + row_bytes];
+            let src = &source_bytes[src_start..src_start + row_bytes];
+            if let Some((mask, mc, maximum)) = &mask_values {
+                let mask = mask.slice(src_pixel * mc);
+                match (channels, big_endian) {
+                    (1, true) => paste_row::<1, true>(dst, src, &mask, *mc, *maximum, fill),
+                    (1, false) => paste_row::<1, false>(dst, src, &mask, *mc, *maximum, fill),
+                    (3, false) => paste_row::<3, false>(dst, src, &mask, *mc, *maximum, fill),
+                    (4, false) => paste_row::<4, false>(dst, src, &mask, *mc, *maximum, fill),
+                    _ => unreachable!(),
+                }
+            } else {
+                dst.copy_from_slice(src);
             }
-        } else {
-            dst.copy_from_slice(src);
         }
-    }
+    });
     Ok(())
 }
 

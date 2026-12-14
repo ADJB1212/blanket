@@ -277,26 +277,30 @@ fn paste_integer(py: Python<'_>, image: &mut Image, source: &Image, position: (i
             }
             return Ok(());
         }
-        for y in top..bottom {
-            let count = (right - left) as usize;
-            let source_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
-            let destination = (y as usize * width as usize + left as usize) * stride;
-            let (mask, mc) = mask_pixels.unwrap();
-            let mask = &mask[source_pixel * mc..(source_pixel + count) * mc];
-            let src = &source_pixels[source_pixel * stride..(source_pixel + count) * stride];
-            let dst = &mut pixels[destination..destination + count * stride];
-            if floating {
-                paste_float(dst, src, mask, stride / 4, mc);
-            } else {
-                match (stride, mc) {
-                    (2, 1) => paste_masked::<2, 1>(dst, src, mask, false),
-                    (2, 4) => paste_masked::<2, 4>(dst, src, mask, false),
-                    (4, 1) => paste_masked::<4, 1>(dst, src, mask, false),
-                    (4, 4) => paste_masked::<4, 4>(dst, src, mask, false),
-                    _ => unreachable!(),
+        let (mask_pixels, mc) = mask_pixels.unwrap();
+        let count = (right - left) as usize;
+        let row_bytes = width as usize * stride;
+        let band = &mut pixels[top as usize * row_bytes..bottom as usize * row_bytes];
+        chunks_mut_above(band, row_bytes * 16, MIN_PARALLEL_BYTES, |chunk, rows| {
+            for (index, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
+                let y = top + (chunk * 16 + index) as i64;
+                let source_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
+                let mask = &mask_pixels[source_pixel * mc..(source_pixel + count) * mc];
+                let src = &source_pixels[source_pixel * stride..(source_pixel + count) * stride];
+                let dst = &mut row[left as usize * stride..right as usize * stride];
+                if floating {
+                    paste_float(dst, src, mask, stride / 4, mc);
+                } else {
+                    match (stride, mc) {
+                        (2, 1) => paste_masked::<2, 1>(dst, src, mask, false),
+                        (2, 4) => paste_masked::<2, 4>(dst, src, mask, false),
+                        (4, 1) => paste_masked::<4, 1>(dst, src, mask, false),
+                        (4, 4) => paste_masked::<4, 4>(dst, src, mask, false),
+                        _ => unreachable!(),
+                    }
                 }
             }
-        }
+        });
         Ok(())
     })
 }
