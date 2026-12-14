@@ -22,6 +22,12 @@ def test_split_merge(mode: str) -> None:
     assert_image_equal(source, Image.merge(mode, bands))
 
 
+@pytest.mark.parametrize(("mode", "count"), [("I", 1), ("F", 1), ("RGB;F", 3), ("RGBA;F", 4)])
+def test_merge_rejects_byte_bands_for_wide_modes(mode: str, count: int) -> None:
+    with pytest.raises(ValueError):
+        Image.merge(mode, [Image.new("L", (1, 1))] * count)
+
+
 @pytest.mark.parametrize("channels", (3, 4))
 @pytest.mark.parametrize("size", ((0, 5), (7, 1), (17, 3), (501, 401)))
 def test_float_split_preserves_sample_bits(channels: int, size: tuple[int, int]) -> None:

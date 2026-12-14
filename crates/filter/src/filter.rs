@@ -108,6 +108,9 @@ fn filter_lut(py: Python<'_>, image: &Image, mode: &str, channels: usize, size: 
 #[pyfunction]
 fn filter_merge(py: Python<'_>, mode: &str, bands: Vec<PyRef<'_, Image>>) -> PyResult<Image> {
     let mode = PixelMode::parse(mode)?;
+    if mode.is_wide_scalar() {
+        return Err(PyValueError::new_err("cannot merge L bands into a wide pixel mode"));
+    }
     if bands.len() != mode.channels() {
         return Err(PyValueError::new_err("wrong number of bands"));
     }
