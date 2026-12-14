@@ -113,3 +113,33 @@ impl PixelMode {
         matches!(self, Self::F | Self::RgbF | Self::RgbaF)
     }
 }
+
+impl std::str::FromStr for PixelMode {
+    type Err = PyErr;
+
+    fn from_str(value: &str) -> PyResult<Self> {
+        Self::parse(value)
+    }
+}
+
+impl std::fmt::Display for PixelMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PixelMode;
+
+    #[test]
+    fn mode_names_round_trip_with_exact_case() {
+        for name in [
+            "1", "L", "I", "F", "RGB;F", "RGBA;F", "I;16", "I;16L", "I;16B", "I;16N", "LA", "La", "PA", "RGB", "RGBA", "RGBa", "RGBX", "HSV", "CMYK",
+            "YCbCr", "LAB",
+        ] {
+            assert_eq!(name.parse::<PixelMode>().unwrap().to_string(), name);
+        }
+        assert!("rgba".parse::<PixelMode>().is_err());
+    }
+}
