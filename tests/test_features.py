@@ -105,7 +105,7 @@ def test_package_and_backend_versions() -> None:
         version = features.version(name)
         assert version is not None
         assert all(part.isdecimal() for part in version.split("."))
-    for name, prefix in (("png", "png "), ("jpg", "turbojpeg "), ("libtiff", "tiff "), ("gif", "gif "), ("bmp", "image "), ("avif", "ravif ")):
+    for name, prefix in (("png", "png "), ("jpg", "turbojpeg "), ("libtiff", "tiff "), ("gif", "gif "), ("bmp", "image "), ("avif", "libaom ")):
         assert features.version(name).startswith(prefix)
 
 

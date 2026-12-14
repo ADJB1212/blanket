@@ -34,6 +34,17 @@ def test_avif_interop(mode: str, writer: str) -> None:
     assert_raises(UnidentifiedImageError, lambda: Image.open(BytesIO(data[:32])))
 
 
+@pytest.mark.parametrize("effort", [1, 10])
+@pytest.mark.parametrize(("mode", "raw"), [("LA", bytes([20, 0, 128, 64, 250, 255])), ("RGBA", bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]))])
+def test_avif_single_row_preserves_color_and_alpha(mode: str, raw: bytes, effort: int) -> None:
+    source = Image.frombytes(mode, (3, 1), raw)
+    data = encode_image(source, "AVIF", quality=100, effort=effort)
+    expected = source.convert("RGBA").tobytes()
+    for reader in (Image, PillowImage):
+        actual = reader.open(BytesIO(data)).convert("RGBA").tobytes()
+        assert max(abs(a - b) for a, b in zip(actual, expected, strict=True)) <= 3
+
+
 def test_avif_extension(tmp_path: Path) -> None:
     path = tmp_path / "image.AVIF"
     Image.frombytes("RGB", (8, 8), bytes([255, 0, 0]) * 64).save(path, effort=1)

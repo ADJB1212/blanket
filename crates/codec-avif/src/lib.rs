@@ -1,10 +1,16 @@
-use blanket_codec_common::{DecodeError, SaveOptions, codec_error, validate_dimensions};
-use blanket_codec_image::{color_type, decode_rust_image};
-use blanket_core::parallel::{deterministic, with_rayon_worker_limit};
-use blanket_core::{Image, PixelMode};
-use image::{ExtendedColorType, ImageEncoder, ImageFormat as RustFormat};
-use pyo3::exceptions::PyValueError;
-use pyo3::prelude::*;
+mod encoder;
+
+use blanket_codec_common::{DecodeError, validate_dimensions};
+use blanket_codec_image::decode_rust_image;
+use blanket_core::Image;
+pub use encoder::encode_avif;
+use image::ImageFormat as RustFormat;
+
+pub fn encoder_version() -> String {
+    // SAFETY: libaom returns a static, null-terminated version string.
+    let version = unsafe { std::ffi::CStr::from_ptr(aom_sys::aom_codec_version_str()) };
+    format!("libaom {}", version.to_string_lossy())
+}
 
 pub fn decode_avif(data: &[u8]) -> Result<Image, DecodeError> {
     let context =
@@ -114,31 +120,12 @@ fn sequence_dimensions(data: &[u8]) -> Result<(u32, u32), String> {
     Ok((read(width_bits)? + 1, read(height_bits)? + 1))
 }
 
-pub fn encode_avif(image: &Image, pixels: &[u8], options: SaveOptions) -> PyResult<Vec<u8>> {
-    if !(1..=10).contains(&options.effort) {
-        return Err(PyValueError::new_err("AVIF effort must be between 1 and 10"));
-    }
-    let speed = 11 - options.effort;
-    let rgb;
-    let (pixels, color) = if image.pixel_mode() == PixelMode::L {
-        rgb = blanket_convert_kernels::simd::convert(pixels, PixelMode::L, PixelMode::Rgb);
-        (rgb.as_slice(), ExtendedColorType::Rgb8)
-    } else {
-        (pixels, color_type(image.pixel_mode()).map_err(codec_error)?)
-    };
-    let mut output = Vec::new();
-    with_rayon_worker_limit(|| {
-        image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut output, speed, options.quality)
-            .with_num_threads(deterministic().then_some(1))
-            .write_image(pixels, image.width(), image.height(), color)
-    })
-    .map_err(codec_error)?
-    .map_err(codec_error)?;
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
+    use blanket_codec_common::SaveOptions;
+    use blanket_core::PixelMode;
+    use pyo3::Python;
+
     use super::*;
 
     #[test]

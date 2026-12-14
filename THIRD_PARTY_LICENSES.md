@@ -51,7 +51,7 @@ codec dependencies:
 
 This software is based in part on the work of the Independent JPEG Group.
 JPEG XL's nested dependencies include Brotli (MIT), Highway (Apache-2.0),
-and LittleCMS (MIT). AVIF encoding also uses rav1e (BSD-2-Clause), and AVIF
+and LittleCMS (MIT). AVIF encoding uses libaom, and AVIF
 container parsing uses mp4parse (MPL-2.0). The generated notice directory
 contains the dependency license files.
 

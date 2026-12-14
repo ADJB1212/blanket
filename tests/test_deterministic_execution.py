@@ -55,10 +55,11 @@ def test_deterministic_execution_across_processes() -> None:
 
         compressed = image.encode("PNG", compressor=LosslessImageCompressor(effort=7))
         tiff = image.encode("TIFF", compression="tiff_lzw")
+        avif = image.encode("AVIF", effort=1)
         for encoded in (compressed, tiff):
             with Image.open(BytesIO(encoded)) as reopened:
                 assert reopened.convert("RGB").tobytes() == pixels
-        for data in (spread, palette, compressed, tiff, *augmented):
+        for data in (spread, palette, compressed, tiff, avif, *augmented):
             print(sha256(data).hexdigest())
         """)
     outputs = []
