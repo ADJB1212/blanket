@@ -74,8 +74,11 @@ impl BlendMode {
     }
 }
 
+fn color(mode: PixelMode) -> bool {
+    matches!(mode, PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF)
+}
+
 pub fn convert(image: &Image, mode: PixelMode, depth: Option<u8>) -> PyResult<Image> {
-    let color = |m| matches!(m, PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF);
     if !color(image.pixel_mode()) || !color(mode) {
         return Err(PyValueError::new_err("float color conversion requires RGB or RGBA modes"));
     }
@@ -248,7 +251,7 @@ pub fn values(image: &Image) -> PyResult<Vec<f32>> {
 }
 
 pub fn prepare(image: &Image, transfer: Transfer, alpha_mode: Alpha) -> PyResult<Image> {
-    if !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF) {
+    if !color(image.pixel_mode()) {
         return Err(PyValueError::new_err("linear-light processing requires RGB or RGBA color"));
     }
     let channels = image.pixel_mode().channels();
@@ -289,7 +292,7 @@ pub fn prepare(image: &Image, transfer: Transfer, alpha_mode: Alpha) -> PyResult
 }
 
 pub fn prepare_values(image: &Image, transfer: Transfer, alpha_mode: Alpha) -> PyResult<Vec<f32>> {
-    if !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba | PixelMode::RgbF | PixelMode::RgbaF) {
+    if !color(image.pixel_mode()) {
         return Err(PyValueError::new_err("linear-light processing requires RGB or RGBA color"));
     }
     let mut values = values(image)?;
@@ -358,7 +361,7 @@ pub fn composite_rgba(background: &Image, foreground: &Image, transfer: Transfer
 }
 
 pub fn finish(image: &Image, original: &Image, transfer: Transfer, alpha_mode: Alpha) -> PyResult<Image> {
-    if !image.pixel_mode().is_float() && !matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba) {
+    if !color(image.pixel_mode()) || !color(original.pixel_mode()) {
         return Err(PyValueError::new_err("requires RGB or RGBA color"));
     }
     if image.pixel_mode().channels() != original.pixel_mode().channels() {
@@ -414,6 +417,10 @@ pub fn finish(image: &Image, original: &Image, transfer: Transfer, alpha_mode: A
 }
 
 pub fn finish_values(image: &Image, original: &Image, transfer: Transfer, alpha_mode: Alpha, mut values: Vec<f32>) -> PyResult<Image> {
+    let expected = (image.width() as usize).checked_mul(image.height() as usize).and_then(|n| n.checked_mul(image.pixel_mode().channels()));
+    if !color(image.pixel_mode()) || !color(original.pixel_mode()) || expected != Some(values.len()) {
+        return Err(PyValueError::new_err("invalid color sample layout"));
+    }
     if image.pixel_mode().channels() == 4 {
         alpha(&mut values, if alpha_mode == Alpha::Premultiplied { AlphaOperation::Unpremultiply } else { AlphaOperation::ClampOutput });
     }
@@ -426,6 +433,17 @@ pub fn finish_values(image: &Image, original: &Image, transfer: Transfer, alpha_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_rejects_invalid_layouts_before_mapping() {
+        let rgb = Image::from_pixels(1, 1, PixelMode::Rgb, vec![0; 3], None).unwrap();
+        let rgba = Image::from_pixels(1, 1, PixelMode::Rgba, vec![0; 4], None).unwrap();
+        let gray = Image::from_pixels(1, 1, PixelMode::L, vec![0], None).unwrap();
+        for (src, dst, len) in [(&rgb, &rgba, 2), (&rgba, &rgb, 5), (&gray, &rgb, 1), (&rgb, &gray, 3)] {
+            assert!(finish_values(src, dst, Transfer::Srgb, Alpha::Straight, vec![0.0; len]).is_err());
+        }
+        assert!(finish(&rgb, &gray, Transfer::Linear, Alpha::Straight).is_err());
+    }
 
     #[test]
     fn bounded_composite_matches_full_image_intermediates() {
