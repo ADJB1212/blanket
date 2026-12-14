@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 __all__ = ["MAX_DECODED_BYTES", "Codec", "Video", "decode", "encode", "iter_frames", "write"]
 
 
-MAX_DECODED_BYTES: int | None = 2 * 1024**3
+MAX_DECODED_BYTES: int | None = 5 * 1024**3
 """Maximum total RGB pixel bytes for eager decoding and frame caching. Set to None to disable."""
 
 
@@ -239,7 +239,7 @@ def decode(path: FilePath) -> Video:
     Decode the first visual track of an MP4 into a ``Video``.
 
     This loads all frames into memory. The module's MAX_DECODED_BYTES limit
-    defaults to 2 GiB of decoded RGB pixels. Set it to None to disable the
+    defaults to 5 GiB of decoded RGB pixels. Set it to None to disable the
     limit for trusted inputs. Use ``iter_frames()`` to stream them
     one at a time. The returned video keeps the MP4 file open for ``tobytes()``
     and ``write()``.
