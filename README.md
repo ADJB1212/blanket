@@ -109,9 +109,7 @@ runtime is missing. See setup and diagnostics in the
   `video = Video.decode("clip.mp4")` and access an image with `video.frames[0]`.
   Native H.264, H.265, H.266, and AV1 decoding works without NumPy or `ffmpeg`.
   The bundled OpenH264 decoder handles 8-bit 4:2:0 AVC tracks (`avc1` and `avc3`).
-  Higher-depth videos decode to 16-bit RGB. Eager decoding and frame caching
-  default to 2 GiB of RGB pixel data. Adjust `Video.MAX_DECODED_BYTES` or set
-  it to `None` for trusted inputs. Streaming has no cumulative byte limit.
+  Higher-depth videos decode to 16-bit RGB.
 - **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
   XMP parsing, and metadata rewrites that leave the pixels alone.
 - **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected
