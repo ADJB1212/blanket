@@ -29,6 +29,11 @@ def test_path_construction_and_sequences(coordinates: object) -> None:
         assert actual[0] != copy[0]
 
 
+def test_oversized_coordinate_sequence() -> None:
+    with pytest.raises(MemoryError):
+        ImagePath.Path(range(2**60))
+
+
 @pytest.mark.parametrize("distance", [-1, 0, 1, 2, 2.5, 100])
 def test_compact_matches_pillow(distance: float) -> None:
     points = [(0, 0), (0, 0), (0.5, 0.5), (1, 1), (2, 1), (4, 4)]

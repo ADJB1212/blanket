@@ -42,7 +42,7 @@ impl Path {
 }
 
 pub(crate) fn parse_points(xy: &Bound<'_, PyAny>) -> PyResult<Vec<(f64, f64)>> {
-    let mut points = Vec::with_capacity(xy.len().unwrap_or(0));
+    let mut points = blanket_core::buffers::reserved(xy.len().unwrap_or(0))?;
     let mut pending = None;
     for value in xy.try_iter()? {
         let value = value?;
