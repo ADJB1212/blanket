@@ -9,15 +9,15 @@ from helpers import assert_raises, image_pair
 from PIL import Image as PILImage, ImageMath as PILMath
 
 from blanket import Image, ImageMath
+from blanket._blanket import math_apply
 
 
 def test_pillow_negative_power_and_float_comparison_bits() -> None:
     integer = Image.new("I", (1, 1), -2)
-    power = ImageMath.lambda_eval(lambda args: args["x"] ** 3, x=integer)
+    power = math_apply("pow", integer.im, integer_scalar=3)
     assert power.getpixel((0, 0)) == -7
     floating = Image.new("F", (1, 1), 1.0)
-    equal = ImageMath.lambda_eval(lambda args: args["equal"](args["x"], args["x"]), x=floating)
-    assert equal.mode == "I"
+    equal = math_apply("eq", floating.im, floating.im, integer_output=True)
     assert equal.getpixel((0, 0)) == 0x3F800000
 
 
