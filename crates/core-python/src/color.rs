@@ -3,6 +3,14 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyTuple};
 
+fn rgb_luminance(rgb: &[i64]) -> i128 {
+    (i128::from(rgb[0]) * i128::from(LUMA_RED)
+        + i128::from(rgb[1]) * i128::from(LUMA_GREEN)
+        + i128::from(rgb[2]) * i128::from(LUMA_BLUE)
+        + i128::from(LUMA_ROUND))
+        >> LUMA_BITS
+}
+
 fn clipped(value: &Bound<'_, PyAny>, maximum: u32) -> PyResult<u32> {
     if let Ok(value) = value.extract::<i128>() {
         Ok(value.clamp(0, i128::from(maximum)) as u32)
@@ -30,8 +38,7 @@ pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, 
         }
         let alpha = rgb.get(3).copied().unwrap_or(255);
         let mut values = if matches!(mode, "1" | "L" | "LA") {
-            let gray =
-                (rgb[0] * i64::from(LUMA_RED) + rgb[1] * i64::from(LUMA_GREEN) + rgb[2] * i64::from(LUMA_BLUE) + i64::from(LUMA_ROUND)) >> LUMA_BITS;
+            let gray = rgb_luminance(&rgb).clamp(0, 255) as i64;
             if mode == "LA" { vec![gray, alpha] } else { vec![gray] }
         } else if mode == "HSV" {
             let [r, g, b] = std::array::from_fn(|i| rgb[i].clamp(0, 255) as u8);
@@ -45,7 +52,7 @@ pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, 
         };
         if bit_depth != 8 {
             for value in &mut values {
-                *value = (*value * i64::from(maximum) + 127) / 255;
+                *value = ((*value).clamp(0, 255) * i64::from(maximum) + 127) / 255;
             }
         }
         if values.len() == 3 && mode == "CMYK" {
@@ -105,11 +112,7 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
             (product + (product >> 8)) >> 8
         };
         let components = if mode == "La" {
-            let gray = (i128::from(rgb[0]) * i128::from(LUMA_RED)
-                + i128::from(rgb[1]) * i128::from(LUMA_GREEN)
-                + i128::from(rgb[2]) * i128::from(LUMA_BLUE)
-                + i128::from(LUMA_ROUND))
-                >> LUMA_BITS;
+            let gray = rgb_luminance(&rgb);
             vec![premultiply(gray), i128::from(alpha)]
         } else {
             vec![premultiply(i128::from(rgb[0])), premultiply(i128::from(rgb[1])), premultiply(i128::from(rgb[2])), i128::from(alpha)]
@@ -118,11 +121,7 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
     }
     let components = match mode {
         "1" | "L" | "I" | "F" | "LA" | "I;16" | "I;16L" | "I;16B" | "I;16N" => {
-            let luminance = (i128::from(rgb[0]) * i128::from(LUMA_RED)
-                + i128::from(rgb[1]) * i128::from(LUMA_GREEN)
-                + i128::from(rgb[2]) * i128::from(LUMA_BLUE)
-                + i128::from(LUMA_ROUND))
-                >> LUMA_BITS;
+            let luminance = rgb_luminance(&rgb);
             if mode == "LA" {
                 return Ok((luminance, alpha).into_pyobject(py)?.into_any().unbind());
             }
@@ -157,4 +156,16 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
         }
     };
     Ok(PyTuple::new(py, components)?.into_any().unbind())
+}
+
+#[test]
+fn extreme_rgb_components_saturate_without_overflow() {
+    Python::initialize();
+    Python::attach(|py| {
+        let color = py.None();
+        let convert = |mode, depth, rgb| color_pixel(py, color.bind(py), mode, depth, Some(rgb)).unwrap();
+        assert_eq!(convert("L", 8, vec![i64::MAX, 0, 0]), [255]);
+        assert_eq!(convert("L", 8, vec![i64::MIN, 0, 0]), [0]);
+        assert_eq!(convert("RGB", 16, vec![i64::MAX, i64::MIN, 1]), [65535, 0, 257]);
+    });
 }
