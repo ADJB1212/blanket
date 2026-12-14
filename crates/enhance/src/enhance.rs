@@ -100,14 +100,23 @@ fn blend_bytes_uninit(first: &[u8], second: &[u8], output: &mut [std::mem::Maybe
         output[i..i + 16].write_copy_of_slice(&blended.to_array());
     }
     for ((&a, &b), dst) in first[done..].iter().zip(&second[done..]).zip(&mut output[done..]) {
-        dst.write((f32::from(a) + factor * (f32::from(b) - f32::from(a))) as u8);
+        dst.write(blend_byte(a, b, factor));
     }
+}
+
+fn blend_byte(a: u8, b: u8, factor: f32) -> u8 {
+    let (a, b) = (f32::from(a), f32::from(b));
+    #[cfg(target_arch = "aarch64")]
+    let value = factor.mul_add(b - a, a);
+    #[cfg(not(target_arch = "aarch64"))]
+    let value = a + factor * (b - a);
+    value as u8
 }
 
 #[cfg(test)]
 fn blend_bytes_scalar(first: &[u8], second: &[u8], output: &mut [u8], factor: f32) {
     for ((&a, &b), dst) in first.iter().zip(second).zip(output) {
-        *dst = (f32::from(a) + factor * (f32::from(b) - f32::from(a))) as u8;
+        *dst = blend_byte(a, b, factor);
     }
 }
 
@@ -522,6 +531,16 @@ mod tests {
             let mut actual = vec![0u8; 35];
             blend_bytes(&first, &second, &mut actual, factor);
             assert_eq!(actual, expected, "factor={factor}");
+        }
+    }
+
+    #[test]
+    fn blend_rounding_is_independent_of_vector_boundaries() {
+        let expected = if cfg!(target_arch = "aarch64") { 114 } else { 115 };
+        for len in [15, 16, 17, 33] {
+            let mut output = vec![0; len];
+            blend_bytes(&[250; 33][..len], &[0; 33][..len], &mut output, 0.54);
+            assert_eq!(output, vec![expected; len]);
         }
     }
 
