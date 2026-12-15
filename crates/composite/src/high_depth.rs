@@ -231,6 +231,12 @@ fn composite_chunk(background: &[u16], source: &[u16], output: &mut [u8], maximu
 }
 
 fn composite_values(dst: [Samples; 4], src: [Samples; 4], maximum: u64) -> [Samples; 4] {
+    if src[3].simd_eq(Samples::splat(0)).all() {
+        return dst;
+    }
+    if src[3].simd_eq(Samples::splat(maximum as u16)).all() {
+        return src;
+    }
     let a = src[3].cast::<f64>();
     let b = dst[3].cast::<f64>() * (Simd::splat(maximum as f64) - a);
     let alpha = a * Simd::splat(maximum as f64) + b;
@@ -431,6 +437,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn uniform_alpha_blocks_preserve_exact_samples() {
+        for maximum in [1023_u64, 4095, 65535] {
+            let dst = [Samples::splat(123); 4];
+            let mut src = [Samples::splat(719); 4];
+            src[3] = Samples::splat(0);
+            assert_eq!(composite_values(dst, src, maximum), dst);
+            src[3] = Samples::splat(maximum as u16);
+            assert_eq!(composite_values(dst, src, maximum), src);
         }
     }
 
