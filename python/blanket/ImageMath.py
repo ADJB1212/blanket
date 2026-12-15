@@ -42,13 +42,18 @@ class _Operand:
     def _apply(self, operation: str, left: _Operand | float, right: _Operand | float | None = None, *, integer_output: bool = False) -> _Operand:
         """Apply a native math operation to operands or scalars."""
         operand, value, reverse = (left, right, False) if isinstance(left, _Operand) else (right, left, True)
-        if isinstance(operand, _Operand) and (operand.im.mode == "F" or isinstance(value, float)) and isinstance(value, (int, float)):
-            operand.im._ensure_loaded()
-            return _Operand(Image.Image(math_apply(operation, operand.im._native, integer_output=integer_output, scalar=float(value), reverse=reverse)))
-        if isinstance(operand, _Operand) and operand.im.mode in _INTEGER_MODES and isinstance(value, int):
-            operand.im._ensure_loaded()
-            value = ((index(value) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-            return _Operand(Image.Image(math_apply(operation, operand.im._native, integer_output=integer_output, integer_scalar=value, reverse=reverse)))
+        if isinstance(operand, _Operand) and isinstance(value, (int, float)):
+            image = operand.im
+            mode = image.mode
+            if mode == "F" or isinstance(value, float):
+                image._ensure_loaded()
+                return _Operand(Image.Image(math_apply(operation, image._native, integer_output=integer_output, scalar=float(value), reverse=reverse)))
+            if mode in _INTEGER_MODES:
+                image._ensure_loaded()
+                scalar = index(value)
+                if not -0x80000000 <= scalar < 0x80000000:
+                    scalar = ((scalar + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+                return _Operand(Image.Image(math_apply(operation, image._native, integer_output=integer_output, integer_scalar=scalar, reverse=reverse)))
         first = self._coerce(left)
         second = None if right is None else self._coerce(right)
         first._ensure_loaded()
