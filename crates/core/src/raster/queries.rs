@@ -5,6 +5,31 @@ const COLOR_TABLE_SIZE: usize = 1 << COLOR_TABLE_BITS;
 
 pub(super) type ColorCounts = [(u64, usize, usize); COLOR_TABLE_SIZE];
 
+pub(super) fn bilevel_equal(first: &[u8], second: &[u8]) -> bool {
+    use std::simd::Simd;
+    use std::simd::cmp::SimdPartialEq;
+
+    let (a, tail_a) = first.as_chunks::<64>();
+    let (b, tail_b) = second.as_chunks::<64>();
+    let zero = Simd::splat(0);
+    a.iter().zip(b).all(|(&a, &b)| Simd::from_array(a).simd_eq(zero) == Simd::from_array(b).simd_eq(zero))
+        && tail_a.iter().zip(tail_b).all(|(&a, &b)| (a != 0) == (b != 0))
+}
+
+#[test]
+fn bilevel_equality_ignores_nonzero_magnitude() {
+    for len in [0, 1, 63, 64, 65, 129] {
+        let a = vec![1; len];
+        let mut b = vec![255; len + 1];
+        assert!(bilevel_equal(&a, &b[1..]));
+        for i in 1..=len {
+            b[i] = 0;
+            assert!(!bilevel_equal(&a, &b[1..]));
+            b[i] = 255;
+        }
+    }
+}
+
 pub(super) fn bounding_box_packed<const C: usize>(pixels: &[u8], width: usize, mask: [u8; C]) -> Option<(usize, usize, usize, usize)> {
     use crate::pixels::Bytes;
 

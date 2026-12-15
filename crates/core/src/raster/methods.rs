@@ -653,7 +653,7 @@ impl Image {
         if std::ptr::eq(first, second) {
             return Ok(true);
         }
-        Ok(py.detach(|| if self.mode == PixelMode::One { first.iter().zip(second).all(|(&a, &b)| (a != 0) == (b != 0)) } else { first == second }))
+        Ok(py.detach(|| if self.mode == PixelMode::One { super::queries::bilevel_equal(first, second) } else { first == second }))
     }
 
     pub fn copy(&self, py: Python<'_>) -> PyResult<Self> {
