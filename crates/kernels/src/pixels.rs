@@ -358,7 +358,15 @@ pub fn swap_red_blue<const I: usize, const O: usize>(source: &[u8], output: &mut
 
 pub fn samples_in_range(source: &[u8], bit_depth: u8) -> bool {
     let maximum = ((1_u32 << bit_depth) - 1) as u16;
-    let (blocks, tail) = source.as_chunks::<32>();
+    // A set bit above the sample depth survives OR across the entire block.
+    let (blocks, tail) = source.as_chunks::<256>();
+    for block in blocks {
+        let bits = block.as_chunks::<32>().0.iter().fold(Samples::splat(0), |bits, bytes| bits | load_u16::<false>(bytes));
+        if bits.simd_gt(Samples::splat(maximum)).any() {
+            return false;
+        }
+    }
+    let (blocks, tail) = tail.as_chunks::<32>();
     blocks.iter().all(|block| load_u16::<false>(block).simd_le(Simd::splat(maximum)).all())
         && tail.as_chunks::<2>().0.iter().all(|&bytes| u16::from_le_bytes(bytes) <= maximum)
 }
@@ -443,6 +451,24 @@ pub fn extract_sample_channel(source: &[u8], channels: usize, channel: usize) ->
 #[cfg(test)]
 mod channel_swap_tests {
     use super::*;
+
+    #[test]
+    fn range_check_detects_invalid_samples_at_every_offset() {
+        for depth in [10, 12, 16] {
+            let max = ((1_u32 << depth) - 1) as u16;
+            let mut data = vec![0];
+            data.extend(max.to_le_bytes().repeat(275));
+            assert!(samples_in_range(&data[1..], depth));
+            if depth != 16 {
+                for sample in 0..275 {
+                    let high = 2 + sample * 2;
+                    data[high] ^= 128;
+                    assert!(!samples_in_range(&data[1..], depth));
+                    data[high] ^= 128;
+                }
+            }
+        }
+    }
 
     #[test]
     fn histogram_vectors_preserve_overflow_extrema_and_tails() {
