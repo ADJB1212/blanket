@@ -302,7 +302,8 @@ fn reduce(py: Python<'_>, image: &Image, factor: (u32, u32), bounds: (u32, u32, 
     let source = image.pixel_data()?;
     let c = image.pixel_mode().channels();
     if factor == (1, 1) {
-        return output(image, size, reduction_crop(source, image.width(), bounds, c)?);
+        let pixels = py.detach(|| reduction_crop(source, image.width(), bounds, c))?;
+        return output(image, size, pixels);
     }
     let mut pixels = buffer(size, c)?;
     py.detach(|| -> PyResult<()> {
