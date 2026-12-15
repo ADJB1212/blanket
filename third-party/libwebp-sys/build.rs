@@ -1,4 +1,5 @@
-use std::{env, process::Command};
+use std::env;
+use std::process::Command;
 
 const VERSION: &str = "1.6.0";
 
@@ -50,6 +51,7 @@ fn build_from_source() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::rename(checkout, &source)?;
     }
     println!("cargo:warning=building libwebp {tag} from source");
+    let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     let install = cmake::Config::new(&source)
         .out_dir(out.join(format!("libwebp-build-{tag}")))
         .profile("Release")
@@ -70,6 +72,7 @@ fn build_from_source() -> Result<(), Box<dyn std::error::Error>> {
         .define("WEBP_BUILD_WEBPINFO", "OFF")
         .define("WEBP_BUILD_WEBP_JS", "OFF")
         .define("WEBP_BUILD_FUZZTEST", "OFF")
+        .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs)
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());

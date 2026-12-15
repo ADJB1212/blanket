@@ -22,31 +22,21 @@ ARM64)
 	;;
 esac
 
-clone_flags=()
 case "$name" in
 aom)
 	repository=https://aomedia.googlesource.com/aom
-	clone_flags=(--depth 1)
 	;;
 x265)
 	repository=https://github.com/Multicorewareinc/x265.git
-	clone_flags=(--depth 1)
 	;;
 libde265)
 	repository=https://github.com/strukturag/libde265.git
-	clone_flags=(--depth 1)
 	;;
 dav1d)
 	repository=https://code.videolan.org/videolan/dav1d.git
-	clone_flags=(--depth 1)
 	;;
 libheif)
 	repository=https://github.com/strukturag/libheif.git
-	clone_flags=(--depth 1)
-	;;
-libjxl)
-	repository=https://github.com/libjxl/libjxl.git
-	clone_flags=(--depth 1)
 	;;
 *)
 	echo "Unknown dependency: $name" >&2
@@ -57,11 +47,7 @@ esac
 if [[ -n ${BLANKET_SOURCE_ROOT:-} ]]; then
 	cp -R "$BLANKET_SOURCE_ROOT/$name" "$source_dir"
 else
-	git clone --branch "$version" "${clone_flags[@]}" "$repository" "$source_dir"
-	if [[ $name == libjxl ]]; then
-		git -C "$source_dir" submodule update --init --force --depth 1 -- \
-			third_party/brotli third_party/highway third_party/lcms
-	fi
+	git clone --branch "$version" --depth 1 "$repository" "$source_dir"
 fi
 bash scripts/collect_release_licenses.sh "$source_dir" "$prefix/share/blanket-licenses/$name"
 
@@ -119,26 +105,6 @@ libheif)
 		-DAOM_INCLUDE_DIR="$deps_dir/aom/include" \
 		-DAOM_LIBRARY="$deps_dir/aom/lib/libaom.a"
 	;;
-libjxl)
-	libjxl_macos_flags=()
-	if [[ $RUNNER_OS == macOS ]]; then
-		libjxl_macos_flags=(-DCMAKE_AR="$(brew --prefix llvm)/bin/llvm-ar" -DCMAKE_RANLIB="$(brew --prefix llvm)/bin/llvm-ranlib")
-	fi
-
-	cmake -S "$source_dir" -B "$source_dir/build" -G Ninja \
-		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DBUILD_TESTING=OFF \
-		-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PROJECT_LIBJXL_INCLUDE="$PWD/scripts/release_jxl_cms.cmake" \
-		-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DJPEGXL_ENABLE_TOOLS=OFF \
-		-DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF \
-		-DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF \
-		-DJPEGXL_ENABLE_JNI=OFF -DJPEGXL_ENABLE_SJPEG=OFF \
-		-DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_BUNDLE_LIBPNG=OFF \
-		-DJPEGXL_ENABLE_FUZZERS=OFF -DJPEGXL_ENABLE_DEVTOOLS=OFF \
-		-DJPEGXL_ENABLE_VIEWERS=OFF -DJPEGXL_ENABLE_PLUGINS=OFF \
-		-DJPEGXL_ENABLE_COVERAGE=OFF -DJPEGXL_TEST_TOOLS=OFF \
-		-DJPEGXL_ENABLE_WASM_THREADS=OFF -DJPEGXL_ENABLE_LTO=ON \
-		-DJPEGXL_ENABLE_SKCMS=OFF "${libjxl_macos_flags[@]}"
-	;;
 esac
 
 if [[ $name == dav1d ]]; then
@@ -166,23 +132,5 @@ libde265)
 		ld.lld -r --undefined=__cpu_indicator_init --undefined=__cpu_model "$gcc_runtime" -o "$cpu_features"
 		llvm-ar rcs "$prefix/lib/libde265.a" "$cpu_features"
 	fi
-	;;
-libjxl)
-	# Keep JPEG XL's vendored Little CMS separate from Blanket's Little CMS.
-	lcms_archive="$source_dir/build/third_party/liblcms2.a"
-	cms_archive="$prefix/lib/libjxl_cms.a"
-	symbols="$source_dir/lcms-symbols.txt"
-	symbol_prefix=blanket_jxl_
-	if [[ $RUNNER_OS == macOS ]]; then
-		symbol_prefix=_blanket_jxl
-	fi
-	llvm-nm --extern-only --defined-only --just-symbol-name "$lcms_archive" |
-		awk -v prefix="$symbol_prefix" 'NF == 1 && $1 !~ /:$/ {print $1, prefix $1}' >"$symbols"
-	test -s "$symbols"
-	llvm-objcopy --redefine-syms="$symbols" "$lcms_archive" "$source_dir/liblcms2.a"
-	llvm-objcopy --redefine-syms="$symbols" "$cms_archive" "$source_dir/libjxl_cms_objects.a"
-	llvm-ar qcLs "$source_dir/libjxl_cms.a" "$source_dir/libjxl_cms_objects.a" "$source_dir/liblcms2.a"
-	mv "$source_dir/libjxl_cms.a" "$cms_archive"
-	PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --static --exists libjxl libjxl_threads libjxl_cms
 	;;
 esac

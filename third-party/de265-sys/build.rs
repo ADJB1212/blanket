@@ -39,7 +39,7 @@ fn build_from_source() {
         assert!(status.success(), "failed to clone libde265 {tag}: {status}");
         fs::rename(&staging, &source).expect("failed to move libde265 source into place");
     }
-
+    let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     let install = cmake::Config::new(&source)
         .out_dir(out_dir.join(format!("libde265-build-{tag}")))
         .profile("Release")
@@ -49,6 +49,7 @@ fn build_from_source() {
         .define("ENABLE_DECODER", "OFF")
         .define("ENABLE_SDL", "OFF")
         .define("ENABLE_SHERLOCK265", "OFF")
+        .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs)
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());

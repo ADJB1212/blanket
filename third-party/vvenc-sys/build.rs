@@ -36,7 +36,7 @@ fn build_from_source() {
         assert!(status.success(), "failed to clone vvenc {tag}: {status}");
         fs::rename(&staging, &source).expect("failed to move vvenc source into place");
     }
-
+    let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     let install = cmake::Config::new(&source)
         .out_dir(out_dir.join(format!("vvenc-build-{tag}")))
         .profile("Release")
@@ -47,6 +47,7 @@ fn build_from_source() {
         .define("VVENC_ENABLE_LINK_TIME_OPT", "OFF")
         .define("VVENC_ENABLE_WERROR", "OFF")
         .define("VVENC_TOPLEVEL_OUTPUT_DIRS", "OFF")
+        .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs)
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());

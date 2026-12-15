@@ -39,7 +39,7 @@ fn build_from_source() {
         assert!(status.success(), "failed to clone vvdec {tag}: {status}");
         fs::rename(&staging, &source).expect("failed to move vvdec source into place");
     }
-
+    let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     let install = cmake::Config::new(&source)
         .out_dir(out_dir.join(format!("vvdec-build-{tag}")))
         .profile("Release")
@@ -50,6 +50,7 @@ fn build_from_source() {
         .define("VVDEC_ENABLE_WERROR", "OFF")
         .define("VVDEC_TOPLEVEL_OUTPUT_DIRS", "OFF")
         .define("VVDEC_LIBRARY_ONLY", "OFF")
+        .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs)
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());

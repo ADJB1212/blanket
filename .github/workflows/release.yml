@@ -24,9 +24,6 @@ env:
   LCMS2_STATIC: "1"
   DAV1D_STATIC: "1"
   LIBHEIF_STATIC: "1"
-  LIBJXL_STATIC: "1"
-  LIBJXL_CMS_STATIC: "1"
-  LIBJXL_THREADS_STATIC: "1"
   X264_STATIC: "1"
   X265_STATIC: "1"
   LIBVVENC_NO_PKG_CONFIG: "1"
@@ -45,7 +42,6 @@ jobs:
       libde265-version: ${{ steps.versions.outputs.libde265 }}
       dav1d-version: ${{ steps.versions.outputs.dav1d }}
       libheif-version: ${{ steps.versions.outputs.libheif }}
-      libjxl-version: ${{ steps.versions.outputs.libjxl }}
     steps:
       - name: Set codec versions
         id: versions
@@ -55,7 +51,6 @@ jobs:
           echo "libde265=v1.1.3" >> "$GITHUB_OUTPUT"
           echo "dav1d=1.5.5" >> "$GITHUB_OUTPUT"
           echo "libheif=v1.23.7" >> "$GITHUB_OUTPUT"
-          echo "libjxl=v0.13.0" >> "$GITHUB_OUTPUT"
       - name: Ensure release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -137,19 +132,8 @@ jobs:
       libde265-version: ${{ needs.prepare.outputs.libde265-version }}
       dav1d-version: ${{ needs.prepare.outputs.dav1d-version }}
 
-  libjxl:
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-26.04, ubuntu-26.04-arm, macos-latest]
-    uses: ./.github/workflows/build-libjxl.yml
-    with:
-      runner: ${{ matrix.runner }}
-      version: ${{ needs.prepare.outputs.libjxl-version }}
-
   linux:
-    needs: [prepare, libheif, libjxl]
+    needs: [prepare, libheif]
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -162,7 +146,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
-      BUILD_FEATURES: gpu-cuda,static-lcms2,build-libwebp
+      BUILD_FEATURES: jxl-vendored,gpu-cuda,static-lcms2,build-libwebp
     container:
       image: ${{ format('quay.io/pypa/manylinux_2_28_{0}', matrix.target == 'aarch64-unknown-linux-gnu' && 'aarch64' || 'x86_64') }}
       options: --cap-add=SYS_NICE
@@ -182,7 +166,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.target }}-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', 'third-party/vvenc-sys/build.rs', 'third-party/libwebp-sys/build.rs') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.target }}-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', 'third-party/vvenc-sys/build.rs', 'third-party/libwebp-sys/build.rs', 'third-party/jpegxl-src/**') }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "latest"
@@ -229,17 +213,10 @@ jobs:
           path: ~/deps/libheif
           key: static-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
-      - name: Restore libjxl
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/deps/libjxl
-          key: static-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
-          fail-on-cache-miss: true
-
       - name: Setup codec paths
         run: |
-          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig:$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libjxl" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig:$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif" >> "$GITHUB_ENV"
       - name: Verify codec versions
         run: |
           pkg-config --modversion dav1d
@@ -247,7 +224,6 @@ jobs:
           pkg-config --modversion x265
           pkg-config --modversion libde265
           pkg-config --modversion libheif
-          pkg-config --modversion libjxl
       - name: Prepare third-party licenses
         run: bash scripts/prepare_release_licenses.sh
       - name: Build wheels
@@ -286,12 +262,12 @@ jobs:
           path: dist/*.whl
 
   macos:
-    needs: [prepare, libheif, libjxl]
+    needs: [prepare, libheif]
     timeout-minutes: 60
     runs-on: macos-latest
     env:
       UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
-      BUILD_FEATURES: gpu-metal,static-lcms2,build-libwebp
+      BUILD_FEATURES: jxl-vendored,gpu-metal,static-lcms2,build-libwebp
     steps:
       - uses: actions/checkout@v7
         with:
@@ -305,7 +281,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.libjxl-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', 'third-party/vvenc-sys/build.rs', 'third-party/libwebp-sys/build.rs') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-static-codecs-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}-${{ needs.prepare.outputs.libheif-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', 'third-party/vvenc-sys/build.rs', 'third-party/libwebp-sys/build.rs', 'third-party/jpegxl-src/**') }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
@@ -374,16 +350,10 @@ jobs:
           path: ~/deps/libheif
           key: static-v1-libheif-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libheif-version }}-${{ needs.prepare.outputs.aom-version }}-${{ needs.prepare.outputs.x265-version }}-${{ needs.prepare.outputs.libde265-version }}-${{ needs.prepare.outputs.dav1d-version }}
           fail-on-cache-miss: true
-      - name: Restore libjxl
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/deps/libjxl
-          key: static-v1-libjxl-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.libjxl-version }}
-          fail-on-cache-miss: true
       - name: Setup codec paths
         run: |
-          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig:$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig:$HOME/deps/libjxl/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif:$HOME/deps/libjxl" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$HOME/deps/x265/lib/pkgconfig:$HOME/deps/dav1d/lib/pkgconfig:$HOME/deps/aom/lib/pkgconfig:$HOME/deps/libde265/lib/pkgconfig:$HOME/deps/libheif/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$HOME/deps/dav1d:$HOME/deps/aom:$HOME/deps/x265:$HOME/deps/libde265:$HOME/deps/libheif" >> "$GITHUB_ENV"
       - name: Verify codec versions
         run: |
           pkg-config --modversion dav1d
@@ -391,7 +361,6 @@ jobs:
           pkg-config --modversion x265
           pkg-config --modversion libde265
           pkg-config --modversion libheif
-          pkg-config --modversion libjxl
       - name: Prepare third-party licenses
         run: bash scripts/prepare_release_licenses.sh
       - name: Build wheels

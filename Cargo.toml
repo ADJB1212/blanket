@@ -61,6 +61,7 @@ members = [
 ]
 exclude = [
     "third-party/dav1d-sys",
+    "third-party/jpegxl-src",
     "third-party/flo_curves",
     "third-party/lcms2",
     "third-party/lcms2-sys",
@@ -151,6 +152,7 @@ roxmltree = { version = "0.21", default-features = false, features = ["std", "po
 lcms2-sys = { path = "third-party/lcms2-sys" }
 lcms2 = { path = "third-party/lcms2" }
 dav1d-sys = { path = "third-party/dav1d-sys" }
+jpegxl-src = { path = "third-party/jpegxl-src" }
 libheif-sys = { path = "third-party/libheif-sys" }
 libwebp-sys = { path = "third-party/libwebp-sys" }
 turbojpeg = { path = "third-party/turbojpeg" }

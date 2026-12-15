@@ -36,7 +36,7 @@ fn build_from_source() {
         assert!(status.success(), "failed to clone aom {tag}: {status}");
         fs::rename(&staging, &source).expect("failed to move aom source into place");
     }
-
+    let jobs = env::var("NUM_JOBS").expect("Cargo must set NUM_JOBS");
     let install = cmake::Config::new(&source)
         .out_dir(out_dir.join(format!("aom-build-{tag}")))
         .profile("Release")
@@ -49,6 +49,7 @@ fn build_from_source() {
         .define("ENABLE_EXAMPLES", "OFF")
         .define("ENABLE_TESTS", "OFF")
         .define("ENABLE_TOOLS", "OFF")
+        .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs)
         .build();
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
