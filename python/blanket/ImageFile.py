@@ -103,9 +103,12 @@ class Parser:
         """
         if self._closed:
             raise ValueError("closed image parser")
-        view = data if isinstance(data, bytes) else memoryview(data)
+        view = data if isinstance(data, (bytes, memoryview)) else memoryview(data)
         if isinstance(view, memoryview):
-            view = view.cast("B") if view.c_contiguous else view.tobytes()
+            if not view.c_contiguous:
+                view = view.tobytes()
+            elif view.ndim != 1 or view.format != "B":
+                view = view.cast("B")
         try:
             decoder = self._decoder
             offset = 0

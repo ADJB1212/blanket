@@ -15,9 +15,13 @@ pub fn with_stream_bytes<T>(data: &Bound<'_, PyAny>, read: impl FnOnce(&[u8]) ->
     if let Ok(bytes) = data.cast::<PyBytes>() {
         return read(bytes.as_bytes());
     }
+    let converted;
     let view = match data.cast::<PyMemoryView>() {
-        Ok(view) => view.clone(),
-        Err(_) => PyMemoryView::from(data)?,
+        Ok(view) => view,
+        Err(_) => {
+            converted = PyMemoryView::from(data)?;
+            &converted
+        }
     };
     if let Ok(owner) = view.getattr("obj")?.cast_into_exact::<PyBytes>()
         && let Ok(buffer) = PyBuffer::<u8>::get(view.as_any())
