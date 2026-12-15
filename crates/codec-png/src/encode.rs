@@ -84,14 +84,23 @@ fn filter(current: &[u8], previous: &[u8], channels: usize, output: &mut [u8]) {
     for i in 0..channels {
         dst[i] = scalar(current[i], 0, previous[i], 0)[choice];
     }
-    for i in (channels..end).step_by(16) {
-        let values = residuals(
-            Bytes::from_slice(&current[i..]),
-            Bytes::from_slice(&current[i - channels..]),
-            Bytes::from_slice(&previous[i..]),
-            Bytes::from_slice(&previous[i - channels..]),
-        );
-        values[choice].copy_to_slice(&mut dst[i..i + 16]);
+    fn write<const FILTER: usize>(current: &[u8], previous: &[u8], channels: usize, dst: &mut [u8]) {
+        for (block, out) in dst[channels..].as_chunks_mut::<16>().0.iter_mut().enumerate() {
+            let i = block * 16;
+            let values = residuals(
+                Bytes::from_slice(&current[i + channels..]),
+                Bytes::from_slice(&current[i..]),
+                Bytes::from_slice(&previous[i + channels..]),
+                Bytes::from_slice(&previous[i..]),
+            );
+            *out = values[FILTER].to_array();
+        }
+    }
+    match choice {
+        0 => write::<0>(current, previous, channels, dst),
+        1 => write::<1>(current, previous, channels, dst),
+        2 => write::<2>(current, previous, channels, dst),
+        _ => write::<3>(current, previous, channels, dst),
     }
     for i in end..current.len() {
         dst[i] = scalar(current[i], current[i - channels], previous[i], previous[i - channels])[choice];
