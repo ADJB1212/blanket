@@ -46,9 +46,34 @@ impl<'a> IntegerInput<'a> {
 #[inline(always)]
 pub(super) fn apply_integer(output: &mut [std::mem::MaybeUninit<[u8; 4]>], a: IntegerInput<'_>, b: IntegerInput<'_>, op: Operation, reverse: bool) {
     let end = if matches!(op, Operation::Pow) { 0 } else { output.len() / 4 * 4 };
-    for i in (0..end).step_by(4) {
-        let (a, b) = if reverse { (b.vector(i), a.vector(i)) } else { (a.vector(i), b.vector(i)) };
-        output[i..i + 4].write_copy_of_slice(&integer(op, a, b).to_array().map(i32::to_le_bytes));
+    let dst = output[..end].as_chunks_mut::<4>().0;
+    let write = |dst: &mut [std::mem::MaybeUninit<[u8; 4]>; 4], left, right| {
+        let (left, right) = if reverse { (right, left) } else { (left, right) };
+        dst.write_copy_of_slice(&integer(op, left, right).to_array().map(i32::to_le_bytes));
+    };
+    match (a, b) {
+        (IntegerInput::Wide(left), IntegerInput::Scalar(value)) => {
+            let right = i32x4::splat(value);
+            for (dst, left) in dst.iter_mut().zip(left[..end].as_chunks::<4>().0) {
+                write(dst, i32x4::from_array(left.map(i32::from_le_bytes)), right);
+            }
+        }
+        (IntegerInput::Bytes(left), IntegerInput::Scalar(value)) => {
+            let right = i32x4::splat(value);
+            for (dst, left) in dst.iter_mut().zip(left[..end].as_chunks::<4>().0) {
+                write(dst, std::simd::Simd::from_array(*left).cast(), right);
+            }
+        }
+        (IntegerInput::Wide(left), IntegerInput::Wide(right)) => {
+            for ((dst, left), right) in dst.iter_mut().zip(left[..end].as_chunks::<4>().0).zip(right[..end].as_chunks::<4>().0) {
+                write(dst, i32x4::from_array(left.map(i32::from_le_bytes)), i32x4::from_array(right.map(i32::from_le_bytes)));
+            }
+        }
+        _ => {
+            for (i, dst) in dst.iter_mut().enumerate() {
+                write(dst, a.vector(i * 4), b.vector(i * 4));
+            }
+        }
     }
     for (i, out) in output.iter_mut().enumerate().skip(end) {
         let (a, b) = if reverse { (b.sample(i), a.sample(i)) } else { (a.sample(i), b.sample(i)) };
