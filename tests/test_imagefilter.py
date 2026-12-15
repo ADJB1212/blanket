@@ -361,6 +361,17 @@ def test_native_filter_size_and_nonfinite_radii_are_safe() -> None:
             assert_raises(ValueError, lambda: image.filter(cls(radius)), match="radius")
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, ">f4"])
+def test_lut_reads_mutable_strided_array(dtype) -> None:
+    source = Image.new("RGB", (3, 1), (12, 53, 214))
+    values = np.linspace(-0.25, 1.25, 48, dtype=dtype)[::2]
+    lut = ImageFilter.Color3DLUT(2, values, _copy_table=False)
+    for value in (0.25, 0.75):
+        values[::3] = value
+        expected = ImageFilter.Color3DLUT(2, values.tolist())
+        assert source.filter(lut).tobytes() == source.filter(expected).tobytes()
+
+
 def test_lut_transform_copy_and_mutation() -> None:
     actual = ImageFilter.Color3DLUT.generate((2, 3, 4), lambda r, g, b: (r, g, b))
     expected = PillowFilter.Color3DLUT.generate((2, 3, 4), lambda r, g, b: (r, g, b))

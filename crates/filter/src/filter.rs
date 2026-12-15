@@ -6,8 +6,10 @@ use blanket_filter_blur::filter_blur_python;
 pub use blanket_filter_blur::{filter_blur, filter_unsharp};
 pub use blanket_filter_neighborhood::filter_rank;
 use blanket_filter_neighborhood::{filter_kernel, filter_mode};
+use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyMemoryView;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::distance::register(module)?;
@@ -37,8 +39,29 @@ const LUT_POSITION_BITS: u32 = 18;
 const LUT_BLEND_BITS: u32 = 15;
 const LUT_BLEND_SCALE: i32 = 1 << LUT_BLEND_BITS;
 
+fn lut_values(py: Python<'_>, table: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
+    if table.is_exact_instance_of::<PyMemoryView>() {
+        if let Ok(buffer) = PyBuffer::<f32>::get(table)
+            && buffer.dimensions() == 1
+        {
+            let mut values = vec![0.0; buffer.len_bytes() / 4];
+            buffer.copy_to_slice(py, &mut values)?;
+            return Ok(values);
+        }
+        if let Ok(buffer) = PyBuffer::<f64>::get(table)
+            && buffer.dimensions() == 1
+        {
+            let mut values = vec![0.0; buffer.len_bytes() / 8];
+            buffer.copy_to_slice(py, &mut values)?;
+            return Ok(values.into_iter().map(|v| v as f32).collect());
+        }
+    }
+    table.extract()
+}
+
 #[pyfunction]
-fn filter_lut(py: Python<'_>, image: &Image, mode: &str, channels: usize, size: (usize, usize, usize), table: Vec<f32>) -> PyResult<Image> {
+fn filter_lut(py: Python<'_>, image: &Image, mode: &str, channels: usize, size: (usize, usize, usize), table: &Bound<'_, PyAny>) -> PyResult<Image> {
+    let table = lut_values(py, table)?;
     if blanket_core::samples::supported(image) {
         return py.detach(|| crate::lut_samples::lut(image, mode, channels, size, &table));
     }

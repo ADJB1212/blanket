@@ -16,6 +16,7 @@ from __future__ import annotations
 
 __lazy_modules__ = {"collections.abc", "blanket._blanket", "itertools", "math"}
 
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from itertools import product
@@ -58,7 +59,7 @@ from ._blanket import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
     from typing import Protocol, Self, SupportsInt
 
     from ._blanket import _Image
@@ -2120,4 +2121,10 @@ class Color3DLUT(MultibandFilter):
             ```
 
         """
-        return filter_lut(image, self.mode or image.mode, self.channels, self.size, self.table)
+        table = self.table
+        if type(table) is getattr(sys.modules.get("numpy"), "ndarray", None):
+            # Preserve custom iteration for array subclasses and non-native formats.
+            view = memoryview(cast("Buffer", table))
+            if view.ndim == 1 and view.format in ("f", "d"):
+                table = cast("_FlatTable", view)
+        return filter_lut(image, self.mode or image.mode, self.channels, self.size, table)
