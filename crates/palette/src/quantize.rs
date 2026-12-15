@@ -103,10 +103,11 @@ fn average(histogram: &[(Color, u64)]) -> Color {
 // Pillow's supplied-palette converter searches on a six-bit RGB grid.
 fn palette_nearest(color: Color, palette: &PaletteSearch<'_>, cache: &mut [u16]) -> usize {
     let key = ((color[0] as usize >> 2) << 12) | ((color[1] as usize >> 2) << 6) | (color[2] as usize >> 2);
-    if cache[key] == 256 {
-        cache[key] = palette.nearest([color[0] & 252, color[1] & 252, color[2] & 252, 255]) as u16;
+    // One-based indices let the allocator supply zero-filled cache pages lazily.
+    if cache[key] == 0 {
+        cache[key] = palette.nearest([color[0] & 252, color[1] & 252, color[2] & 252, 255]) as u16 + 1;
     }
-    cache[key] as usize
+    usize::from(cache[key] - 1)
 }
 
 fn color_histogram<const C: usize>(source: &[u8]) -> Histogram {
@@ -235,7 +236,7 @@ fn fixed_palette(image: &Image, source: &[u8], reference: &Image, dither: i32) -
         };
         // Keep one search cache per partition instead of rebuilding it every 128K pixels.
         chunks_mut(&mut indices, chunk_pixels, |chunk, out| {
-            let mut cache = vec![256u16; 64 * 64 * 64];
+            let mut cache = vec![0u16; 64 * 64 * 64];
             let start = chunk * chunk_pixels * 3;
             for (pixel, index) in source[start..start + out.len() * 3].as_chunks::<3>().0.iter().zip(out) {
                 *index = palette_nearest([pixel[0], pixel[1], pixel[2], 255], &search, &mut cache) as u8;
@@ -245,7 +246,7 @@ fn fixed_palette(image: &Image, source: &[u8], reference: &Image, dither: i32) -
         // Error diffusion is ordered across rows; parallelizing it changes the
         // result. Cache and SIMD accelerate palette searches within that order.
         let width = image.width() as usize;
-        let mut cache = vec![256u16; 64 * 64 * 64];
+        let mut cache = vec![0u16; 64 * 64 * 64];
         // Like Pillow, keep one error row: entry x + 1 still holds the previous
         // row's contribution to this pixel while entry x receives the next
         // row's. Same-row error stays in registers instead of memory.
