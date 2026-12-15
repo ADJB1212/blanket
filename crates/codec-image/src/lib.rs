@@ -72,57 +72,45 @@ pub fn decode_with_metadata(
 
 /// Convert pixels from a configured decoder to Blanket storage.
 pub fn decode_pixels(decoder: impl ImageDecoder, format_name: &str, significant_bits: Option<&[u8]>, luma: LumaMode) -> Result<Image, DecodeError> {
-    let dimensions = decoder.dimensions();
-    validate_dimensions(dimensions.0, dimensions.1)?;
+    let (width, height) = decoder.dimensions();
+    validate_dimensions(width, height)?;
     let color = decoder.color_type();
-    if matches!(color, ColorType::L16 | ColorType::Rgb16 | ColorType::Rgba16) {
-        let mode = match color {
-            ColorType::L16 => PixelMode::L,
-            ColorType::Rgb16 => PixelMode::Rgb,
-            _ => PixelMode::Rgba,
-        };
-        let depth = significant_bits
-            .filter(|bits| bits.len() == mode.channels() && matches!(bits[0], 10 | 12) && bits.iter().all(|&b| b == bits[0]))
-            .map_or(16, |bits| bits[0]);
-        let length = usize::try_from(decoder.total_bytes()).map_err(DecodeError::with_source)?;
-        let mut pixels = Vec::new();
-        pixels.try_reserve_exact(length).map_err(DecodeError::with_source)?;
-        pixels.resize(length, 0);
-        decoder.read_image(&mut pixels).map_err(DecodeError::with_diagnostic_source)?;
-        native_to_le_shifted(&mut pixels, 16 - depth);
-        return Image::from_sample_bytes(dimensions.0, dimensions.1, mode, pixels, depth, Some(format_name.into())).map_err(DecodeError::with_source);
-    }
-    let image = image::DynamicImage::from_decoder(decoder).map_err(DecodeError::with_diagnostic_source)?;
-    let (width, height) = (image.width(), image.height());
-    if matches!(color, ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16) {
-        let (mode, mut samples) = match color {
-            ColorType::L16 => (PixelMode::L, image.into_luma16().into_raw()),
-            ColorType::Rgb16 => (PixelMode::Rgb, image.into_rgb16().into_raw()),
-            _ => (PixelMode::Rgba, image.into_rgba16().into_raw()),
-        };
-        let depth = significant_bits
-            .filter(|bits| bits.len() == mode.channels() && matches!(bits[0], 10 | 12) && bits.iter().all(|&b| b == bits[0]))
-            .map_or(16, |bits| bits[0]);
-        if depth < 16 {
-            for sample in &mut samples {
-                *sample >>= 16 - depth;
-            }
-        }
-        return Image::from_samples(width, height, mode, samples, depth, Some(format_name.into())).map_err(DecodeError::with_source);
-    }
-    let (mode, pixels) = match color {
-        ColorType::L8 | ColorType::L16 => {
-            let mode = match luma {
-                LumaMode::Grayscale => PixelMode::L,
-                LumaMode::Bilevel => PixelMode::One,
+    let mode = match color {
+        ColorType::L8 if luma == LumaMode::Bilevel => PixelMode::One,
+        ColorType::L8 | ColorType::L16 => PixelMode::L,
+        ColorType::La8 => PixelMode::La,
+        ColorType::Rgb8 | ColorType::Rgb16 => PixelMode::Rgb,
+        ColorType::Rgba8 | ColorType::La16 | ColorType::Rgba16 => PixelMode::Rgba,
+        _ => {
+            let image = image::DynamicImage::from_decoder(decoder).map_err(DecodeError::with_diagnostic_source)?;
+            let (mode, pixels) = match color {
+                ColorType::Rgb32F => (PixelMode::Rgb, image.into_rgb8().into_raw()),
+                _ => (PixelMode::Rgba, image.into_rgba8().into_raw()),
             };
-            (mode, image.into_luma8().into_raw())
+            return Image::from_pixels(width, height, mode, pixels, Some(format_name.into())).map_err(DecodeError::with_source);
         }
-        ColorType::La8 => (PixelMode::La, image.into_luma_alpha8().into_raw()),
-        ColorType::Rgb8 | ColorType::Rgb16 | ColorType::Rgb32F => (PixelMode::Rgb, image.into_rgb8().into_raw()),
-        _ => (PixelMode::Rgba, image.into_rgba8().into_raw()),
     };
-    Image::from_pixels(width, height, mode, pixels, Some(format_name.to_owned())).map_err(DecodeError::with_source)
+    let length = usize::try_from(decoder.total_bytes()).map_err(DecodeError::with_source)?;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(length).map_err(DecodeError::with_source)?;
+    pixels.resize(length, 0);
+    decoder.read_image(&mut pixels).map_err(DecodeError::with_diagnostic_source)?;
+    if matches!(color, ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8) {
+        return Image::from_pixels(width, height, mode, pixels, Some(format_name.into())).map_err(DecodeError::with_source);
+    }
+    let depth = significant_bits
+        .filter(|bits| bits.len() == mode.channels() && matches!(bits[0], 10 | 12) && bits.iter().all(|&b| b == bits[0]))
+        .map_or(16, |bits| bits[0]);
+    if depth != 16 || cfg!(target_endian = "big") {
+        native_to_le_shifted(&mut pixels, 16 - depth);
+    }
+    if color == ColorType::La16 {
+        if !pixels.len().is_multiple_of(4) {
+            return Err("invalid grayscale alpha sample count".into());
+        }
+        pixels = blanket_codec_common::expand_gray_alpha::<true, false>(&pixels)?;
+    }
+    Image::from_sample_bytes(width, height, mode, pixels, depth, Some(format_name.into())).map_err(DecodeError::with_source)
 }
 
 #[cfg(test)]
