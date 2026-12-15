@@ -422,7 +422,7 @@ fn image_alpha_composite_inplace(py: Python<'_>, image: &mut Image, overlay: &Im
             chunks_mut_above(pixels, stride.saturating_mul(ROWS), threshold, |band, rows| {
                 let src = &source[band * ROWS * src_stride..];
                 for (dst, src) in rows.chunks_exact_mut(stride).zip(src.chunks_exact(src_stride)) {
-                    composite_row(&mut dst[start..start + row_bytes], &src[src_left..src_left + row_bytes]);
+                    composite_row(&mut dst[start..start + row_bytes], &src[src_left..src_left + row_bytes], None);
                 }
             });
         }
@@ -435,26 +435,28 @@ fn composite_pixels(pixels: &mut [u8], source: &[u8], background: Option<&[u8]>)
     const CHUNK: usize = 16 * 1024 * 4;
     blanket_core::parallel::chunks_mut(pixels, CHUNK, |i, pixels| {
         let source = &source[i * CHUNK..i * CHUNK + pixels.len()];
-        if let Some(background) = background {
-            pixels.copy_from_slice(&background[i * CHUNK..i * CHUNK + pixels.len()]);
-        }
-        composite_row(pixels, source);
+        let background = background.map(|data| &data[i * CHUNK..i * CHUNK + pixels.len()]);
+        composite_row(pixels, source, background);
     });
 }
 
-fn composite_row(pixels: &mut [u8], source: &[u8]) {
+#[inline]
+fn composite_row(pixels: &mut [u8], source: &[u8], background: Option<&[u8]>) {
     let done = pixels.len() / 64 * 64;
     for i in (0..done).step_by(64) {
         let src = load::<4>(&source[i..]);
         let active = src[3].simd_ne(Bytes::splat(0));
         if !active.any() {
+            if let Some(background) = background {
+                pixels[i..i + 64].copy_from_slice(&background[i..i + 64]);
+            }
             continue;
         }
         if src[3].simd_eq(Bytes::splat(255)).all() {
             pixels[i..i + 64].copy_from_slice(&source[i..i + 64]);
             continue;
         }
-        let dst = load::<4>(&pixels[i..]);
+        let dst = load::<4>(&background.unwrap_or(pixels)[i..]);
         if dst[3].simd_eq(Bytes::splat(255)).all() {
             // Opaque destinations reduce Pillow's fixed-point formula to a byte blend.
             let [r, g, b] = std::array::from_fn(|c| blend(dst[c], src[c], src[3]));
@@ -482,6 +484,9 @@ fn composite_row(pixels: &mut [u8], source: &[u8]) {
             active.select(value.cast::<u8>(), dst[c])
         });
         store(&mut pixels[i..], output);
+    }
+    if let Some(background) = background {
+        pixels[done..].copy_from_slice(&background[done..]);
     }
     composite_scalar(&mut pixels[done..], &source[done..]);
 }
@@ -784,6 +789,9 @@ mod tests {
                     }
                     let mut expected = background.clone();
                     composite_scalar(&mut expected[offset..end], &overlay[offset..]);
+                    let mut separate = vec![93; end - offset];
+                    composite_pixels(&mut separate, &overlay[offset..], Some(&background[offset..end]));
+                    assert_eq!(separate, expected[offset..end]);
                     composite_pixels(&mut background[offset..end], &overlay[offset..], None);
                     assert_eq!(background, expected, "offset={offset}, count={count}, alpha={alpha:?}");
                 }
