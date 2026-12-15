@@ -176,28 +176,32 @@ fn decode_png_with_progress(data: &[u8], progress: &Progress) -> Result<Image, D
     let header = decoder.read_header_info().map_err(DecodeError::with_diagnostic_source)?;
     validate_dimensions(header.width, header.height)?;
     if header.color_type == png::ColorType::Indexed {
-        let mut reader = decoder.read_info().map_err(DecodeError::with_diagnostic_source)?;
-        let palette = reader.info().palette.as_deref().ok_or("missing PNG palette")?.to_vec();
-        let mut packed = vec![0; reader.output_buffer_size().ok_or("image dimensions overflow addressable memory")?];
-        let frame = read_frame(&mut reader, &mut packed, progress)?;
-        packed.truncate(frame.buffer_size());
-        let width = frame.width as usize;
-        let pixels = match frame.bit_depth {
-            png::BitDepth::One => unpack_indices::<8>(&packed, width, frame.line_size),
-            png::BitDepth::Two => unpack_indices::<4>(&packed, width, frame.line_size),
-            png::BitDepth::Four => unpack_indices::<2>(&packed, width, frame.line_size),
-            png::BitDepth::Eight => packed,
-            png::BitDepth::Sixteen => return Err("invalid indexed PNG depth".into()),
-        };
-        let mut image =
-            Image::from_pixels(frame.width, frame.height, PixelMode::L, pixels, Some("PNG".into())).map_err(DecodeError::with_diagnostic_source)?;
-        image.set_palette_data(Some((PixelMode::Rgb, palette))).map_err(DecodeError::with_diagnostic_source)?;
-        return Ok(image);
+        return decode_indexed(decoder.read_info().map_err(DecodeError::with_diagnostic_source)?, progress);
     }
     let bilevel = header.color_type == png::ColorType::Grayscale && header.bit_depth == png::BitDepth::One;
     decoder.set_transformations(png::Transformations::EXPAND);
     let reader = decoder.read_info().map_err(DecodeError::with_diagnostic_source)?;
     decode_png_reader(reader, bilevel, progress)
+}
+
+fn decode_indexed(mut reader: png::Reader<Cursor<&[u8]>>, progress: &Progress) -> Result<Image, DecodeError> {
+    validate_dimensions(reader.info().width, reader.info().height)?;
+    let palette = reader.info().palette.as_deref().ok_or("missing PNG palette")?.to_vec();
+    let mut packed = vec![0; reader.output_buffer_size().ok_or("image dimensions overflow addressable memory")?];
+    let frame = read_frame(&mut reader, &mut packed, progress)?;
+    packed.truncate(frame.buffer_size());
+    let width = frame.width as usize;
+    let pixels = match frame.bit_depth {
+        png::BitDepth::One => unpack_indices::<8>(&packed, width, frame.line_size),
+        png::BitDepth::Two => unpack_indices::<4>(&packed, width, frame.line_size),
+        png::BitDepth::Four => unpack_indices::<2>(&packed, width, frame.line_size),
+        png::BitDepth::Eight => packed,
+        png::BitDepth::Sixteen => return Err("invalid indexed PNG depth".into()),
+    };
+    let mut image =
+        Image::from_pixels(frame.width, frame.height, PixelMode::L, pixels, Some("PNG".into())).map_err(DecodeError::with_diagnostic_source)?;
+    image.set_palette_data(Some((PixelMode::Rgb, palette))).map_err(DecodeError::with_diagnostic_source)?;
+    Ok(image)
 }
 
 fn read_frame(reader: &mut png::Reader<Cursor<&[u8]>>, pixels: &mut [u8], progress: &Progress) -> Result<png::OutputInfo, DecodeError> {

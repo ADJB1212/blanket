@@ -141,20 +141,19 @@ pub fn index_sequence(data: &[u8]) -> Result<blanket_codec_common::SequenceInfo,
 
 pub fn decode_frames(data: &[u8], target: Option<usize>, progress: &Progress) -> Result<Sequence, DecodeError> {
     let mut decoder = super::decoder(data);
-    decoder.set_transformations(png::Transformations::EXPAND);
+    if decoder.read_header_info().map_err(DecodeError::with_diagnostic_source)?.color_type != png::ColorType::Indexed {
+        decoder.set_transformations(png::Transformations::EXPAND);
+    }
     let reader = decoder.read_info().map_err(DecodeError::with_diagnostic_source)?;
     let Some(animation) = reader.info().animation_control else {
-        if reader.info().color_type == png::ColorType::Indexed
-            || reader.info().color_type == png::ColorType::Grayscale && reader.info().bit_depth == png::BitDepth::One
-        {
+        if reader.info().color_type == png::ColorType::Indexed {
+            return super::decode_indexed(reader, progress).map(Sequence::single);
+        }
+        if reader.info().color_type == png::ColorType::Grayscale && reader.info().bit_depth == png::BitDepth::One {
             return super::decode_png_with_progress(data, progress).map(Sequence::single);
         }
         return super::decode_png_reader(reader, false, progress).map(Sequence::single);
     };
-    if reader.info().color_type == png::ColorType::Indexed {
-        let reader = super::decoder(data).read_info().map_err(DecodeError::with_diagnostic_source)?;
-        return decode_animation::<u8>(reader, animation, target, progress);
-    }
     if reader.info().bit_depth == png::BitDepth::Sixteen {
         decode_animation::<u16>(reader, animation, target, progress)
     } else {
