@@ -12,6 +12,19 @@ from PIL import Image as PillowImage
 from blanket import Image
 
 
+def test_fixed_grayscale_indices_are_independent() -> None:
+    source = Image.frombytes("L", (256, 1), bytes(range(256)))
+    palette = Image.new("P", (1, 1))
+    palette.putpalette(bytes(range(256)) * 3)
+    result = source.quantize(palette=palette)
+    assert result.tobytes() == source.tobytes()
+    assert result.getpalette() == palette.getpalette()
+    result.putpixel((0, 0), 17)
+    source.putpixel((1, 0), 99)
+    assert source.getpixel((0, 0)) == 0
+    assert result.getpixel((1, 0)) == 1
+
+
 @pytest.mark.parametrize("mode", ["L", "RGB"])
 @pytest.mark.parametrize("colors", [1, 2, 7, 16, 256])
 @pytest.mark.parametrize("size", [(17, 13)])

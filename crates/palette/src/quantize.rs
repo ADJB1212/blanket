@@ -224,9 +224,7 @@ fn fixed_palette(image: &Image, source: &[u8], reference: &Image, dither: i32) -
     }
     let search = PaletteSearch::new(&entries);
     let mut indices = vec![0; image.width() as usize * image.height() as usize];
-    if image.pixel_mode() == PixelMode::L {
-        indices.copy_from_slice(source);
-    } else if image.pixel_mode() != PixelMode::Rgb {
+    if image.pixel_mode() != PixelMode::Rgb {
         return Err(PyValueError::new_err("only RGB or L mode images can be quantized to a palette"));
     } else if dither == 0 {
         // Each worker owns its cache and output. No atomics or per-pixel locks.
@@ -808,6 +806,15 @@ fn quantize(py: Python<'_>, image: &Image, colors: usize, method: u8, kmeans: u6
     }
     if let Some(palette) = palette {
         palette.pixel_data()?;
+        if image.pixel_mode() == PixelMode::L {
+            if palette.palette().is_none() {
+                return Err(PyValueError::new_err("bad mode for palette image"));
+            }
+            // L samples already are the fixed palette indices.
+            let mut result = image.copy(py)?;
+            result.copy_palette_from(palette);
+            return Ok(result);
+        }
     }
     py.detach(|| {
         if let Some(reference) = palette {
