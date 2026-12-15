@@ -18,7 +18,7 @@ from operator import index
 from typing import TYPE_CHECKING, Protocol, cast, overload
 
 if TYPE_CHECKING:
-    from collections.abc import Buffer, Sequence
+    from collections.abc import Buffer, Iterable
     from typing import Literal, SupportsIndex
 
     from ._blanket import _Image
@@ -116,10 +116,16 @@ Color = str | int | tuple[int, ...]
 Border = int | tuple[int, ...]
 
 
+def _require_image(image: object, name: str = "image") -> None:
+    if not isinstance(image, Image.Image):
+        raise TypeError(f"{name} must be a Blanket Image")
+
+
 def erode(image: Image.Image, size: int = 3) -> Image.Image:
     """Take the per-band minimum in an odd square with replicated edges."""
     from . import ImageFilter
 
+    _require_image(image)
     return image.filter(ImageFilter.MinFilter(index(size)))
 
 
@@ -127,6 +133,7 @@ def dilate(image: Image.Image, size: int = 3) -> Image.Image:
     """Take the per-band maximum in an odd square with replicated edges."""
     from . import ImageFilter
 
+    _require_image(image)
     return image.filter(ImageFilter.MaxFilter(index(size)))
 
 
@@ -142,19 +149,17 @@ def closing(image: Image.Image, size: int = 3) -> Image.Image:
 
 def connected_components(image: Image.Image, connectivity: int = 8) -> tuple[Image.Image, int]:
     """Label nonzero scalar regions in scan order, returning an I image and foreground count. Use 4 or 8 neighbors."""
-    if not isinstance(image, Image.Image):
-        raise TypeError("expected a Blanket Image")
+    _require_image(image)
     labels, count = ops_connected_components(image._native, index(connectivity))
     return Image.Image(labels), count
 
 
 def adaptive_threshold(image: Image.Image, size: int = 3, offset: float = 0) -> Image.Image:
     """Return an L mask where scalar samples exceed the clipped local square mean minus offset in sample units."""
-    if not isinstance(image, Image.Image):
-        raise TypeError("expected a Blanket Image")
+    _require_image(image)
     size = index(size)
     if size <= 0:
-        raise ValueError("size must be positive")
+        raise ValueError(f"size must be positive, got {size}")
     return Image.Image(ops_adaptive_threshold(image._native, size, offset))
 
 
@@ -194,6 +199,7 @@ def colorize_scientific(image: Image.Image, colormap: str, *, vmin: float, vmax:
         ```
 
     """
+    _require_image(image)
     return Image.Image(ops_scientific_color(image._native, colormap, vmin, vmax, nan_color))
 
 
@@ -225,10 +231,11 @@ def bit_plane(image: Image.Image, bit: SupportsIndex = 0, *, channel: SupportsIn
         ```
 
     """
+    _require_image(image)
     native = image._native
     bit = index(bit)
     if not 0 <= bit < image.bit_depth:
-        raise ValueError("bit index out of range for image depth")
+        raise ValueError(f"bit index must be between 0 and {image.bit_depth - 1}, got {bit}")
     return Image.Image(ops_bit_plane(native, image._channel_index(channel), bit))
 
 
@@ -264,13 +271,19 @@ def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsI
         ```
 
     """
+    _require_image(image)
     native = image._native
     length = index(length)
     if length < 0:
-        raise ValueError("payload length must be nonnegative")
-    if length > image.width * image.height // 8:
-        raise ValueError("payload exceeds the selected band's capacity")
+        raise ValueError(f"payload length must be nonnegative, got {length}")
+    _check_capacity(image, length)
     return ops_extract_lsb(native, image._channel_index(channel), length)
+
+
+def _check_capacity(image: Image.Image, length: int) -> None:
+    capacity = image.width * image.height // 8
+    if length > capacity:
+        raise ValueError(f"payload exceeds the selected band's capacity of {capacity} bytes, got {length}")
 
 
 def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | str = 0) -> Image.Image:
@@ -309,17 +322,16 @@ def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | s
         ```
 
     """
+    _require_image(image)
     native = image._native
     if isinstance(payload, bytes):
+        _check_capacity(image, len(payload))
         data = payload
     else:
         with memoryview(payload) as view:
-            if view.nbytes > image.width * image.height // 8:
-                raise ValueError("payload exceeds the selected band's capacity")
+            _check_capacity(image, view.nbytes)
             data = view.tobytes()
-    result = Image.Image(ops_embed_lsb(native, image._channel_index(channel), data))
-    result.info.update(image._metadata_info())
-    return result
+    return _result(image, ops_embed_lsb(native, image._channel_index(channel), data))
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,8 +714,10 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
         ```
 
     """
+    _require_image(image)
+    _require_image(other, "other")
     if image.mode != other.mode:
-        raise ValueError("blend images must have matching modes")
+        raise ValueError(f"blend images must have matching modes, got {image.mode} and {other.mode}")
     left = _grading_source(image)
     right = left if other is image else _grading_source(other)
     if left.mode != right.mode:
@@ -716,8 +730,7 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
 
 def _grading_source(image: Image.Image) -> Image.Image:
     """Expand an RGB color key before grading changes sample values."""
-    if not isinstance(image, Image.Image):
-        raise TypeError("image must be a Blanket Image")
+    _require_image(image)
     if image.mode == "RGB" and image.info.get("transparency") is not None:
         return image.convert("RGBA")
     return image
@@ -728,11 +741,6 @@ def _result(image: Image.Image, native: _Image) -> Image.Image:
     result = Image.Image(native)
     result.info.update(image._metadata_info())
     return result
-
-
-def _copy(image: Image.Image) -> Image.Image:
-    """Copy the native raster and source metadata."""
-    return image.copy()
 
 
 def _canvas_color(image: Image.Image, color: str | float | tuple[float, ...] | None) -> list[int]:
@@ -789,16 +797,11 @@ def _border(border: Border) -> tuple[int, int, int, int]:
             return border[0], border[1], border[0], border[1]
         if len(border) == 4:
             return border[0], border[1], border[2], border[3]
-        raise ValueError("border must be an integer, or a tuple of two or four elements")
+        raise ValueError(f"border must be an integer, or a tuple of two or four elements, got {border!r}")
     return border, border, border, border
 
 
-def _resize(image: Image.Image, size: tuple[int, int], method: int, box: tuple[float, float, float, float] | None = None) -> Image.Image:
-    """Resize an image using the requested resampling method and source box."""
-    return image.resize(size, method, box)
-
-
-def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ignore: int | Sequence[int] | None = None, mask: Image.Image | None = None, preserve_tone: bool = False) -> Image.Image:
+def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ignore: int | Iterable[int] | None = None, mask: Image.Image | None = None, preserve_tone: bool = False) -> Image.Image:
     """
     Stretch histogram endpoints with optional masks, ignored values and tails.
 
@@ -808,7 +811,7 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
     Args:
         image: Input image.
         cutoff: Percentage discarded from histogram tails, or separate `(low, high)` percentages.
-        ignore: Pixel value or sequence of values excluded from the histogram.
+        ignore: Pixel value or iterable of values excluded from every band's histogram.
         mask: Optional L mask; pixels with a zero mask value are excluded.
         preserve_tone: Use a shared luminance histogram to preserve relative channel tone.
 
@@ -828,6 +831,9 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
         ```
 
     """
+    _require_image(image)
+    if mask is not None:
+        _require_image(mask, "mask")
     if image.mode == "P":
         raise NotImplementedError("mode P support coming soon")
     ignored = () if ignore is None else (ignore,) if isinstance(ignore, int) else ignore
@@ -841,7 +847,9 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
     # Retain Python's permissive cutoff and index semantics outside the native fast path.
     source = image.convert("L") if preserve_tone and image.mode != "L" else image
     histogram = ops_histogram(*Image._native_with_mask(source, mask))
-    table = b"".join(ops_autocontrast_lut(histogram[offset : offset + 256], tails[:2] if cutoff else (), [index(value) for value in ignored]) for offset in range(0, len(histogram), 256))
+    indices = [index(value) for value in ignored]
+    limits = tails[:2] if cutoff else ()
+    table = b"".join(ops_autocontrast_lut(histogram[offset : offset + 256], limits, indices) for offset in range(0, len(histogram), 256))
     return _lut(image, table)
 
 
@@ -875,12 +883,13 @@ def colorize(image: Image.Image, black: Color, white: Color, mid: Color | None =
         ```
 
     """
+    _require_image(image)
     if image.mode != "L":
         raise ValueError(f"mode must be L, not {image.mode}")
     if not 0 <= blackpoint <= whitepoint <= 255:
-        raise ValueError("blackpoint and whitepoint must each be between 0 and 255, with blackpoint <= whitepoint")
+        raise ValueError(f"blackpoint and whitepoint must each be between 0 and 255, with blackpoint <= whitepoint, got {blackpoint} and {whitepoint}")
     if mid is not None and not blackpoint <= midpoint <= whitepoint:
-        raise ValueError("midpoint must be between or equal to blackpoint and whitepoint")
+        raise ValueError(f"midpoint must be between or equal to blackpoint and whitepoint ({blackpoint} to {whitepoint}), got {midpoint}")
     stops = [(blackpoint, color_pixel(black, "RGB"))]
     if mid is not None:
         stops.append((midpoint, color_pixel(mid, "RGB")))
@@ -916,10 +925,11 @@ def contain(image: Image.Image, size: tuple[int, int], method: int = Image.Resam
         ```
 
     """
+    _require_image(image)
     size = ops_contain_size(image.size, size)
     if min(size) == 0:
         return image.crop((0, 0, *size))
-    return _resize(image, size, method)
+    return image.resize(size, method)
 
 
 def cover(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC) -> Image.Image:
@@ -943,11 +953,11 @@ def cover(image: Image.Image, size: tuple[int, int], method: int = Image.Resampl
         ```
 
     """
-    empty = image.height == 0 or size[1] == 0
-    size = ops_cover_size(image.size, size)
-    if empty:
-        return image.crop((0, 0, *size))
-    return _resize(image, size, method)
+    _require_image(image)
+    target = ops_cover_size(image.size, size)
+    if image.height == 0 or size[1] == 0:
+        return image.crop((0, 0, *target))
+    return image.resize(target, method)
 
 
 def pad(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC, color: str | float | tuple[float, ...] | None = None, centering: tuple[float, float] = (0.5, 0.5)) -> Image.Image:
@@ -983,7 +993,7 @@ def pad(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
     return _result(resized, ops_canvas(resized._native, size, offset, fill))
 
 
-def crop(image: Image.Image, border: int = 0) -> Image.Image:
+def crop(image: Image.Image, border: Border = 0) -> Image.Image:
     """
     Remove ``border`` pixels from each side of the image.
 
@@ -1006,6 +1016,7 @@ def crop(image: Image.Image, border: int = 0) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     left, top, right, bottom = _border(border)
     return image.crop((left, top, image.width - right, image.height - bottom))
 
@@ -1023,7 +1034,8 @@ def scale(image: Image.Image, factor: float, resample: int = Image.Resampling.BI
         A new image scaled by ``factor``.
 
     Raises:
-        ValueError: ``factor`` is not positive.
+        ValueError: ``factor`` is nonpositive or NaN.
+        OverflowError: The scaled dimensions are too large or infinite.
 
     Examples:
         ```python
@@ -1034,9 +1046,10 @@ def scale(image: Image.Image, factor: float, resample: int = Image.Resampling.BI
         ```
 
     """
+    _require_image(image)
     if factor == 1:
-        return _copy(image)
-    return _resize(image, ops_scale_size(image.size, factor), resample)
+        return image.copy()
+    return image.resize(ops_scale_size(image.size, factor), resample)
 
 
 class SupportsGetMesh(Protocol):
@@ -1105,11 +1118,12 @@ def deform(image: Image.Image, deformer: SupportsGetMesh, resample: int = Image.
         ```
 
     """
+    _require_image(image)
     mesh = deformer.getmesh(image)
-    if any(box[0] == box[2] or box[1] == box[3] for box, quad in mesh):
+    if any(box[0] == box[2] or box[1] == box[3] for box, _ in mesh):
         raise ZeroDivisionError("division by zero")
     if resample not in (0, 2, 3):
-        raise ValueError("mesh transforms support NEAREST, BILINEAR and BICUBIC")
+        raise ValueError(f"mesh transforms support NEAREST, BILINEAR and BICUBIC, got {resample!r}")
     image.load()
     return _result(image, ops_mesh(image._native, mesh, resample))
 
@@ -1134,6 +1148,9 @@ def equalize(image: Image.Image, mask: Image.Image | None = None) -> Image.Image
         ```
 
     """
+    _require_image(image)
+    if mask is not None:
+        _require_image(mask, "mask")
     if image.mode == "P":
         image = image.convert("RGB")
     native, key = ops_equalize(*Image._native_with_mask(image, mask), image._lut_transparency())
@@ -1166,10 +1183,11 @@ def expand(image: Image.Image, border: Border = 0, fill: str | float | tuple[flo
         ```
 
     """
+    _require_image(image)
     left, top, right, bottom = _border(border)
     size = (image.width + left + right, image.height + top + bottom)
     if min(size) < 0:
-        raise ValueError("Width and height must be >= 0")
+        raise ValueError(f"Width and height must be >= 0, got {size}")
     image.load()
     if image.mode == "P" and isinstance(fill, (str, tuple)):
         image = image.copy()
@@ -1203,10 +1221,11 @@ def fit(image: Image.Image, size: tuple[int, int], method: int = Image.Resamplin
         ```
 
     """
+    _require_image(image)
     box = ops_fit_box(image.size, size, bleed, centering)
     if box is None:
         return image.crop((0, 0, *size))
-    return _resize(image, size, method, box)
+    return image.resize(size, method, box)
 
 
 def smart_crop(image: Image.Image, size: tuple[int, int], method: int = Image.Resampling.BICUBIC) -> Image.Image:
@@ -1244,13 +1263,12 @@ def smart_crop(image: Image.Image, size: tuple[int, int], method: int = Image.Re
         ```
 
     """
-    if not isinstance(image, Image.Image):
-        raise TypeError("image must be a Blanket Image")
+    _require_image(image)
     if len(size) != 2:
-        raise ValueError("size must contain two positive integers")
+        raise ValueError(f"size must contain two positive integers, got {size!r}")
     width, height = (index(value) for value in size)
     if width <= 0 or height <= 0:
-        raise ValueError("size must contain two positive integers")
+        raise ValueError(f"size must contain two positive integers, got {size!r}")
     if image.width == 0 or image.height == 0:
         raise ValueError("cannot smart crop an empty image")
     analysis_size = ops_smart_crop_size(image.size, (width, height))
@@ -1281,6 +1299,7 @@ def flip(image: Image.Image) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     return image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
 
@@ -1303,6 +1322,7 @@ def grayscale(image: Image.Image) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     return image.convert("L")
 
 
@@ -1325,6 +1345,7 @@ def invert(image: Image.Image) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     if image.mode in ("1", "L", "RGB"):
         return ImageChops.invert(image)
     return _lut(image, ops_tone_lut("invert"), palette=True)
@@ -1349,6 +1370,7 @@ def mirror(image: Image.Image) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     return image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
 
@@ -1375,9 +1397,11 @@ def posterize(image: Image.Image, bits: int) -> Image.Image:
         ```
 
     """
+    _require_image(image)
+    bits = index(bits)
     if not 1 <= bits <= 8:
-        raise ValueError("bits must be between or equal to 1 and 8")
-    return _lut(image, ops_tone_lut("posterize", index(bits)), palette=True)
+        raise ValueError(f"bits must be between or equal to 1 and 8, got {bits}")
+    return _lut(image, ops_tone_lut("posterize", bits), palette=True)
 
 
 def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
@@ -1400,6 +1424,7 @@ def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
         ```
 
     """
+    _require_image(image)
     return _lut(image, ops_tone_lut("solarize", threshold), palette=True)
 
 
@@ -1469,6 +1494,7 @@ def exif_transpose(image: Image.Image, *, in_place: bool = False) -> Image.Image
         ```
 
     """
+    _require_image(image)
     image.load()
     orientation, info = transpose_metadata(image._metadata_info())
     if orientation in range(2, 9):
@@ -1477,4 +1503,4 @@ def exif_transpose(image: Image.Image, *, in_place: bool = False) -> Image.Image
         result._native = native
         result._info = info
         return None if in_place else result
-    return None if in_place else _copy(image)
+    return None if in_place else image.copy()

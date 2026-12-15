@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 from pillow_helpers import PILLOW_IMAGES
 
 PILLOW_IMAGE_PREFIX = str(PILLOW_IMAGES) + "/"
@@ -12,9 +14,61 @@ from pillow_helpers import assert_image_equal, assert_image_similar, assert_imag
 
 from blanket import ExifTags, Image, ImageDraw, ImageOps, ImageStat, features
 
-TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+def test_autocontrast_reuses_ignored_values_for_every_band() -> None:
+    image = Image.frombytes("RGB", (3, 1), bytes([0] * 3 + [20] * 3 + [40] * 3))
+    result = ImageOps.autocontrast(image, ignore=iter([0]))
+    assert_pixels_equal(result, ImageOps.autocontrast(image, ignore=[0]))
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("erode", ()),
+        ("dilate", ()),
+        ("bit_plane", ()),
+        ("extract_lsb", (0,)),
+        ("embed_lsb", (b"",)),
+        ("autocontrast", ()),
+        ("equalize", ()),
+        ("colorize", ("black", "white")),
+        ("contain", ((2, 2),)),
+        ("cover", ((2, 2),)),
+        ("crop", ()),
+        ("scale", (1,)),
+        ("expand", ()),
+        ("fit", ((2, 2),)),
+        ("flip", ()),
+        ("grayscale", ()),
+        ("invert", ()),
+        ("mirror", ()),
+        ("posterize", (4,)),
+        ("solarize", ()),
+        ("exif_transpose", ()),
+    ],
+)
+def test_invalid_image_argument(name: str, args: tuple[object, ...]) -> None:
+    with pytest.raises(TypeError, match="image must be a Blanket Image"):
+        getattr(ImageOps, name)([], *args)
+
+
+@pytest.mark.parametrize("name", ["autocontrast", "equalize"])
+def test_invalid_histogram_mask(name: str) -> None:
+    with pytest.raises(TypeError, match="mask must be a Blanket Image"):
+        getattr(ImageOps, name)(Image.new("L", (2, 2)), mask=1)
+
+
+def test_invalid_blend_operand() -> None:
+    with pytest.raises(TypeError, match="other must be a Blanket Image"):
+        ImageOps.blend_oklab(Image.new("RGB", (2, 2)), cast("Image.Image", None), 0.5)
+
+
+def test_cover_rejects_incomplete_size() -> None:
+    with pytest.raises(ValueError, match="length 2"):
+        ImageOps.cover(Image.new("L", (2, 2)), cast("tuple[int, int]", (1,)))
 
 
 def test_sanity_special_options() -> None:
@@ -563,16 +617,12 @@ def test_palette_histogram_operation_not_supported() -> None:
 import subprocess
 import sys
 from io import BytesIO
-from typing import TYPE_CHECKING, cast
 
 import pytest
 from PIL import Image as PILImage, ImageOps as PILOps
 from PIL.PngImagePlugin import PngInfo
 
 from blanket import ImageOps
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 @pytest.mark.parametrize("mode", ["L", "RGB"])
