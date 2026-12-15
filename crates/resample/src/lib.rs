@@ -314,13 +314,7 @@ fn reduce(py: Python<'_>, image: &Image, factor: (u32, u32), bounds: (u32, u32, 
                 reduce_pixels::<4>(source, &mut pixels, image.width(), size, factor, bounds, progress)
             }
             PixelMode::La | PixelMode::Rgba => {
-                let source = premultiplied_crop(source, image.width(), bounds, c, progress)?;
-                let local = (0, 0, right - left, bottom - top);
-                if c == 2 {
-                    reduce_pixels::<2>(&source, &mut pixels, right - left, size, factor, local, progress)?;
-                } else {
-                    reduce_pixels::<4>(&source, &mut pixels, right - left, size, factor, local, progress)?;
-                }
+                reduce_alpha(source, &mut pixels, image, size, factor, bounds, progress)?;
                 unpremultiply_image(image.pixel_mode(), &mut pixels);
                 Ok(())
             }
@@ -328,6 +322,50 @@ fn reduce(py: Python<'_>, image: &Image, factor: (u32, u32), bounds: (u32, u32, 
         }
     })?;
     output(image, size, pixels)
+}
+
+fn reduce_alpha(
+    source: &[u8], output: &mut [u8], image: &Image, size: (u32, u32), factor: (u32, u32), bounds: (u32, u32, u32, u32), progress: &Progress,
+) -> PyResult<()> {
+    let c = image.pixel_mode().channels();
+    // Preserve both passes' checkpoints when progress is requested.
+    if factor == (2, 2) && !progress.enabled() {
+        if c == 2 {
+            reduce_alpha_half::<2>(source, output, image.width(), bounds);
+        } else {
+            reduce_alpha_half::<4>(source, output, image.width(), bounds);
+        }
+        return Ok(());
+    }
+    let cropped = premultiplied_crop(source, image.width(), bounds, c, progress)?;
+    let local = (0, 0, bounds.2 - bounds.0, bounds.3 - bounds.1);
+    if c == 2 {
+        reduce_pixels::<2>(&cropped, output, local.2, size, factor, local, progress)
+    } else {
+        reduce_pixels::<4>(&cropped, output, local.2, size, factor, local, progress)
+    }
+}
+
+fn reduce_alpha_half<const C: usize>(source: &[u8], output: &mut [u8], width: u32, bounds: (u32, u32, u32, u32)) {
+    let (left, top, right, bottom) = bounds;
+    let stride = width as usize * C;
+    let columns = (right - left) as usize;
+    let row_bytes = columns.div_ceil(2) * C;
+    let full = columns / 2 * C;
+    chunks_mut_above(output, row_bytes * 8, MIN_PARALLEL_BYTES / 4, |band, rows| {
+        for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
+            let y = top as usize + (band * 8 + i) * 2;
+            let input = |y: usize| &source[y * stride + left as usize * C..][..columns * C];
+            let upper = input(y);
+            // Duplicating a partial edge preserves the single rounded average.
+            let lower = input((y + 1).min(bottom as usize - 1));
+            ops_simd::half_alpha::<C, false>(upper, lower, &mut row[..full]);
+            if full < row_bytes {
+                let duplicate = |src: &[u8]| [<[u8; C]>::try_from(&src[full * 2..]).unwrap(); 2];
+                ops_simd::half_alpha::<C, false>(duplicate(upper).as_flattened(), duplicate(lower).as_flattened(), &mut row[full..]);
+            }
+        }
+    });
 }
 
 fn reduction_crop(source: &[u8], width: u32, bounds: (u32, u32, u32, u32), channels: usize) -> PyResult<Vec<u8>> {
@@ -654,13 +692,7 @@ fn resize(
             let safe = plan.safe;
             let reduced_size = ((safe.2 - safe.0).div_ceil(fx), (safe.3 - safe.1).div_ceil(fy));
             let mut pixels = buffer(reduced_size, c)?;
-            let cropped = premultiplied_crop(&source, image.width(), safe, c, progress)?;
-            let local = (0, 0, safe.2 - safe.0, safe.3 - safe.1);
-            if c == 2 {
-                reduce_pixels::<2>(&cropped, &mut pixels, local.2, reduced_size, (fx, fy), local, progress)?;
-            } else {
-                reduce_pixels::<4>(&cropped, &mut pixels, local.2, reduced_size, (fx, fy), local, progress)?;
-            }
+            reduce_alpha(&source, &mut pixels, image, reduced_size, plan.factor, safe, progress)?;
             b = <[_; 4]>::from(plan.bounds).map(|x| f64::from(x as f32));
             reduced = Some(output(image, reduced_size, pixels)?);
         }
@@ -998,22 +1030,12 @@ fn resample<const C: usize>(
         resize_tiles(&mut output, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
             for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
                 let start = (band * 16 + i) * 2 * stride;
+                let upper = &source[start..start + stride];
+                let lower = &source[start + stride..start + 2 * stride];
                 if premultiply {
-                    let mut upper = [0; 2048];
-                    let mut lower = [0; 2048];
-                    for (block, dst) in row.chunks_mut(256 * C).enumerate() {
-                        let offset = start + block * 512 * C;
-                        let length = dst.len() * 2;
-                        let upper = &mut upper[..length];
-                        let lower = &mut lower[..length];
-                        upper.copy_from_slice(&source[offset..offset + length]);
-                        lower.copy_from_slice(&source[offset + stride..offset + stride + length]);
-                        premultiply_image(image.pixel_mode(), upper);
-                        premultiply_image(image.pixel_mode(), lower);
-                        crate::ops_simd::box_half::<C>(upper, lower, dst);
-                    }
+                    crate::ops_simd::half_alpha::<C, true>(upper, lower, row);
                 } else {
-                    crate::ops_simd::box_half::<C>(&source[start..start + stride], &source[start + stride..start + 2 * stride], row);
+                    crate::ops_simd::box_half::<C>(upper, lower, row);
                 }
             }
         })?;
@@ -1763,6 +1785,26 @@ mod tests {
             }
         }
         assert_eq!(reduction_average(1_000_000)(255_000_000), 243);
+    }
+
+    #[test]
+    fn fused_alpha_reduction_matches_premultiplied_crop() {
+        fn check<const C: usize>() {
+            let source: Vec<_> = (0..72 * 21 * C).map(|i| (i * 79 + i / 5) as u8).collect();
+            let progress = Progress::default();
+            for (w, h) in [(1_u32, 1_u32), (1, 19), (33, 16), (68, 18), (69, 19)] {
+                let bounds = (1, 2, w + 1, h + 2);
+                let size = (w.div_ceil(2), h.div_ceil(2));
+                let mut actual = vec![0; (size.0 * size.1) as usize * C];
+                let mut expected = actual.clone();
+                let crop = premultiplied_crop(&source, 72, bounds, C, &progress).unwrap();
+                reduce_pixels::<C>(&crop, &mut expected, w, size, (2, 2), (0, 0, w, h), &progress).unwrap();
+                reduce_alpha_half::<C>(&source, &mut actual, 72, bounds);
+                assert_eq!(actual, expected);
+            }
+        }
+        check::<2>();
+        check::<4>();
     }
 
     #[test]

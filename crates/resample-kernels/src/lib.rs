@@ -86,25 +86,65 @@ pub fn sample_color<const C: usize>(source: &[u8], output: &mut [u8], size: (usi
 }
 
 pub fn box_half<const C: usize>(upper: &[u8], lower: &[u8], output: &mut [u8]) {
+    half::<C, false, true>(upper, lower, output);
+}
+
+/// Premultiply before averaging. BOX rounds each pass, reduce rounds only once.
+pub fn half_alpha<const C: usize, const BOX: bool>(upper: &[u8], lower: &[u8], output: &mut [u8]) {
+    assert!(C == 2 || C == 4);
+    half::<C, true, BOX>(upper, lower, output);
+}
+
+fn half<const C: usize, const ALPHA: bool, const BOX: bool>(upper: &[u8], lower: &[u8], output: &mut [u8]) {
+    let read = |row: &[u8]| {
+        let mut p = load::<C>(row);
+        if ALPHA {
+            let a = p[C - 1];
+            for value in &mut p[..C - 1] {
+                *value = pixels::blend(Bytes::splat(0), *value, a);
+            }
+        }
+        p
+    };
     let end = output.len() / (16 * C) * (16 * C);
     for i in (0..end).step_by(16 * C) {
         let horizontal = |row: &[u8]| {
-            let first = load::<C>(&row[i * 2..]);
-            let second = load::<C>(&row[i * 2 + 16 * C..]);
+            let first = read(&row[i * 2..]);
+            let second = read(&row[i * 2 + 16 * C..]);
             std::array::from_fn::<_, C, _>(|c| {
                 let (even, odd) = first[c].deinterleave(second[c]);
-                (even.cast::<u16>() + odd.cast::<u16>() + Simd::splat(1)) >> 1
+                let sum = even.cast::<u16>() + odd.cast::<u16>();
+                if BOX { (sum + Simd::splat(1)) >> 1 } else { sum }
             })
         };
         let upper = horizontal(upper);
         let lower = horizontal(lower);
-        store::<C>(&mut output[i..], std::array::from_fn(|c| ((upper[c] + lower[c] + Simd::splat(1)) >> 1).cast::<u8>()));
+        store::<C>(
+            &mut output[i..],
+            std::array::from_fn(|c| {
+                let sum = upper[c] + lower[c];
+                if BOX { ((sum + Simd::splat(1)) >> 1).cast::<u8>() } else { ((sum + Simd::splat(2)) >> 2).cast::<u8>() }
+            }),
+        );
     }
     for (x, dst) in output[end..].iter_mut().enumerate() {
         let x = end + x;
         let start = x / C * 2 * C + x % C;
-        let average = |row: &[u8]| (u16::from(row[start]) + u16::from(row[start + C]) + 1) >> 1;
-        *dst = ((average(upper) + average(lower) + 1) >> 1) as u8;
+        let horizontal = |row: &[u8]| {
+            let sample = |i: usize| {
+                let value = u16::from(row[i]);
+                if ALPHA && x % C != C - 1 {
+                    let alpha = u16::from(row[i - x % C + C - 1]);
+                    (value * alpha + 127) / 255
+                } else {
+                    value
+                }
+            };
+            let sum = sample(start) + sample(start + C);
+            if BOX { sum.div_ceil(2) } else { sum }
+        };
+        let sum = horizontal(upper) + horizontal(lower);
+        *dst = if BOX { sum.div_ceil(2) } else { (sum + 2) >> 2 } as u8;
     }
 }
 
@@ -476,6 +516,35 @@ mod tests {
         check::<2>();
         check::<3>();
         check::<4>();
+    }
+
+    #[test]
+    fn half_alpha_preserves_both_rounding_rules() {
+        fn check<const C: usize, const BOX: bool>() {
+            for count in 0..=65 {
+                let len = count * C;
+                let upper: Vec<_> = (0..2 * len + 1).map(|i| (i * 31 + i / 3) as u8).collect();
+                let lower: Vec<_> = (0..2 * len + 1).map(|i| (i * 53 + i / 7) as u8).collect();
+                let mut output = vec![73; len + 2];
+                super::half_alpha::<C, BOX>(&upper[1..], &lower[1..], &mut output[1..1 + len]);
+                for i in 0..len {
+                    let sample = |row: &[u8], dx: usize| {
+                        let start = 1 + (2 * (i / C) + dx) * C;
+                        let v = u32::from(row[start + i % C]);
+                        if i % C == C - 1 { v } else { (v * u32::from(row[start + C - 1]) + 127) / 255 }
+                    };
+                    let a = sample(&upper, 0) + sample(&upper, 1);
+                    let b = sample(&lower, 0) + sample(&lower, 1);
+                    let expected = if BOX { (a.div_ceil(2) + b.div_ceil(2)).div_ceil(2) } else { (a + b + 2) / 4 };
+                    assert_eq!(output[i + 1], expected as u8);
+                }
+                assert_eq!((output[0], output[len + 1]), (73, 73));
+            }
+        }
+        check::<2, true>();
+        check::<4, true>();
+        check::<2, false>();
+        check::<4, false>();
     }
 
     #[test]
