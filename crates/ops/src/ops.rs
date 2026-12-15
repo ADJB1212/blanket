@@ -733,21 +733,29 @@ fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset: (i64, i64
         let top = offset.1.max(0).min(i64::from(size.1));
         let bottom = (offset.1.saturating_add(i64::from(image.height()))).clamp(0, i64::from(size.1));
         let row_bytes = size.0 as usize * channels;
-        let border = fill.repeat(size.0 as usize);
-        // Append each byte once; a padded image is mostly source data and
-        // does not need a zeroed full-size allocation or worker scheduling.
-        for y in 0..i64::from(size.1) {
-            if y >= top && y < bottom && right > left {
-                let lo = left as usize * channels;
-                let hi = right as usize * channels;
-                pixels.extend_from_slice(&border[..lo]);
-                let src = ((y - offset.1) as usize * image.width() as usize + (left - offset.0) as usize) * channels;
-                pixels.extend_from_slice(&source[src..src + hi - lo]);
-                pixels.extend_from_slice(&border[hi..]);
-            } else {
-                pixels.extend_from_slice(&border[..row_bytes]);
-            }
+        let len = row_bytes * size.1 as usize;
+        if len == 0 {
+            return;
         }
+        let border = fill.repeat(size.0 as usize);
+        let lo = left as usize * channels;
+        let hi = right as usize * channels;
+        let spare = &mut pixels.spare_capacity_mut()[..len];
+        blanket_core::parallel::chunks_mut_above(spare, row_bytes.saturating_mul(32), 4 << 20, |band, rows| {
+            for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
+                let y = (band * 32 + i) as i64;
+                if y >= top && y < bottom && right > left {
+                    let src = ((y - offset.1) as usize * image.width() as usize + (left - offset.0) as usize) * channels;
+                    row[..lo].write_copy_of_slice(&border[..lo]);
+                    row[lo..hi].write_copy_of_slice(&source[src..src + hi - lo]);
+                    row[hi..].write_copy_of_slice(&border[hi..]);
+                } else {
+                    row.write_copy_of_slice(&border);
+                }
+            }
+        });
+        // SAFETY: Each complete row was filled with border and source bytes.
+        unsafe { pixels.set_len(len) };
     });
     output(image, size, pixels)
 }
@@ -810,6 +818,21 @@ mod tests {
             assert_eq!(rotated.pixel_data().unwrap(), [4, 1, 5, 2, 6, 3]);
             let clipped = ops_canvas(py, &image, (3, 3), (-1, 1), vec![9]).unwrap();
             assert_eq!(clipped.pixel_data().unwrap(), [9, 9, 9, 2, 3, 9, 5, 6, 9]);
+        });
+    }
+
+    #[test]
+    fn padded_canvas_handles_partial_final_band() {
+        Python::initialize();
+        Python::attach(|py| {
+            let image = Image::from_pixels(1024, 1024, PixelMode::Rgba, vec![7; 4 << 20], None).unwrap();
+            let padded = ops_canvas(py, &image, (1026, 1027), (1, 2), vec![1, 2, 3, 4]).unwrap();
+            for (y, row) in padded.pixel_data().unwrap().as_chunks::<{ 1026 * 4 }>().0.iter().enumerate() {
+                for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+                    let inside = (2..1026).contains(&y) && (1..1025).contains(&x);
+                    assert_eq!(*pixel, if inside { [7; 4] } else { [1, 2, 3, 4] });
+                }
+            }
         });
     }
 
