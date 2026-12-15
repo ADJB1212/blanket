@@ -225,7 +225,9 @@ fn premultiply_la(pixels: &mut [u8]) {
 }
 
 fn unpremultiply_la(pixels: &mut [u8]) {
-    blanket_core::pixels::alpha_scale::<2, true>(pixels);
+    chunks_mut(pixels, CHUNK_PIXELS * 2, |_, chunk| {
+        blanket_core::pixels::alpha_scale::<2, true>(chunk);
+    });
 }
 
 fn premultiply_image(mode: PixelMode, pixels: &mut [u8]) {
@@ -389,12 +391,7 @@ fn premultiplied_crop(source: &[u8], width: u32, bounds: (u32, u32, u32, u32), c
     resize_tiles(&mut pixels, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
         for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let start = ((top as usize + band * 16 + i) * width as usize + left as usize) * channels;
-            row.copy_from_slice(&source[start..start + row_bytes]);
-        }
-        if channels == 2 {
-            blanket_core::pixels::alpha_scale::<2, false>(rows);
-        } else {
-            blanket_core::pixels::alpha_scale::<4, false>(rows);
+            premultiply_into(&source[start..start + row_bytes], row, channels);
         }
     })?;
     Ok(pixels)
@@ -1006,10 +1003,21 @@ fn resize_nearest<const C: usize>(source: &[u8], output: &mut [u8], width: u32, 
     })
 }
 
+fn premultiply_into(source: &[u8], dst: &mut [u8], channels: usize) {
+    if channels == 2 {
+        blanket_core::pixels::alpha_scale_into::<2, false>(source, dst);
+    } else {
+        blanket_core::pixels::alpha_scale_into::<4, false>(source, dst);
+    }
+}
+
 fn resample_source(source: &[u8], mode: PixelMode, premultiply: bool) -> Cow<'_, [u8]> {
-    if premultiply {
-        let mut pixels = source.to_vec();
-        premultiply_image(mode, &mut pixels);
+    if premultiply && matches!(mode, PixelMode::La | PixelMode::Rgba) {
+        let mut pixels = vec![0; source.len()];
+        let chunk = CHUNK_PIXELS * mode.channels();
+        chunks_mut(&mut pixels, chunk, |i, dst| {
+            premultiply_into(&source[i * chunk..][..dst.len()], dst, mode.channels());
+        });
         Cow::Owned(pixels)
     } else {
         Cow::Borrowed(source)
@@ -1394,10 +1402,7 @@ pub fn ops_affine(
         return output(image, size, pixels);
     }
     py.detach(|| {
-        let mut source = Cow::Borrowed(source);
-        if method != 0 && matches!(image.pixel_mode(), PixelMode::La | PixelMode::Rgba) {
-            premultiply_image(image.pixel_mode(), source.to_mut());
-        }
+        let source = resample_source(source, image.pixel_mode(), method != 0);
         // Nearest's floating path advances coordinates incrementally. Direct
         // multiplication can pick a different pixel at fractional boundaries.
         let row_origins: Vec<_> = if method == 0 && !fixed {
@@ -1616,10 +1621,7 @@ fn ops_warp(
                 pixel.copy_from_slice(fill);
             }
         }
-        let mut source = Cow::Borrowed(source);
-        if method != 0 && matches!(image.pixel_mode(), PixelMode::La | PixelMode::Rgba) {
-            premultiply_image(image.pixel_mode(), source.to_mut());
-        }
+        let source = resample_source(source, image.pixel_mode(), method != 0);
         for ((left, top, right, bottom), q) in mesh {
             if right <= left || bottom <= top {
                 continue;
