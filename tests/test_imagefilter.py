@@ -4,6 +4,7 @@ import random
 import re
 from array import array
 from io import BytesIO
+from typing import cast
 
 import numpy as np
 import pytest
@@ -11,6 +12,56 @@ from helpers import assert_image_properties, assert_raises, image_buffer, image_
 from PIL import Image as PillowImage, ImageFilter as PillowFilter
 
 from blanket import Image, ImageFilter
+
+
+@pytest.mark.parametrize("operation", ["generate", "transform", "transform_with_normals"])
+@pytest.mark.parametrize("channels", [3, 4])
+def test_lut_checks_each_callback_result(operation: str, channels: int) -> None:
+    lengths = iter([channels - 1, channels + 1] + [channels] * 6)
+
+    def callback(*values: float) -> tuple[float, ...]:
+        return (0.5,) * next(lengths)
+
+    lut = ImageFilter.Color3DLUT.generate(2, lambda r, g, b: (r, g, b))
+    with pytest.raises(ValueError, match=f"expected {channels} channels, got {channels - 1}"):
+        if operation == "generate":
+            ImageFilter.Color3DLUT.generate(2, callback, channels)
+        else:
+            lut.transform(callback, with_normals=operation == "transform_with_normals", channels=channels)
+
+
+def test_box_blur_accepts_array_radii() -> None:
+    compare("RGB", (11, 9), ImageFilter.BoxBlur(array("d", [1.5, 2])), PillowFilter.BoxBlur((1.5, 2)))
+
+
+@pytest.mark.parametrize("name, args, parameter", [("inpaint", (None, None), "image"), ("richardson_lucy", (None, [[1]]), "image"), ("radon", (None, [0]), "image"), ("hough_lines", (None,), "edge_mask"), ("hough_circles", (None, [1]), "edge_mask")])
+def test_invalid_filter_image(name: str, args: tuple[object, ...], parameter: str) -> None:
+    with pytest.raises(TypeError, match=f"{parameter} must be a Blanket Image"):
+        getattr(ImageFilter, name)(*args)
+
+
+def test_invalid_inpaint_mask() -> None:
+    with pytest.raises(TypeError, match="mask must be a Blanket Image"):
+        ImageFilter.inpaint(Image.new("L", (3, 3)), cast("Image.Image", None))
+
+
+@pytest.mark.parametrize("count", [8, 10])
+def test_kernel_coefficient_count(count: int) -> None:
+    with pytest.raises(ValueError, match=f"expected 9, got {count}"):
+        ImageFilter.Kernel((3, 3), [1] * count)
+
+
+def test_rank_filter_diagnostics() -> None:
+    with pytest.raises(ValueError, match="positive and odd, got 2"):
+        ImageFilter.RankFilter(2, 0)
+    with pytest.raises(ValueError, match="positive and odd, got -3"):
+        ImageFilter.RankFilter(-3, 0)
+    with pytest.raises(ValueError, match="between 0 and 8, got 9"):
+        ImageFilter.RankFilter(3, 9)
+    operation = ImageFilter.RankFilter(3, 0)
+    operation.size = 23171
+    with pytest.raises(ValueError, match=r"filter size too large.*23171"):
+        Image.new("L", (3, 3)).filter(operation)
 
 
 def images(mode: str, size: tuple[int, int]) -> tuple[Image.Image, PillowImage.Image]:

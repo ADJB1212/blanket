@@ -161,11 +161,9 @@ def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, sea
         ```
 
     """
-    image.load()
-    mask.load()
-    result = Image.Image(filter_inpaint(image._native, mask._native, patch_radius, search_radius))
-    result.info.update(image._metadata_info())
-    return result
+    source = _restore_image(image, load=True)
+    holes = _restore_image(mask, "mask", load=True)
+    return _restored(image, filter_inpaint(source, holes, patch_radius, search_radius))
 
 
 def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, iterations: int = 10) -> Image.Image:
@@ -203,10 +201,8 @@ def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, itera
         ```
 
     """
-    image.load()
-    result = Image.Image(filter_richardson_lucy(image._native, [list(row) for row in psf], iterations))
-    result.info.update(image._metadata_info())
-    return result
+    source = _restore_image(image, load=True)
+    return _restored(image, filter_richardson_lucy(source, [list(row) for row in psf], iterations))
 
 
 def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
@@ -241,7 +237,7 @@ def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
         ```
 
     """
-    return Image.Image(filter_radon(image._native, list(angles)))
+    return Image.Image(filter_radon(_restore_image(image), list(angles)))
 
 
 def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None, min_votes: int = 1, max_results: int = 10) -> list[HoughLine]:
@@ -275,7 +271,8 @@ def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None
         ```
 
     """
-    records = filter_hough_lines(edge_mask._native, None if angles is None else list(angles), min_votes, max_results)
+    mask = _restore_image(edge_mask, "edge_mask")
+    records = filter_hough_lines(mask, None if angles is None else list(angles), min_votes, max_results)
     return [HoughLine(*record) for record in records]
 
 
@@ -310,7 +307,8 @@ def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: in
         ```
 
     """
-    return [HoughCircle(*record) for record in filter_hough_circles(edge_mask._native, list(radii), min_votes, max_results)]
+    mask = _restore_image(edge_mask, "edge_mask")
+    return [HoughCircle(*record) for record in filter_hough_circles(mask, list(radii), min_votes, max_results)]
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
@@ -389,9 +387,11 @@ def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: fl
     return result
 
 
-def _restore_image(image: Image.Image) -> _Image:
+def _restore_image(image: Image.Image, name: str = "image", *, load: bool = False) -> _Image:
     if not isinstance(image, Image.Image):
-        raise TypeError("image must be a Blanket Image")
+        raise TypeError(f"{name} must be a Blanket Image")
+    if load:
+        image.load()
     return image._native
 
 
@@ -1323,11 +1323,23 @@ class Kernel(BuiltinFilter):
             ```
 
         """
+        expected = size[0] * size[1]
+        actual = len(kernel)
+        if actual != expected:
+            problem = "not enough" if actual < expected else "too many"
+            raise ValueError(f"{problem} coefficients in kernel, expected {expected}, got {actual}")
         if scale is None:
             scale = sum(kernel)
-        if size[0] * size[1] != len(kernel):
-            raise ValueError("not enough coefficients in kernel")
         self.filterargs = size, scale, offset, kernel
+
+
+def _validate_rank(size: int, rank: int) -> None:
+    if size * size * 4 > 2**31 - 1:
+        raise ValueError(f"filter size too large, maximum odd size is 23169, got {size}")
+    if size <= 0 or size % 2 == 0:
+        raise ValueError(f"filter size must be positive and odd, got {size}")
+    if not 0 <= rank < size * size:
+        raise ValueError(f"rank must be between 0 and {size * size - 1}, got {rank}")
 
 
 class RankFilter(Filter):
@@ -1344,7 +1356,7 @@ class RankFilter(Filter):
             rank: Zero-based rank within the window, from 0 through size squared minus 1.
 
         Raises:
-            ValueError: ``size`` is even or too large, or ``rank`` is outside the window.
+            ValueError: ``size`` is nonpositive, even or too large, or ``rank`` is outside the window.
 
         Examples:
             ```python
@@ -1355,12 +1367,7 @@ class RankFilter(Filter):
             ```
 
         """
-        if size % 2 == 0:
-            raise ValueError("bad filter size")
-        if size * size * 4 > 2**31 - 1:
-            raise ValueError("filter size too large")
-        if rank < 0 or rank >= size * size:
-            raise ValueError("bad rank value")
+        _validate_rank(size, rank)
         self.size = size
         self.rank = rank
 
@@ -1386,10 +1393,7 @@ class RankFilter(Filter):
             ```
 
         """
-        if self.size * self.size * 4 > 2**31 - 1:
-            raise ValueError("filter size too large")
-        if self.size < 0:
-            raise ValueError("bad kernel size")
+        _validate_rank(self.size, self.rank)
         if image.mode == "P":
             raise ValueError("cannot filter palette images")
         return filter_rank(image, self.size, self.rank)
@@ -1627,11 +1631,8 @@ class BoxBlur(MultibandFilter):
             ```
 
         """
-        xy = radius if isinstance(radius, (tuple, list)) else (cast("float", radius),) * 2
-        if not all(value >= 0 for value in xy):
+        if any(value < 0 for value in _radii(radius)):
             raise ValueError("radius must be >= 0")
-        if any(value >= 2**31 for value in xy):
-            raise ValueError("radius too large")
         self.radius = radius
 
     def filter(self, image: _Image) -> _Image:
@@ -1916,6 +1917,12 @@ class SMOOTH_MORE(BuiltinFilter):
     filterargs = (5, 5), 100, 0, (1, 1, 1, 1, 1, 1, 5, 5, 5, 1, 1, 5, 44, 5, 1, 1, 5, 5, 5, 1, 1, 1, 1, 1, 1)
 
 
+def _lut_entry(values: tuple[float, ...], channels: int) -> tuple[float, ...]:
+    if len(values) != channels:
+        raise ValueError(f"invalid LUT callback result, expected {channels} channels, got {len(values)}")
+    return values
+
+
 class Color3DLUT(MultibandFilter):
     """A mutable three-dimensional color table with native trilinear interpolation."""
 
@@ -2011,7 +2018,7 @@ class Color3DLUT(MultibandFilter):
             A table filled by ``callback``.
 
         Raises:
-            ValueError: The size or channel count is invalid.
+            ValueError: The size or channel count is invalid, or a callback result has the wrong length.
 
         Examples:
             ```python
@@ -2026,12 +2033,10 @@ class Color3DLUT(MultibandFilter):
         dimensions = cls._check_size(size)
         if channels not in (3, 4):
             raise ValueError("Only 3 or 4 output channels are supported")
-        table = [0.0] * (dimensions[0] * dimensions[1] * dimensions[2] * channels)
-        offset = 0
+        table: list[float] = []
         axes = [[value / (length - 1) for value in range(length)] for length in dimensions]
         for b, g, r in product(axes[2], axes[1], axes[0]):
-            table[offset : offset + channels] = callback(r, g, b)
-            offset += channels
+            table.extend(_lut_entry(callback(r, g, b), channels))
         return cls(dimensions, table, channels, target_mode, _copy_table=False)
 
     def transform(self, callback: Callable[..., tuple[float, ...]], with_normals: bool = False, channels: int | None = None, target_mode: str | None = None) -> Color3DLUT:
@@ -2048,7 +2053,7 @@ class Color3DLUT(MultibandFilter):
             A new table with the transformed entries.
 
         Raises:
-            ValueError: The channel count is not 3 or 4.
+            ValueError: The channel count is not 3 or 4, or a callback result has the wrong length.
 
         Examples:
             ```python
@@ -2064,19 +2069,17 @@ class Color3DLUT(MultibandFilter):
         if channels not in (None, 3, 4):
             raise ValueError("Only 3 or 4 output channels are supported")
         channels = channels or self.channels
-        table = [0.0] * (self.size[0] * self.size[1] * self.size[2] * channels)
-        source = destination = 0
+        table: list[float] = []
         if with_normals:
             axes = [[value / (length - 1) for value in range(length)] for length in self.size]
-            for b, g, r in product(axes[2], axes[1], axes[0]):
+            for index, (b, g, r) in enumerate(product(axes[2], axes[1], axes[0])):
+                source = index * self.channels
                 values = self.table[source : source + self.channels]
-                table[destination : destination + channels] = callback(r, g, b, *values)
-                source += self.channels
-                destination += channels
+                table.extend(_lut_entry(callback(r, g, b, *values), channels))
         else:
             for source in range(0, self.size[0] * self.size[1] * self.size[2] * self.channels, self.channels):
-                table[destination : destination + channels] = callback(*self.table[source : source + self.channels])
-                destination += channels
+                values = self.table[source : source + self.channels]
+                table.extend(_lut_entry(callback(*values), channels))
         return type(self)(self.size, table, channels, target_mode or self.mode, _copy_table=False)
 
     def __repr__(self) -> str:
