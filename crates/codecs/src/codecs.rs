@@ -86,39 +86,47 @@ pub enum ImageFormat {
 
 impl ImageFormat {
     pub fn parse(value: &str) -> PyResult<Self> {
-        match value.to_ascii_uppercase().as_str() {
-            "PCX" => Ok(Self::Pcx),
-            "SGI" => Ok(Self::Sgi),
-            "XBM" => Ok(Self::Xbm),
-            "XPM" => Ok(Self::Xpm),
-            "FITS" => Ok(Self::Fits),
-            "DICOM" => Ok(Self::Dicom),
-            "SPIDER" => Ok(Self::Spider),
-            "PIXAR" => Ok(Self::Pixar),
-            "MSP" => Ok(Self::Msp),
-            "PALM" => Ok(Self::Palm),
-            "SUN" => Ok(Self::Sun),
-            "BMP" => Ok(Self::Bmp),
-            "PPM" | "PNM" | "PGM" | "PBM" => Ok(Self::Ppm),
-            "PAM" => Ok(Self::Pam),
-            "TGA" | "TARGA" => Ok(Self::Tga),
-            "DDS" => Ok(Self::Dds),
-            "EPS" | "PS" => Ok(Self::Eps),
-            "QOI" => Ok(Self::Qoi),
-            "JPEG2000" | "JP2" | "J2K" | "J2C" | "JPC" => Ok(Self::Jpeg2000),
-            "GIF" => Ok(Self::Gif),
-            "ICO" => Ok(Self::Ico),
-            "PDF" => Ok(Self::Pdf),
-            "SVG" => Ok(Self::Svg),
-            "AVIF" => Ok(Self::Avif),
-            "TIFF" | "TIF" => Ok(Self::Tiff),
-            "EXR" | "OPENEXR" => Ok(Self::Exr),
-            "WEBP" => Ok(Self::Webp),
-            "HEIF" | "HEIC" => Ok(Self::Heif),
-            "PNG" => Ok(Self::Png),
-            "JPEG" | "JPG" => Ok(Self::Jpeg),
-            "JXL" | "JPEGXL" | "JPEG XL" => Ok(Self::Jxl),
-            _ => Err(PyValueError::new_err(format!("unsupported image format {value:?}"))),
+        Self::lookup(value).ok_or_else(|| PyValueError::new_err(format!("unsupported image format {value:?}")))
+    }
+
+    fn lookup(value: &str) -> Option<Self> {
+        let mut name = [0; "JPEG2000".len()];
+        let name = name.get_mut(..value.len())?;
+        name.copy_from_slice(value.as_bytes());
+        name.make_ascii_uppercase();
+        match &*name {
+            b"PCX" => Some(Self::Pcx),
+            b"SGI" => Some(Self::Sgi),
+            b"XBM" => Some(Self::Xbm),
+            b"XPM" => Some(Self::Xpm),
+            b"FITS" => Some(Self::Fits),
+            b"DICOM" => Some(Self::Dicom),
+            b"SPIDER" => Some(Self::Spider),
+            b"PIXAR" => Some(Self::Pixar),
+            b"MSP" => Some(Self::Msp),
+            b"PALM" => Some(Self::Palm),
+            b"SUN" => Some(Self::Sun),
+            b"BMP" => Some(Self::Bmp),
+            b"PPM" | b"PNM" | b"PGM" | b"PBM" => Some(Self::Ppm),
+            b"PAM" => Some(Self::Pam),
+            b"TGA" | b"TARGA" => Some(Self::Tga),
+            b"DDS" => Some(Self::Dds),
+            b"EPS" | b"PS" => Some(Self::Eps),
+            b"QOI" => Some(Self::Qoi),
+            b"JPEG2000" | b"JP2" | b"J2K" | b"J2C" | b"JPC" => Some(Self::Jpeg2000),
+            b"GIF" => Some(Self::Gif),
+            b"ICO" => Some(Self::Ico),
+            b"PDF" => Some(Self::Pdf),
+            b"SVG" => Some(Self::Svg),
+            b"AVIF" => Some(Self::Avif),
+            b"TIFF" | b"TIF" => Some(Self::Tiff),
+            b"EXR" | b"OPENEXR" => Some(Self::Exr),
+            b"WEBP" => Some(Self::Webp),
+            b"HEIF" | b"HEIC" => Some(Self::Heif),
+            b"PNG" => Some(Self::Png),
+            b"JPEG" | b"JPG" => Some(Self::Jpeg),
+            b"JXL" | b"JPEGXL" | b"JPEG XL" => Some(Self::Jxl),
+            _ => None,
         }
     }
 
@@ -196,7 +204,7 @@ impl ImageFormat {
         } else if blanket_codec_svg::detect(data) {
             Some(Self::Svg)
         } else if let Some(format) = blanket_codec_extended::legacy::detect(data) {
-            Self::parse(format).ok()
+            Self::lookup(format)
         } else if is_tga(data) {
             Some(Self::Tga)
         } else {
@@ -219,7 +227,7 @@ fn input_format(data: &[u8], formats: Option<Vec<String>>) -> PyResult<ImageForm
     if let Some(formats) = formats {
         let allowed = formats
             .iter()
-            .filter_map(|name| ImageFormat::parse(name).ok())
+            .filter_map(|name| ImageFormat::lookup(name))
             .any(|candidate| candidate == format || (candidate == ImageFormat::Pam && format == ImageFormat::Ppm && data.starts_with(b"P7")));
         if !allowed {
             return Err(UnidentifiedImageError::new_err(format!("image format {} is not in formats", format.as_str())));
@@ -712,6 +720,15 @@ fn encode_wide(image: &Image, format: ImageFormat, options: SaveOptions) -> PyRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_lookup_handles_aliases_and_invalid_allowlist_entries() {
+        assert_eq!(ImageFormat::lookup("Jpeg2000"), Some(ImageFormat::Jpeg2000));
+        assert_eq!(ImageFormat::lookup("jpeg xl"), Some(ImageFormat::Jxl));
+        assert_eq!(ImageFormat::lookup("pNg"), Some(ImageFormat::Png));
+        assert_eq!(ImageFormat::lookup("invalid format"), None);
+        assert_eq!(ImageFormat::lookup("pńg"), None);
+    }
 
     #[test]
     fn decoder_adapters_preserve_native_causes() {
