@@ -539,8 +539,9 @@ with new processing semantics exposed explicitly.
 - [x] **Gamut warning and out-of-gamut mask** — `ImageCms.gamut_warning` and
       `ImageCms.gamut_mask` mark pixels outside sRGB, Display P3, or a target
       ICC profile's proofing gamut
-- [ ] **Automated white-balance and exposure heuristics** — gray-world,
-      white-patch, and percentile auto-levels with configurable clipping limits
+- [x] **Automated white-balance and exposure heuristics** — `ImageOps.auto_white_balance`
+      supports gray-world and white-patch estimates. `ImageOps.auto_levels`
+      stretches luminance or individual channels with configurable percentile limits.
 
 #### Gain Maps and Auxiliary Images
 

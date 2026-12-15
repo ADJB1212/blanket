@@ -1,4 +1,4 @@
-//! Reference-based histogram and mean/variance transfer in encoded sample space.
+//! Histogram-based color and tone adjustments in encoded sample space.
 
 use std::simd::cmp::{SimdOrd, SimdPartialEq};
 use std::simd::num::{SimdInt, SimdUint};
@@ -11,6 +11,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(ops_auto_levels, module)?)?;
+    module.add_function(wrap_pyfunction!(ops_auto_white_balance, module)?)?;
     module.add_function(wrap_pyfunction!(ops_reference_transfer, module)?)?;
     Ok(())
 }
@@ -33,15 +35,15 @@ struct Raster<'a> {
 impl<'a> Raster<'a> {
     fn new(image: &'a Image) -> PyResult<Self> {
         if image.palette().is_some() {
-            return Err(PyValueError::new_err("reference transfer requires unsigned grayscale or RGB images"));
+            return Err(PyValueError::new_err("expected unsigned grayscale or RGB images"));
         }
         let colors = match image.pixel_mode() {
             PixelMode::L | PixelMode::La | PixelMode::I16 | PixelMode::I16L | PixelMode::I16B | PixelMode::I16N => 1,
             PixelMode::Rgb | PixelMode::Rgba => 3,
-            _ => return Err(PyValueError::new_err("reference transfer requires unsigned grayscale or RGB images")),
+            _ => return Err(PyValueError::new_err("expected unsigned grayscale or RGB images")),
         };
         if !matches!(image.bit_depth(), 8 | 10 | 12 | 16) || image.width() == 0 || image.height() == 0 {
-            return Err(PyValueError::new_err("reference transfer requires nonempty 8/10/12/16-bit images"));
+            return Err(PyValueError::new_err("expected nonempty 8/10/12/16-bit images"));
         }
         Ok(Self {
             bytes: image.raw_data()?,
@@ -251,13 +253,123 @@ fn table(source: &[u64], reference: &[u64], transfer: Transfer) -> PyResult<Vec<
     })
 }
 
+fn use_luminance(mode: &str) -> PyResult<bool> {
+    match mode {
+        "channels" => Ok(false),
+        "luminance" => Ok(true),
+        _ => Err(PyValueError::new_err("mode must be 'channels' or 'luminance'")),
+    }
+}
+
+fn tail_size(total: u64, percent: f64) -> u64 {
+    ((total as f64 * percent / 100.0) as u64).min(total - 1)
+}
+
+fn endpoint(counts: impl Iterator<Item = u64>, mut skip: u64) -> usize {
+    counts
+        .enumerate()
+        .find_map(|(index, count)| {
+            if count > skip {
+                return Some(index);
+            }
+            skip -= count;
+            None
+        })
+        .expect("at least one sample retained")
+}
+
+fn levels_table(counts: &[u64], low: u64, high: u64) -> Vec<usize> {
+    let maximum = counts.len() - 1;
+    let black = endpoint(counts.iter().copied(), low);
+    let white = maximum - endpoint(counts.iter().rev().copied(), high);
+    if black >= white {
+        return (0..=maximum).collect();
+    }
+    let span = white - black;
+    (0..=maximum).map(|value| ((value.clamp(black, white) - black) * maximum + span / 2) / span).collect()
+}
+
+fn visible_count(counts: &[u64]) -> PyResult<u64> {
+    let total = counts.iter().sum();
+    if total == 0 {
+        return Err(PyValueError::new_err("expected at least one pixel with nonzero alpha"));
+    }
+    Ok(total)
+}
+
+#[pyfunction]
+fn ops_auto_levels(py: Python<'_>, image: &Image, mode: &str, cutoff: (f64, f64)) -> PyResult<Image> {
+    let luminance = use_luminance(mode)?;
+    let (low, high) = cutoff;
+    if !(low >= 0.0 && high >= 0.0 && low + high < 100.0) {
+        return Err(PyValueError::new_err("cutoff percentages must be nonnegative and sum to less than 100"));
+    }
+    let source = Raster::new(image)?;
+    let pixels = py.detach(|| {
+        let bins = source.histograms(luminance);
+        let total = visible_count(&bins[0])?;
+        let low = tail_size(total, low);
+        let high = tail_size(total, high);
+        let tables: Vec<_> = bins.iter().map(|counts| levels_table(counts, low, high)).collect();
+        let mut pixels = copy(source.bytes)?;
+        source.apply(&mut pixels, &tables, luminance);
+        Ok::<_, PyErr>(pixels)
+    })?;
+    output(image, image.size(), pixels)
+}
+
+fn trimmed_mean(counts: &[u64], keep: u64) -> f64 {
+    let mut remaining = keep;
+    let mut sum = 0.0;
+    for (value, &count) in counts.iter().enumerate() {
+        let used = count.min(remaining);
+        sum += value as f64 * used as f64;
+        remaining -= used;
+        if remaining == 0 {
+            break;
+        }
+    }
+    sum / keep as f64
+}
+
+#[pyfunction]
+fn ops_auto_white_balance(py: Python<'_>, image: &Image, method: &str, cutoff: f64) -> PyResult<Image> {
+    let gray_world = match method {
+        "gray-world" => true,
+        "white-patch" => false,
+        _ => return Err(PyValueError::new_err("method must be 'gray-world' or 'white-patch'")),
+    };
+    if !(0.0..100.0).contains(&cutoff) {
+        return Err(PyValueError::new_err("cutoff must be in [0, 100)"));
+    }
+    let source = Raster::new(image)?;
+    if source.colors != 3 {
+        return Err(PyValueError::new_err("white balance requires unsigned RGB or RGBA images"));
+    }
+    let pixels = py.detach(|| {
+        let bins = source.histograms(false);
+        let total = visible_count(&bins[0])?;
+        let skip = tail_size(total, cutoff);
+        let estimates = [0, 1, 2].map(|channel| {
+            let counts = &bins[channel];
+            if gray_world { trimmed_mean(counts, total - skip) } else { (source.maximum - endpoint(counts.iter().rev().copied(), skip)) as f64 }
+        });
+        let mut pixels = copy(source.bytes)?;
+        if !estimates.contains(&0.0) {
+            let target = if gray_world { estimates.iter().sum::<f64>() / 3.0 } else { estimates.into_iter().fold(0.0, f64::max) };
+            let tables = estimates.map(|estimate| {
+                (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum)).collect()
+            });
+            source.apply(&mut pixels, &tables, false);
+        }
+        Ok::<_, PyErr>(pixels)
+    })?;
+    output(image, image.size(), pixels)
+}
+
 #[pyfunction]
 fn ops_reference_transfer(py: Python<'_>, image: &Image, reference: &Image, mode: &str, method: &str) -> PyResult<Image> {
-    let luminance = match mode {
-        "channels" => false,
-        "luminance" => true,
-        _ => return Err(PyValueError::new_err("mode must be 'channels' or 'luminance'")),
-    };
+    let luminance = use_luminance(mode)?;
     let transfer = match method {
         "histogram" => Transfer::Histogram,
         "moments" => Transfer::Moments,

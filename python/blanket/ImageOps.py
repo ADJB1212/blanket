@@ -28,6 +28,8 @@ from ._blanket import (
     ops_adaptive_threshold,
     ops_adjust_oklch,
     ops_apply_tone_table,
+    ops_auto_levels,
+    ops_auto_white_balance,
     ops_autocontrast,
     ops_autocontrast_lut,
     ops_bit_plane,
@@ -67,6 +69,8 @@ __all__ = [
     "SupportsGetMesh",
     "adaptive_threshold",
     "adjust_oklch",
+    "auto_levels",
+    "auto_white_balance",
     "autocontrast",
     "bit_plane",
     "blend_oklab",
@@ -504,6 +508,69 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
     elif reference_key:
         reference = reference.convert("LA" if reference.mode == "L" and not reference_wide_gray else "RGBA")
     return _result(image, ops_reference_transfer(*Image._native_pair(image, reference), mode, method))
+
+
+def auto_white_balance(image: Image.Image, *, method: Literal["gray-world", "white-patch"] = "gray-world", cutoff: float = 0) -> Image.Image:
+    """
+    Estimate and remove a color cast from unsigned RGB or RGBA samples.
+
+    Gray-world scales channel means to their average. White-patch scales
+    channel maxima to the largest of the three. Both operate on stored
+    samples and clip at the original depth. A zero estimate in any channel
+    leaves the colors unchanged. RGB transparency keys expand to RGBA.
+
+    Args:
+        image: Source at 8, 10, 12, or 16 bits. Hidden pixels are ignored
+            and preserved. All nonzero alpha values have equal weight.
+        method: Use "gray-world" for a neutral average or "white-patch"
+            when the scene contains a white object.
+        cutoff: Percentage of brightest samples to omit per channel when
+            estimating the gains, rounded down to a whole sample count.
+
+    Returns:
+        A new image with the original alpha and corrected colors.
+
+    Raises:
+        ValueError: Invalid method, cutoff outside [0, 100), unsupported
+            image, or no visible pixels.
+
+    """
+    source = _grading_source(image)
+    return _result(source, ops_auto_white_balance(source._native, method, cutoff))
+
+
+def auto_levels(image: Image.Image, *, cutoff: float | tuple[float, float] = 1, mode: Literal["luminance", "channels"] = "luminance") -> Image.Image:
+    """
+    Stretch the retained sample range to black and white.
+
+    Use rounded Rec.601 luma and add its change equally to each RGB
+    channel, or stretch each channel independently. Clip to the source
+    depth and leave collapsed ranges unchanged. Ignore and preserve hidden
+    pixels. Expand L and RGB transparency keys to alpha, using RGBA for
+    high-depth L.
+
+    Args:
+        image: Unsigned grayscale or RGB image through 16 bits, with optional alpha.
+        cutoff: Percentage to discard at each end, or a (low, high) pair.
+            Round each count down. Percentages must be nonnegative and total less than 100.
+        mode: Stretch "luminance" or individual "channels".
+
+    Returns:
+        A new image with adjusted levels and unchanged alpha.
+
+    Raises:
+        ValueError: Invalid controls, unsupported image, or no visible pixels.
+
+    """
+    _require_image(image)
+    if image.mode == "L" and image.info.get("transparency") is not None:
+        image = image.convert("LA" if image.bit_depth == 8 else "RGBA")
+    else:
+        image = _grading_source(image)
+    tails = cutoff if isinstance(cutoff, tuple) else (cutoff, cutoff)
+    if len(tails) != 2:
+        raise ValueError("cutoff must be a percentage or a pair of percentages")
+    return _result(image, ops_auto_levels(image._native, mode, tails))
 
 
 def white_balance(image: Image.Image, *, temperature: float | None = None, tint: float = 0.0, neutral: tuple[int, int] | tuple[int, int, int] | None = None, transfer: Literal["srgb", "linear"] = "srgb") -> Image.Image:
