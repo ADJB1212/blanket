@@ -138,77 +138,81 @@ fn ops_split(py: Python<'_>, image: &Image) -> PyResult<Vec<Image>> {
     if image.pixel_mode().channels() == 1 {
         return image.getchannel(py, 0).map(|band| vec![band]);
     }
-    let source = image.raw_data()?;
-    let channels = image.pixel_mode().channels();
-    let sample_bytes = usize::from(image.bit_depth().div_ceil(8));
-    let chunk = CHUNK_PIXELS * sample_bytes;
-    let mut bands = (0..channels).map(|_| buffer((image.width(), image.height()), sample_bytes)).collect::<PyResult<Vec<_>>>()?;
     py.detach(|| {
-        if let [luma, alpha] = bands.as_mut_slice() {
-            let split = |offset: usize, luma: &mut [u8], alpha: &mut [u8]| {
-                split_bands(&source[offset * 2..(offset + luma.len()) * 2], [luma, alpha]);
-            };
-            if should_parallel(source.len(), CHUNK_PIXELS * 2, 2 * 1024 * 1024) {
-                luma.par_chunks_mut(CHUNK_PIXELS)
-                    .zip(alpha.par_chunks_mut(CHUNK_PIXELS))
-                    .enumerate()
-                    .for_each(|(i, (l, a))| split(i * CHUNK_PIXELS, l, a));
-            } else {
-                split(0, luma, alpha);
-            }
-            return;
-        }
-        let split = |offset: usize, red: &mut [u8], green: &mut [u8], blue: &mut [u8], alpha: Option<&mut [u8]>| {
-            let src = &source[offset * channels..(offset + red.len()) * channels];
-            if sample_bytes == 4 {
-                if let Some(alpha) = alpha {
-                    split_word_bands(src, [red, green, blue, alpha]);
-                } else {
-                    split_word_bands(src, [red, green, blue]);
-                }
-            } else if sample_bytes == 2 {
-                if let Some(alpha) = alpha {
-                    split_sample_bands(src, [red, green, blue, alpha]);
-                } else {
-                    split_sample_bands(src, [red, green, blue]);
-                }
-            } else if let Some(alpha) = alpha {
-                split_bands(src, [red, green, blue, alpha]);
-            } else {
-                split_bands(src, [red, green, blue]);
-            }
+        let source = image.raw_data()?;
+        let channels = image.pixel_mode().channels();
+        let sample_bytes = usize::from(image.bit_depth().div_ceil(8));
+        let mut bands = (0..channels).map(|_| buffer(image.size(), sample_bytes)).collect::<PyResult<Vec<_>>>()?;
+        split_into(source, &mut bands, sample_bytes);
+        let finish = |pixels| match sample_bytes {
+            4 => Image::from_float_bytes(image.width(), image.height(), pixels),
+            2 => Image::from_sample_bytes(image.width(), image.height(), PixelMode::L, pixels, image.bit_depth(), None),
+            _ => Image::from_pixels(image.width(), image.height(), PixelMode::L, pixels, None),
         };
-        // Deinterleave all bands in one source pass and one Rayon dispatch.
-        let [red, green, blue, rest @ ..] = bands.as_mut_slice() else { unreachable!() };
-        if !should_parallel(source.len(), chunk * channels, 2 * 1024 * 1024) {
-            split(0, red, green, blue, rest.first_mut().map(Vec::as_mut_slice));
-        } else if let Some(alpha) = rest.first_mut() {
-            red.par_chunks_mut(chunk)
-                .zip(green.par_chunks_mut(chunk))
-                .zip(blue.par_chunks_mut(chunk))
-                .zip(alpha.par_chunks_mut(chunk))
-                .enumerate()
-                .for_each(|(i, (((r, g), b), a))| split(i * chunk, r, g, b, Some(a)));
+        // Only 10- and 12-bit constructors scan each band for out-of-range samples.
+        if matches!(image.bit_depth(), 10 | 12) && should_parallel(source.len(), CHUNK_PIXELS * channels * 2, 2 << 20) {
+            bands.into_par_iter().map(finish).collect()
         } else {
-            red.par_chunks_mut(chunk)
-                .zip(green.par_chunks_mut(chunk))
-                .zip(blue.par_chunks_mut(chunk))
-                .enumerate()
-                .for_each(|(i, ((r, g), b))| split(i * chunk, r, g, b, None));
+            bands.into_iter().map(finish).collect()
         }
-    });
-    bands
-        .into_iter()
-        .map(|pixels| {
-            if sample_bytes == 4 {
-                Image::from_float_bytes(image.width(), image.height(), pixels)
-            } else if sample_bytes == 2 {
-                Image::from_sample_bytes(image.width(), image.height(), PixelMode::L, pixels, image.bit_depth(), None)
+    })
+}
+
+fn split_into(source: &[u8], bands: &mut [Vec<u8>], sample_bytes: usize) {
+    let channels = bands.len();
+    let chunk = CHUNK_PIXELS * sample_bytes;
+    if let [luma, alpha] = bands {
+        let split = |offset: usize, luma: &mut [u8], alpha: &mut [u8]| {
+            split_bands(&source[offset * 2..(offset + luma.len()) * 2], [luma, alpha]);
+        };
+        if should_parallel(source.len(), CHUNK_PIXELS * 2, 2 * 1024 * 1024) {
+            luma.par_chunks_mut(CHUNK_PIXELS)
+                .zip(alpha.par_chunks_mut(CHUNK_PIXELS))
+                .enumerate()
+                .for_each(|(i, (l, a))| split(i * CHUNK_PIXELS, l, a));
+        } else {
+            split(0, luma, alpha);
+        }
+        return;
+    }
+    let split = |offset: usize, red: &mut [u8], green: &mut [u8], blue: &mut [u8], alpha: Option<&mut [u8]>| {
+        let src = &source[offset * channels..(offset + red.len()) * channels];
+        if sample_bytes == 4 {
+            if let Some(alpha) = alpha {
+                split_word_bands(src, [red, green, blue, alpha]);
             } else {
-                Image::from_pixels(image.width(), image.height(), PixelMode::L, pixels, None)
+                split_word_bands(src, [red, green, blue]);
             }
-        })
-        .collect()
+        } else if sample_bytes == 2 {
+            if let Some(alpha) = alpha {
+                split_sample_bands(src, [red, green, blue, alpha]);
+            } else {
+                split_sample_bands(src, [red, green, blue]);
+            }
+        } else if let Some(alpha) = alpha {
+            split_bands(src, [red, green, blue, alpha]);
+        } else {
+            split_bands(src, [red, green, blue]);
+        }
+    };
+    // Deinterleave all bands in one source pass and one Rayon dispatch.
+    let [red, green, blue, rest @ ..] = bands else { unreachable!() };
+    if !should_parallel(source.len(), chunk * channels, 2 * 1024 * 1024) {
+        split(0, red, green, blue, rest.first_mut().map(Vec::as_mut_slice));
+    } else if let Some(alpha) = rest.first_mut() {
+        red.par_chunks_mut(chunk)
+            .zip(green.par_chunks_mut(chunk))
+            .zip(blue.par_chunks_mut(chunk))
+            .zip(alpha.par_chunks_mut(chunk))
+            .enumerate()
+            .for_each(|(i, (((r, g), b), a))| split(i * chunk, r, g, b, Some(a)));
+    } else {
+        red.par_chunks_mut(chunk)
+            .zip(green.par_chunks_mut(chunk))
+            .zip(blue.par_chunks_mut(chunk))
+            .enumerate()
+            .for_each(|(i, ((r, g), b))| split(i * chunk, r, g, b, None));
+    }
 }
 
 fn split_bands<const C: usize>(source: &[u8], mut bands: [&mut [u8]; C]) {
