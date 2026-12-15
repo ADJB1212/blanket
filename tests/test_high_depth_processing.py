@@ -467,6 +467,15 @@ def test_color_lut_and_merge_retain_low_bits(depth, mode):
     assert reopened.tobytes() == result.convert(mode, bit_depth=16).tobytes()
 
 
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+def test_parallel_lut_preserves_band_order_and_partial_chunks(mode):
+    image = make_image(mode, 12, (257, 193))
+    lut = ImageFilter.Color3DLUT.generate(3, lambda r, g, b: (b, r, g))
+    red, green, blue, *alpha = image.split()
+    expected = Image.merge(mode, (blue, red, green, *alpha))
+    assert image.filter(lut).tobytes() == expected.tobytes()
+
+
 @pytest.mark.parametrize(("mode", "depth"), FORMATS)
 def test_empty_and_closed_images(mode, depth):
     empty = make_image(mode, depth, (0, 0))
