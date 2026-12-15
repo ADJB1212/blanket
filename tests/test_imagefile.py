@@ -16,6 +16,18 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_encoded_snapshot_keeps_only_complete_immutable_buffers() -> None:
+    data = Image.new("RGB", (5, 3), "red").encode("PNG")
+    assert Image._encoded_snapshot(memoryview(data)) is data
+    assert Image._encoded_snapshot(memoryview(data)[::-1]) == data[::-1]
+    mutable = bytearray(data)
+    snapshot = Image._encoded_snapshot(memoryview(mutable).toreadonly())
+    mutable[0] = 0
+    assert snapshot == data
+    for view in (memoryview(b"prefix" + data)[6:], memoryview(data[::-1])[::-1]):
+        assert Image.decode(view).getpixel((0, 0)) == (255, 0, 0)
+
+
 def encoded(mode: str) -> bytes:
     channels = {"L": 1, "RGB": 3, "RGBA": 4}[mode]
     raw = random.Random(74).randbytes(33 * 19 * channels)

@@ -4549,6 +4549,17 @@ def _open_deferred(data: bytes, header: ImageHeader) -> Image | None:
     return image
 
 
+def _encoded_snapshot(data: Buffer) -> bytes:
+    """Reuse immutable whole-file buffers and snapshot other layouts."""
+    if isinstance(data, bytes):
+        return data
+    view = memoryview(data)
+    owner = view.obj
+    if type(owner) is bytes and view.c_contiguous and view.nbytes == len(owner):
+        return owner
+    return view.tobytes()
+
+
 def decode(
     data: Buffer,
     formats: list[str] | tuple[str, ...] | None = None,
@@ -4612,7 +4623,7 @@ def decode(
     svg_size, svg_dpi = _svg_options(svg_size, svg_dpi)
     if not isinstance(data, bytes):
         try:
-            data = memoryview(data).tobytes()
+            data = _encoded_snapshot(data)
         except TypeError as error:
             raise TypeError("data must be a bytes-like object") from error
     if svg_size is None and svg_dpi is None and MAX_IMAGE_PIXELS is not None:

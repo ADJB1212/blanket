@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING, cast
 
 from ._blanket import PngStreamWriter, StreamingDecoder, UnidentifiedImageError
-from .Image import Image
+from .Image import Image, _encoded_snapshot
 
 MAXBLOCK = 65536
 LOAD_TRUNCATED_IMAGES = False
@@ -180,7 +180,7 @@ class Parser:
 
 def _snapshot(data: bytes | bytearray | memoryview) -> bytes:
     # A cancelled caller may reuse its buffer while the worker is still reading.
-    return data if isinstance(data, bytes) else memoryview(data).tobytes()
+    return _encoded_snapshot(data)
 
 
 async def decode_async(source: _Reader | AsyncIterable[bytes | bytearray | memoryview], *, chunk_size: int = MAXBLOCK) -> Image:
