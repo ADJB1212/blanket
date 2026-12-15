@@ -2171,12 +2171,16 @@ class Image:
         if rgba and method not in (2, 3):
             raise ValueError("Fast Octree (method == 2) and libimagequant (method == 3) are the only valid methods for quantizing RGBA images")
         if palette is not None:
-            palette.load()
+            if type(palette) is Image:
+                palette._ensure_loaded()
+            else:
+                palette.load()
             if palette.mode != "P":
                 raise ValueError("bad mode for palette image")
             if self.mode not in ("RGB", "L"):
                 raise ValueError("only RGB or L mode images can be quantized to a palette")
-            palette._sync_palette()
+            if type(palette) is not Image:
+                palette._sync_palette()
             # Pillow ignores the generated-palette options on this path.
             colors, method, kmeans = 256, 0, 0
         else:
