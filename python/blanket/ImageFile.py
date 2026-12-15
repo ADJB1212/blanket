@@ -187,9 +187,47 @@ async def decode_async(source: _Reader | AsyncIterable[bytes | bytearray | memor
     """
     Decode one JPEG or JPEG XL stream through EOF without closing the source.
 
+    A dedicated worker finishes each `Parser.feed()` call before the next
+    chunk is requested. The parser allocates a full raster and discards
+    container metadata. It uses the same validation rules as `Parser`
+    regardless of the process-wide decode profile.
+
+    Source errors propagate. Cancellation stops further reads, though a
+    codec call already running on the worker may finish.
+
     Args:
-        source: An asyncio reader or an async iterable of encoded chunks.
-        chunk_size: Positive read size for readers. Iterables choose their own chunks.
+        source: A reader with asynchronous `read(n)` or an async iterable of
+            bytes, bytearrays, or memoryviews. An empty read signals EOF.
+            Iterables may yield empty chunks and must stop at the image
+            boundary, including on persistent connections.
+        chunk_size: Positive read size in bytes, defaulting to 65,536.
+            Iterables choose their own chunk sizes.
+
+    Returns:
+        The final decoded image after the source reaches EOF.
+
+    Raises:
+        ValueError: `chunk_size` is not positive.
+        UnidentifiedImageError: The stream has an unsupported signature.
+        OSError: The image is malformed or incomplete.
+        asyncio.CancelledError: The calling task was cancelled.
+
+    Examples:
+        ```python
+        import asyncio
+        from blanket import Image, ImageFile
+
+
+        async def receive():
+            reader = asyncio.StreamReader()
+            reader.feed_data(Image.new("RGB", (8, 6), "red").encode("JPEG"))
+            reader.feed_eof()
+            return await ImageFile.decode_async(reader, chunk_size=128)
+
+
+        image = asyncio.run(receive())
+        assert image.size == (8, 6)
+        ```
 
     """
     if chunk_size <= 0:
@@ -334,13 +372,44 @@ async def encode_png_async(sink: _Writer, mode: str, size: tuple[int, int], rows
     """
     Encode PNG rows to an asyncio stream, leaving the destination open.
 
+    Compression runs on a worker. The event loop writes the encoded bytes
+    and awaits `sink.drain()` after each write before requesting more rows.
+    Keep batches small to bound the encoded output buffered per batch.
+    Source and sink errors propagate. Discard partial output after an error
+    or cancellation. The function finishes the PNG trailer on success.
+
     Args:
-        sink: Stream with synchronous write and asynchronous drain.
-        mode: Image mode accepted by PngWriter.
-        size: Width and height in pixels.
-        rows: Async iterable of complete row batches in top-to-bottom order.
-        bit_depth: Significant sample bits.
-        compress_level: PNG deflate level from 0 through 9.
+        sink: An asyncio writer with synchronous `write(bytes)` and
+            asynchronous `drain()`.
+        mode: `1`, `L`, `LA`, `RGB`, or `RGBA`. Wide samples support only
+            `L`, `RGB`, and `RGBA`.
+        size: Positive width and height in pixels.
+        rows: Async iterable of bytes, bytearrays, or memoryviews containing
+            complete rows in top-to-bottom order. Use packed rows for mode
+            `1` and little-endian unsigned 16-bit integers for wide samples.
+        bit_depth: Significant sample bits, either 8 (default), 10, 12, or 16.
+            Keep the default for mode `1`.
+        compress_level: PNG deflate level from 0 through 9, defaulting to 6.
+
+    Raises:
+        ValueError: A PNG option is invalid, a sample exceeds its bit depth,
+            or a batch contains partial or excess rows.
+        OSError: Rows are missing at the end of the stream or output fails.
+        asyncio.CancelledError: The calling task was cancelled.
+
+    Examples:
+        ```python
+        import asyncio
+        from blanket import ImageFile
+
+
+        async def send_gradient(writer: asyncio.StreamWriter):
+            async def rows():
+                for level in range(256):
+                    yield bytes([level]) * 512
+
+            await ImageFile.encode_png_async(writer, "L", (512, 256), rows())
+        ```
 
     """
     output = _PngOutput()

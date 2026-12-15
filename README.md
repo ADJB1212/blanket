@@ -232,6 +232,7 @@ from blanket import config
 config.set_max_image_pixels("10M")
 config.set_max_gpu_pixels(50_000_000)
 config.set_max_decoded_bytes("2GiB")
+config.set_decode_profile("strict")
 config.enable_determinism()
 
 # Process images here.
@@ -245,6 +246,11 @@ case. `K` means thousand, `M` million, and `B` or `G` billion. Video also
 accepts decimal bytes (`1GB` = 1,000,000,000) and binary bytes
 (`1GiB` = 1,073,741,824).
 
+- `set_decode_profile("strict")` makes `Image.open()` and `Image.decode()`
+  reject truncated containers and unexpected optional chunks in JPEG,
+  PNG/APNG, GIF, and WebP. Strict mode loads still images immediately.
+  `"permissive"` restores the default recovery behavior.
+  Use `config.get_decode_profile()` to read the current setting.
 - `set_max_image_pixels` sets a hard decode limit for images and cumulative
   sequence pixels. It also sets `Image.MAX_IMAGE_PIXELS` to the same value.
   By default Blanket warns above 89,478,485 pixels and rejects above

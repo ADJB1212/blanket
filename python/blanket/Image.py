@@ -4394,9 +4394,16 @@ def open(
     """
     Open an image, optionally decoding sequence frames on demand.
 
-    Still JPEG, WebP, and 8-bit non-indexed PNG images retain their encoded
-    bytes and decode pixels on first access. Metadata queries do not decode
-    pixels. Other images and frame zero of lazy sequences decode immediately.
+    With the default permissive profile, eligible still JPEG, WebP, and
+    8-bit non-indexed PNG images retain their encoded bytes until first
+    pixel access. Metadata queries on these images leave pixels encoded.
+    Other images and frame zero of lazy sequences decode immediately.
+
+    Call `config.set_decode_profile("strict")` before opening files to load
+    still images immediately and check JPEG, PNG/APNG, GIF, and WebP containers
+    for truncation and unexpected optional chunks. Strict mode skips JPEG and
+    APNG repairs. Later frames of lazy sequences still decode on demand.
+
     Single-frame monochrome DICOM renders to 8-bit `L` using its first
     stored window or the observed sample range. Use
     `ImageScientific.open_dicom` to set window and output depth.
@@ -4429,6 +4436,10 @@ def open(
 
     Raises:
         ValueError: A mode, cache size, or SVG option is invalid.
+        OSError: The file or stream cannot be read.
+        CorruptImageError: Strict container validation fails or the decoder
+            detects corrupt input while opening the image.
+        CodecResourceLimitError: Decoding would exceed a configured limit.
         UnidentifiedImageError: The file is not a recognized image.
         OperationCancelledError: ``progress`` returns false.
 
@@ -4449,6 +4460,8 @@ def open(
     """
     if mode != "r":
         raise ValueError(f"bad mode {mode!r}")
+    from . import config
+
     validate_progress(progress, show_progress=show_progress)
     frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
     svg_size, svg_dpi = _svg_options(svg_size, svg_dpi)
@@ -4456,7 +4469,7 @@ def open(
     with progress_display(progress, show_progress=show_progress, description="Decoding") as report:
         if svg_size is None and svg_dpi is None:
             header = _checked_header(data, formats)
-            if header is not None and report is None and not lazy and header.format in ("JPEG", "PNG", "WEBP"):
+            if header is not None and report is None and not lazy and header.format in ("JPEG", "PNG", "WEBP") and config.get_decode_profile() == "permissive":
                 image = _open_deferred(data, header)
                 if image is not None:
                     if not hasattr(fp, "read"):
@@ -4546,6 +4559,12 @@ def decode(
     """
     Decode encoded bytes without a file or stream.
 
+    The process-wide profile selected by `config.set_decode_profile()`
+    defaults to `"permissive"`, which allows JPEG and APNG recovery.
+    `"strict"` checks the original JPEG, PNG/APNG, GIF, or WebP container
+    for truncation and unexpected optional chunks before decoding. With
+    `lazy=True`, later frames can still raise errors when accessed.
+
     Args:
         data: Bytes or another buffer containing an encoded image.
         formats: Optional format allowlist, as in open().
@@ -4568,6 +4587,9 @@ def decode(
 
     Raises:
         TypeError: ``data`` is not a buffer.
+        CorruptImageError: Strict container validation fails or the decoder
+            detects corrupt input.
+        CodecResourceLimitError: Decoding would exceed a configured limit.
         UnidentifiedImageError: The bytes are not a recognized image.
         OperationCancelledError: ``progress`` returns false.
         ValueError: An SVG or cache option is invalid.
@@ -4632,6 +4654,8 @@ def _decode_options(formats: list[str] | tuple[str, ...] | None, lazy: bool, fra
 
 def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool, frame_cache_size: int, svg_size: tuple[int, int] | None = None, svg_dpi: float | None = None, progress: ProgressCallback | None = None) -> Image:
     """Build images and frame metadata from an immutable encoded buffer."""
+    from . import config
+
     if svg_size is not None or svg_dpi is not None:
         if lazy:
             raise UnsupportedCodecError("SVG rasterization does not support lazy=True", format="SVG", operation="decode")
@@ -4640,12 +4664,15 @@ def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool
     seek_error = None
     truncated_jpeg = False
     declared_frames = None
-    if data.startswith(b"\x89PNG\r\n\x1a\n") and (formats is None or any(f.upper() == "PNG" for f in formats)):
+    if config.get_decode_profile() == "strict":
+        from ._strict import validate_container
+
+        validate_container(data, formats)
+    elif data.startswith(b"\x89PNG\r\n\x1a\n") and (formats is None or any(f.upper() == "PNG" for f in formats)):
         from .PngImagePlugin import sanitize_apng
 
         data, seek_error, declared_frames = sanitize_apng(data)
     elif data.startswith(b"\xff\xd8") and (formats is None or any(f.upper() in ("JPEG", "JPG") for f in formats)):
-        from . import ImageFile
         from ._jpeg import sanitize_jpeg
 
         data, truncated = sanitize_jpeg(data)

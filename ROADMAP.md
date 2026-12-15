@@ -656,8 +656,9 @@ with new processing semantics exposed explicitly.
 - [ ] **Free-threaded Python** — document which objects release the GIL, which
       are safe to share across threads, and which operations require the caller
       to copy first
-- [ ] **Decode profiles** — `strict` rejects truncated streams and unusual
-      optional chunks; `permissive` keeps the current recovery behavior
+- [x] **Decode profiles** — `config.set_decode_profile("strict")` checks
+      JPEG, PNG/APNG, GIF, and WebP framing and optional chunks.
+      `permissive` keeps the existing recovery behavior by default.
 - [x] **Async I/O stream wrappers** — `ImageFile.decode_async` feeds JPEG
       and JPEG XL chunks to a dedicated worker. `ImageFile.encode_png_async`
       encodes row batches off the event loop and awaits stream drainage.

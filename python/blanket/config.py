@@ -1,4 +1,11 @@
-"""Configure process-wide Blanket settings before starting work."""
+"""
+Configure process-wide Blanket settings before starting work.
+
+Decode profiles, resource limits, and CPU determinism apply across threads.
+Call `reset()` to restore all import-time settings. To change only the decode
+profile, save its name with `get_decode_profile()` and pass it back to
+`set_decode_profile()` when finished.
+"""
 
 __lazy_modules__ = {"re", "sys"}
 
@@ -7,30 +14,134 @@ import sys
 
 from . import Image, Video, _blanket
 
-__all__ = ["disable_determinism", "enable_determinism", "is_deterministic", "reset", "set_max_decoded_bytes", "set_max_gpu_pixels", "set_max_image_pixels"]
+__all__ = ["disable_determinism", "enable_determinism", "get_decode_profile", "is_deterministic", "reset", "set_decode_profile", "set_max_decoded_bytes", "set_max_gpu_pixels", "set_max_image_pixels"]
 
 _DEFAULT_IMAGE_PIXELS = _blanket._max_image_pixels()
 _DEFAULT_WARNING = Image.MAX_IMAGE_PIXELS
 _DEFAULT_GPU_PIXELS = _blanket._max_gpu_pixels()
 _DEFAULT_BYTES = Video.MAX_DECODED_BYTES
 _DEFAULT_DETERMINISM = _blanket._deterministic_seed() is not None
+_DEFAULT_PROFILE = "permissive"
+_decode_profile = _DEFAULT_PROFILE
 
 _COUNTS = {"": 1, "K": 10**3, "M": 10**6, "B": 10**9, "G": 10**9, "T": 10**12}
 _BYTES = {**_COUNTS, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12, "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3, "TIB": 1024**4}
 
 
+def set_decode_profile(profile: str) -> None:
+    """
+    Choose how subsequent `Image.open()` and `Image.decode()` calls handle damaged input.
+
+    Strict mode checks JPEG markers, PNG checksums and APNG controls, GIF
+    blocks, and WebP chunk boundaries before decoding. It rejects unexpected
+    optional chunks, including some valid private metadata, and raises
+    `CorruptImageError` on validation failure. It loads still images immediately
+    and rejects missing JPEG end markers even if `ImageFile.LOAD_TRUNCATED_IMAGES`
+    is true. With `lazy=True`, later frames still decode on demand.
+
+    Other formats use their usual codec checks. The setting does not change
+    header inspection, incremental `ImageFile.Parser` decoding, or images
+    that are already open.
+
+    Args:
+        profile: `"strict"` for the extra checks above or `"permissive"` (the
+            default) to allow JPEG and APNG recovery and deferred still-image
+            loading. Permissive mode respects `ImageFile.LOAD_TRUNCATED_IMAGES`
+            when accessing pixels in a recovered JPEG.
+
+    Raises:
+        TypeError: The profile is not a string.
+        ValueError: The name is neither `"strict"` nor `"permissive"`.
+
+    Examples:
+        ```python
+        from blanket import Image, config
+
+        data = Image.new("RGB", (8, 6), "red").encode("PNG")
+        previous = config.get_decode_profile()
+        try:
+            config.set_decode_profile("strict")
+            with Image.decode(data) as image:
+                assert image.size == (8, 6)
+        finally:
+            config.set_decode_profile(previous)
+        ```
+
+    """
+    global _decode_profile
+    if not isinstance(profile, str):
+        raise TypeError("decode profile must be a string")
+    if profile not in ("strict", "permissive"):
+        raise ValueError(f"decode profile must be 'strict' or 'permissive', got {profile!r}")
+    _decode_profile = profile
+
+
+def get_decode_profile() -> str:
+    """
+    Read the process-wide profile used for subsequent image decodes.
+
+    Returns:
+        `"strict"` or `"permissive"`. The initial value is `"permissive"`.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        profile = config.get_decode_profile()
+        assert profile in ("strict", "permissive")
+        ```
+
+    """
+    return _decode_profile
+
+
 def enable_determinism() -> None:
-    """Use serial CPU execution and repeatable default seeds."""
+    """
+    Use serial CPU execution and repeatable default seeds.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        config.enable_determinism()
+        assert config.is_deterministic()
+        ```
+
+    """
     _blanket._set_deterministic(True)
 
 
 def disable_determinism() -> None:
-    """Allow parallel CPU execution and random default seeds."""
+    """
+    Allow parallel CPU execution and random default seeds.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        config.disable_determinism()
+        assert not config.is_deterministic()
+        ```
+
+    """
     _blanket._set_deterministic(False)
 
 
 def is_deterministic() -> bool:
-    """Return whether deterministic CPU execution is enabled."""
+    """
+    Check the current CPU determinism setting.
+
+    Returns:
+        True when serial CPU execution and repeatable default seeds are enabled.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        deterministic = config.is_deterministic()
+        ```
+
+    """
     return _blanket._deterministic_seed() is not None
 
 
@@ -52,24 +163,103 @@ def _limit(value: int | str, maximum: int, *, byte_units: bool = False) -> int:
 
 
 def set_max_image_pixels(value: int | str) -> None:
-    """Set the decode ceiling for an image or sequence, e.g. '10M' or '1B'."""
+    """
+    Limit decoded pixels in one image or cumulatively across a sequence.
+
+    This also sets `Image.MAX_IMAGE_PIXELS` to the same value.
+
+    Args:
+        value: Pixel count from 1 through 4,294,967,295. Whole-number strings
+            accept case-insensitive decimal suffixes K, M, B, G, or T.
+            Both B and G mean one billion.
+
+    Raises:
+        TypeError: The value is a boolean or is neither an integer nor a string.
+        ValueError: The count is out of range or the string is invalid.
+
+    Examples:
+        ```python
+        from blanket import Image, config
+
+        config.set_max_image_pixels("10M")
+        assert Image.MAX_IMAGE_PIXELS == 10_000_000
+        ```
+
+    """
     limit = _limit(value, 2**32 - 1)
     _blanket._set_max_image_pixels(limit)
     Image.MAX_IMAGE_PIXELS = limit
 
 
 def set_max_gpu_pixels(value: int | str) -> None:
-    """Set the GPU pixel ceiling for images and batches."""
+    """
+    Limit the pixel count for GPU images and batches.
+
+    Args:
+        value: Pixel count from 1 through 1,073,741,823. Whole-number strings
+            accept the same decimal suffixes as `set_max_image_pixels()`.
+
+    Raises:
+        TypeError: The value is a boolean or is neither an integer nor a string.
+        ValueError: The count is out of range or the string is invalid.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        config.set_max_gpu_pixels("50M")
+        ```
+
+    """
     _blanket._set_max_gpu_pixels(_limit(value, 2**30 - 1))
 
 
 def set_max_decoded_bytes(value: int | str) -> None:
-    """Limit fully decoded video data in bytes, e.g. '500MB' or '2GiB'."""
+    """
+    Set the byte limit for a fully decoded video.
+
+    Use `Video.iter_frames()` to stream frames outside this budget.
+
+    Args:
+        value: Byte count from 1 through `sys.maxsize`. Whole-number strings
+            accept decimal units such as MB and GB and binary units such as
+            MiB and GiB. Units are case-insensitive.
+
+    Raises:
+        TypeError: The value is a boolean or is neither an integer nor a string.
+        ValueError: The count is out of range or the string is invalid.
+
+    Examples:
+        ```python
+        from blanket import Video, config
+
+        config.set_max_decoded_bytes("2GiB")
+        assert Video.MAX_DECODED_BYTES == 2 * 1024**3
+        ```
+
+    """
     Video.MAX_DECODED_BYTES = _limit(value, sys.maxsize, byte_units=True)
 
 
 def reset() -> None:
-    """Restore the limits and determinism mode in effect at import."""
+    """
+    Restore all process-wide configuration settings to their import-time values.
+
+    This selects the permissive decode profile and restores CPU determinism,
+    the image pixel warning threshold, and the image, GPU, and video limits.
+    Use `set_decode_profile("permissive")` to change only the profile.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        config.set_decode_profile("strict")
+        config.reset()
+        assert config.get_decode_profile() == "permissive"
+        ```
+
+    """
+    set_decode_profile(_DEFAULT_PROFILE)
     _blanket._set_deterministic(_DEFAULT_DETERMINISM)
     _blanket._set_max_image_pixels(_DEFAULT_IMAGE_PIXELS)
     Image.MAX_IMAGE_PIXELS = _DEFAULT_WARNING
