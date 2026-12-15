@@ -407,6 +407,7 @@ fn reduce_pixels<const C: usize>(
                 }
                 continue;
             }
+            let mut completed = 0;
             if fx == 3 && fy == 3 && y1 - y0 == 3 {
                 let full = ((right - left) / 3) as usize;
                 let start = y0 as usize * width as usize + left as usize;
@@ -436,17 +437,16 @@ fn reduce_pixels<const C: usize>(
                             (((sum + 4) * blanket_core::pixels::BOX_3X3_RECIPROCAL) >> blanket_core::pixels::BOX_3X3_RECIPROCAL_BITS) as u8;
                     }
                 }
-                if (right - left).is_multiple_of(3) {
-                    continue;
-                }
+                completed = full;
             }
-            if fx == 2 && fy == 2 && y1 - y0 == 2 && (right - left).is_multiple_of(2) {
+            if fx == 2 && fy == 2 && y1 - y0 == 2 {
                 let start = y0 as usize * width as usize + left as usize;
-                let end = start + (right - left) as usize;
+                completed = ((right - left) / 2) as usize;
+                let end = start + completed * 2;
                 let upper = source[start..end].as_chunks::<2>().0;
                 let lower = source[start + width as usize..end + width as usize].as_chunks::<2>().0;
                 let done = if C == 1 {
-                    crate::ops_simd::reduce_two_l(upper.as_flattened().as_flattened(), lower.as_flattened().as_flattened(), row)
+                    crate::ops_simd::reduce_two_l(upper.as_flattened().as_flattened(), lower.as_flattened().as_flattened(), &mut row[..completed])
                 } else if matches!(C, 2..=4) {
                     crate::ops_simd::reduce_two::<C>(
                         upper.as_flattened().as_flattened(),
@@ -463,14 +463,14 @@ fn reduce_pixels<const C: usize>(
                         dst[channel] = ((sum + 2) >> 2) as u8;
                     }
                 }
-                continue;
             }
-            if fx == 4 && fy == 4 && y1 - y0 == 4 && (right - left).is_multiple_of(4) {
+            if fx == 4 && fy == 4 && y1 - y0 == 4 {
                 let start = y0 as usize * width as usize + left as usize;
                 let count = (right - left) as usize;
+                completed = count / 4;
                 let stride = width as usize;
                 let rows = std::array::from_fn::<_, 4, _>(|i| source[start + i * stride..start + i * stride + count].as_chunks::<4>().0);
-                for (x, dst) in row.as_chunks_mut::<C>().0.iter_mut().enumerate() {
+                for (x, dst) in row.as_chunks_mut::<C>().0[..completed].iter_mut().enumerate() {
                     for c in 0..C {
                         let mut sum = 8_u16;
                         for samples in &rows {
@@ -481,12 +481,8 @@ fn reduce_pixels<const C: usize>(
                         dst[c] = (sum >> 4) as u8;
                     }
                 }
-                continue;
             }
-            for (x, dst) in row.as_chunks_mut::<C>().0.iter_mut().enumerate() {
-                if fx == 3 && fy == 3 && y1 - y0 == 3 && x < ((right - left) / 3) as usize {
-                    continue;
-                }
+            for (x, dst) in row.as_chunks_mut::<C>().0.iter_mut().enumerate().skip(completed) {
                 let x0 = left + x as u32 * fx;
                 let x1 = x0.saturating_add(fx).min(right);
                 let count = u64::from(x1 - x0) * u64::from(y1 - y0);
@@ -1724,6 +1720,39 @@ mod tests {
                 assert!(!std::sync::Arc::ptr_eq(&actual, &changed));
             }
         }
+    }
+
+    #[test]
+    fn partial_reduction_blocks_match_scalar() {
+        fn check<const C: usize>() {
+            let source: Vec<_> = (0..72 * 11 * C).map(|i| (i * 97 + i / 7) as u8).collect();
+            for factor in [2_u32, 3, 4] {
+                for width in [1_u32, 3, 65, 66, 67, 69] {
+                    let size = (width.div_ceil(factor), 9_u32.div_ceil(factor));
+                    let mut out = vec![0; (size.0 * size.1) as usize * C];
+                    reduce_pixels::<C>(&source, &mut out, 72, size, (factor, factor), (1, 1, 1 + width, 10), &Progress::default()).unwrap();
+                    for (i, pixel) in out.as_chunks::<C>().0.iter().enumerate() {
+                        let x = i as u32 % size.0 * factor;
+                        let y = i as u32 / size.0 * factor;
+                        for (c, &value) in pixel.iter().enumerate() {
+                            let mut sum = 0;
+                            let mut count = 0;
+                            for sy in y..(y + factor).min(9) {
+                                for sx in x..(x + factor).min(width) {
+                                    sum += u64::from(source[((sy + 1) * 72 + sx + 1) as usize * C + c]);
+                                    count += 1;
+                                }
+                            }
+                            assert_eq!(value, reduction_average(count)(sum));
+                        }
+                    }
+                }
+            }
+        }
+        check::<1>();
+        check::<2>();
+        check::<3>();
+        check::<4>();
     }
 
     #[test]
