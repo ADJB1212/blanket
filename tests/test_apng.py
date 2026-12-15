@@ -72,6 +72,24 @@ def test_interlaced_packed_apng_does_not_reuse_bits_from_previous_frame(progress
 
 
 @pytest.mark.parametrize("lazy", [False, True])
+def test_large_apng_over_preserves_rows_and_alpha(lazy):
+    size = (513, 259)
+    first = Image.new("RGBA", size, (255, 0, 0, 128))
+    second = Image.new("RGBA", size, (0, 0, 255, 128))
+    second.putpixel((0, 0), (1, 2, 3, 0))
+    second.putpixel((512, 258), (4, 5, 6, 255))
+    data = first.encode("PNG", save_all=True, append_images=[second], blend=[0, 1])
+    with Image.decode(data, lazy=lazy) as image:
+        image.seek(1)
+        expected = Image.new("RGBA", size, (85, 0, 170, 192))
+        expected.putpixel((0, 0), (255, 0, 0, 128))
+        expected.putpixel((512, 258), (4, 5, 6, 255))
+        assert image.tobytes() == expected.tobytes()
+        image.seek(0)
+        assert image.tobytes() == first.tobytes()
+
+
+@pytest.mark.parametrize("lazy", [False, True])
 def test_indexed_apng_over_expands_blended_palette_colors(lazy):
     first = Image.new("P", (4, 4), 0)
     first.putpalette(bytes([255, 0, 0, 0, 0, 255]))

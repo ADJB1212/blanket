@@ -7,7 +7,7 @@ use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-trait CanvasSample: Copy + Into<u64> {
+trait CanvasSample: Copy + Into<u64> + Send + Sync {
     const MAX_SAMPLE: u64;
     fn read(bytes: &[u8]) -> Self;
     fn value(value: u64) -> Self;
@@ -15,10 +15,20 @@ trait CanvasSample: Copy + Into<u64> {
     fn pack_owned(canvas: Vec<[Self; 4]>, mode: PixelMode) -> Vec<u8> {
         Self::pack(&canvas, mode)
     }
-    fn over(src: [Self; 4], dst: &mut [Self; 4]) {
+    fn composite(src: [Self; 4], dst: &mut [Self; 4], over: bool, clear: [Self; 4]) {
         let max = Self::MAX_SAMPLE;
         let sa = src[3].into();
         let da = dst[3].into();
+        if !over || sa == max || (da == 0 && sa != 0) {
+            *dst = src;
+            return;
+        }
+        if sa == 0 {
+            if da == 0 {
+                *dst = clear;
+            }
+            return;
+        }
         let source_weight = sa * max;
         let destination_weight = da * (max - sa);
         let alpha = source_weight + destination_weight;
@@ -161,6 +171,35 @@ pub fn decode_frames(data: &[u8], target: Option<usize>, progress: &Progress) ->
     }
 }
 
+fn composite_rows<T: CanvasSample>(buffer: &[u8], canvas: &mut [[T; 4]], stride: usize, x: usize, output: &png::OutputInfo, over: bool) {
+    let width = output.width as usize;
+    let color = output.color_type;
+    let step = color.samples() * size_of::<T>();
+    let max = T::value(T::MAX_SAMPLE);
+    let opaque = matches!(color, png::ColorType::Rgb | png::ColorType::Grayscale);
+    let rows = (blanket_core::parallel::CHUNK_PIXELS / width).max(1).min(canvas.len() / stride);
+    blanket_core::parallel::chunks_mut_above(canvas, stride * rows, 256 << 10, |band, dst| {
+        for (i, row) in dst.chunks_exact_mut(stride).enumerate() {
+            let src = &buffer[(band * rows + i) * output.line_size..][..output.line_size];
+            let row = &mut row[x..x + width];
+            if (!over || opaque) && T::copy_row(src, color, row) {
+                continue;
+            }
+            for (pixel, dst) in src.chunks_exact(step).zip(row) {
+                let sample = |c: usize| T::read(&pixel[c * size_of::<T>()..]);
+                let src = match color {
+                    png::ColorType::Grayscale => [sample(0), sample(0), sample(0), max],
+                    png::ColorType::GrayscaleAlpha => [sample(0), sample(0), sample(0), sample(1)],
+                    png::ColorType::Rgb => [sample(0), sample(1), sample(2), max],
+                    png::ColorType::Rgba => [sample(0), sample(1), sample(2), sample(3)],
+                    png::ColorType::Indexed => unreachable!(),
+                };
+                T::composite(src, dst, over, [T::value(0); 4]);
+            }
+        }
+    });
+}
+
 fn decode_animation<T: CanvasSample>(
     mut reader: png::Reader<Cursor<&[u8]>>, animation: png::AnimationControl, target: Option<usize>, progress: &Progress,
 ) -> Result<Sequence, DecodeError> {
@@ -210,7 +249,11 @@ fn decode_animation<T: CanvasSample>(
         let output = super::read_frame(&mut reader, &mut buffer, progress)?;
         let control = reader.info().frame_control;
         let (x, y) = control.map_or((0, 0), |c| (c.x_offset, c.y_offset));
-        if x.checked_add(output.width).is_none_or(|v| v > width) || y.checked_add(output.height).is_none_or(|v| v > height) {
+        if output.width == 0
+            || output.height == 0
+            || x.checked_add(output.width).is_none_or(|v| v > width)
+            || y.checked_add(output.height).is_none_or(|v| v > height)
+        {
             return Err("APNG frame outside canvas".into());
         }
         let terminal = frame_index + 1 == count || target == Some(frame_index as usize);
@@ -225,39 +268,24 @@ fn decode_animation<T: CanvasSample>(
                 previous.extend_from_slice(&canvas[start..start + output.width as usize]);
             }
         }
-        let channels = output.color_type.samples();
-        let max = T::MAX_SAMPLE;
         let bytes = size_of::<T>();
         let over = control.is_some_and(|c| c.blend_op == png::BlendOp::Over) && frame_index != u32::from(default_image);
-        let opaque = matches!(output.color_type, png::ColorType::Rgb | png::ColorType::Grayscale);
-        for row in 0..output.height as usize {
-            if !indexed && (!over || opaque) {
-                let row_bytes = output.line_size;
-                let dst = (y as usize + row) * width as usize + x as usize;
-                if T::copy_row(&buffer[row * row_bytes..][..row_bytes], output.color_type, &mut canvas[dst..dst + output.width as usize]) {
-                    continue;
-                }
-            }
-            for col in 0..output.width as usize {
-                let start = (row * output.width as usize + col) * channels * bytes;
-                let sample = |c: usize| T::read(&buffer[start + c * bytes..]);
-                let mut src = match output.color_type {
-                    png::ColorType::Grayscale => [sample(0), sample(0), sample(0), T::value(max)],
-                    png::ColorType::GrayscaleAlpha => [sample(0), sample(0), sample(0), sample(1)],
-                    png::ColorType::Rgb => [sample(0), sample(1), sample(2), T::value(max)],
-                    png::ColorType::Rgba => [sample(0), sample(1), sample(2), sample(3)],
-                    png::ColorType::Indexed => {
-                        let bits = output.bit_depth as usize;
-                        let index = (buffer[row * output.line_size + col * bits / 8] >> (8 - bits - col * bits % 8)) & ((1u16 << bits) - 1) as u8;
-                        let value = T::value(u64::from(index));
-                        let alpha = alpha.as_deref().and_then(|values| values.get(usize::from(index))).copied().unwrap_or(255);
-                        [value, value, value, T::value(u64::from(alpha))]
-                    }
-                };
-                let position = (y as usize + row) * width as usize + x as usize + col;
-                if indexed {
-                    let entries = palette.as_deref().ok_or("missing APNG palette")?;
-                    if indexed_canvas && over && (1..max).contains(&src[3].into()) && canvas[position][3].into() != 0 {
+        let stride = width as usize;
+        if !indexed {
+            let rows = &mut canvas[y as usize * stride..(y + output.height) as usize * stride];
+            composite_rows(&buffer, rows, stride, x as usize, &output, over);
+        } else {
+            // Partial alpha can promote the entire indexed canvas, including saved pixels.
+            let entries = palette.as_deref().ok_or("missing APNG palette")?;
+            let bits = output.bit_depth as usize;
+            for row in 0..output.height as usize {
+                for col in 0..output.width as usize {
+                    let index = (buffer[row * output.line_size + col * bits / 8] >> (8 - bits - col * bits % 8)) & ((1u16 << bits) - 1) as u8;
+                    let value = T::value(u64::from(index));
+                    let a = alpha.as_deref().and_then(|values| values.get(usize::from(index))).copied().unwrap_or(255);
+                    let mut src = [value, value, value, T::value(u64::from(a))];
+                    let position = (y as usize + row) * stride + x as usize + col;
+                    if indexed_canvas && over && (1..255).contains(&a) && canvas[position][3].into() != 0 {
                         for pixel in canvas.iter_mut().chain(&mut previous) {
                             expand_indexed_pixel(pixel, entries, transparent_index);
                         }
@@ -267,16 +295,7 @@ fn decode_animation<T: CanvasSample>(
                     if !indexed_canvas {
                         expand_indexed_pixel(&mut src, entries, transparent_index);
                     }
-                }
-                let dst = &mut canvas[position];
-                if !over || src[3].into() == max || (dst[3].into() == 0 && src[3].into() != 0) {
-                    *dst = src;
-                } else if src[3].into() == 0 {
-                    if dst[3].into() == 0 {
-                        *dst = clear;
-                    }
-                } else {
-                    T::over(src, dst);
+                    T::composite(src, &mut canvas[position], over, clear);
                 }
             }
         }
