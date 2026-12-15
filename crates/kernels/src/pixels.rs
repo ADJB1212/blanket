@@ -1022,7 +1022,7 @@ mod sample_tests {
             let input: Vec<_> = (0..count * channels * 2 + 1).map(|i| (i * 79 + i / 13) as u8).collect();
             let output = extract_sample_channel(&input[1..], channels, 2);
             assert_eq!(output.len(), count * 2);
-            for (sample, pixel) in output.chunks_exact(2).zip(input[1..].chunks_exact(2 * channels)) {
+            for (sample, pixel) in output.as_chunks::<2>().0.iter().zip(input[1..].chunks_exact(2 * channels)) {
                 assert_eq!(sample, &pixel[4..6]);
             }
         }

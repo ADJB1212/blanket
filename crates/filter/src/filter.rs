@@ -60,10 +60,12 @@ fn filter_lut(py: Python<'_>, image: &Image, mode: &str, channels: usize, size: 
     if table.len() != channels * size.0 * size.1 * size.2 {
         return Err(PyValueError::new_err("table has wrong number of elements"));
     }
-    let prepared: Vec<i32> =
-        py.detach(|| table.into_iter().map(|v| ((v * LUT_SAMPLE_SCALE).round() as i32).clamp(i32::from(i16::MIN), i32::from(i16::MAX))).collect());
+    use std::simd::Simd;
+    use std::simd::cmp::SimdOrd;
+    use std::simd::num::SimdInt;
+
     let scales = dimensions.map(|s| ((s - 1) as f64 / 255.0 * f64::from(1 << LUT_POSITION_BITS)) as usize);
-    let strides = [channels, channels * size.0, channels * size.0 * size.1];
+    let strides = [1, size.0, size.0 * size.1];
     let positions: [[(usize, i32); 256]; 3] = std::array::from_fn(|c| {
         std::array::from_fn(|value| {
             let position = value * scales[c];
@@ -79,23 +81,33 @@ fn filter_lut(py: Python<'_>, image: &Image, mode: &str, channels: usize, size: 
         .ok_or_else(|| PyMemoryError::new_err("cannot allocate image"))?;
     let mut pixels = alloc_pixels(len)?;
     py.detach(|| {
+        let prepared: Vec<_> = table
+            .chunks_exact(channels)
+            .map(|entry| {
+                let mut color = [0_i16; 4];
+                for (dst, &sample) in color.iter_mut().zip(entry) {
+                    *dst = (sample * LUT_SAMPLE_SCALE).round() as i16;
+                }
+                Simd::from_array(color)
+            })
+            .collect();
+        let blend = |a: Simd<i32, 4>, b: Simd<i32, 4>, shift: i32| {
+            (a * Simd::splat(LUT_BLEND_SCALE - shift) + b * Simd::splat(shift)) >> LUT_BLEND_BITS as i32
+        };
         chunks_mut(&mut pixels, CHUNK_PIXELS * output_channels, |chunk, dst| {
             for (i, pixel) in dst.chunks_exact_mut(output_channels).enumerate() {
                 let input = &source[(chunk * CHUNK_PIXELS + i) * input_channels..];
                 let coordinates = std::array::from_fn::<_, 3, _>(|c| positions[c][usize::from(input[c])]);
                 let shifts = coordinates.map(|(_, shift)| shift);
                 let index = coordinates.iter().map(|&(offset, _)| offset).sum::<usize>();
-                let blend = |a: i32, b: i32, shift: i32| (a * (LUT_BLEND_SCALE - shift) + b * shift) >> LUT_BLEND_BITS;
-                for (channel, value) in pixel.iter_mut().enumerate().take(channels) {
-                    let mut planes = [0; 2];
-                    for (z, plane) in planes.iter_mut().enumerate() {
-                        let base = index + z * size.0 * size.1 * channels + channel;
-                        let lower = blend(prepared[base], prepared[base + channels], shifts[0]);
-                        let upper = blend(prepared[base + size.0 * channels], prepared[base + (size.0 + 1) * channels], shifts[0]);
-                        *plane = blend(lower, upper, shifts[1]);
-                    }
-                    *value = ((blend(planes[0], planes[1], shifts[2]) + (1 << (LUT_SAMPLE_BITS - 1))) >> LUT_SAMPLE_BITS).clamp(0, 255) as u8;
-                }
+                let plane = |base: usize| {
+                    let pair = |i: usize| blend(prepared[i].cast(), prepared[i + 1].cast(), shifts[0]);
+                    blend(pair(base), pair(base + strides[1]), shifts[1])
+                };
+                let value = blend(plane(index), plane(index + strides[2]), shifts[2]);
+                let rounded = (value + Simd::splat(1 << (LUT_SAMPLE_BITS - 1))) >> LUT_SAMPLE_BITS as i32;
+                let color = rounded.simd_clamp(Simd::splat(0), Simd::splat(255)).cast::<u8>().to_array();
+                pixel.copy_from_slice(&color[..output_channels]);
                 if output_channels > channels {
                     pixel[3] = input[3];
                 }
