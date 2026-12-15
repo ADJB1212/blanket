@@ -1743,7 +1743,7 @@ class Image:
             Nested XMP dictionaries. An image without XMP returns an empty dictionary.
 
         Raises:
-            ValueError: The XMP packet cannot be parsed.
+            xml.etree.ElementTree.ParseError: The XMP packet cannot be parsed.
 
         Examples:
             ```python
@@ -1780,7 +1780,7 @@ class Image:
         """
         try:
             return self.encode("PNG", compress_level=1)
-        except Exception:
+        except (OSError, ValueError):
             return None
 
     def _repr_jpeg_(self) -> bytes | None:
@@ -1798,7 +1798,7 @@ class Image:
         """
         try:
             return self.encode("JPEG")
-        except Exception:
+        except (OSError, ValueError):
             return None
 
     def get_format_mimetype(self) -> str | None:
@@ -4633,6 +4633,10 @@ def _svg_options(size: tuple[int, int] | None, dpi: float | None) -> tuple[tuple
     if dpi is not None:
         if isinstance(dpi, bool) or not isinstance(dpi, (int, float)):
             raise TypeError("svg_dpi must be a number")
+        try:
+            dpi = float(dpi)
+        except OverflowError as error:
+            raise ValueError("svg_dpi must be finite and positive") from error
         if not math.isfinite(dpi) or dpi <= 0:
             raise ValueError("svg_dpi must be finite and positive")
     return size, dpi
@@ -5289,9 +5293,9 @@ def _png_color_key(mode: str, value: object, depth: int = 8) -> bytes:
 def _bounded_int(name: str, value: object, minimum: int, maximum: int) -> int:
     """Require a non-boolean integer within inclusive bounds."""
     if not isinstance(value, int) or isinstance(value, bool):
-        raise TypeError(f"{name} must be an int")
+        raise TypeError(f"{name} must be an int, got {value!r}")
     if not minimum <= value <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+        raise ValueError(f"{name} must be between {minimum} and {maximum}, got {value!r}")
     return value
 
 

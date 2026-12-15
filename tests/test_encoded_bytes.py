@@ -13,6 +13,29 @@ from blanket.Compressor import LosslessImageCompressor, LossyImageCompressor
 from blanket.errors import UnsupportedCodecError
 
 
+def test_png_compress_level_reports_invalid_value() -> None:
+    image = Image.new("RGB", (1, 1))
+    with pytest.raises(ValueError, match="compress_level must be between 0 and 9, got 10"):
+        image.encode("PNG", compress_level=10)
+    with pytest.raises(TypeError, match="compress_level must be an int, got True"):
+        image.encode("PNG", compress_level=True)
+
+
+@pytest.mark.parametrize("method", ["_repr_png_", "_repr_jpeg_"])
+def test_jupyter_display_errors(method: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    image = Image.new("RGB", (1, 1))
+    display = getattr(image, method)
+    assert isinstance(display(), bytes)
+    assert getattr(Image.new("F", (1, 1)), method)() is None
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("unexpected encoder failure")
+
+    monkeypatch.setattr(Image.Image, "encode", fail)
+    with pytest.raises(RuntimeError, match="unexpected encoder failure"):
+        display()
+
+
 @pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
 @pytest.mark.parametrize("level", [0, 1, 6, 9])
 def test_png_path_stream_matches_encoded_bytes(tmp_path, mode, level):

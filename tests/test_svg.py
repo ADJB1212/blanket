@@ -118,6 +118,7 @@ def test_svg_trace_preserves_indexed_transparency():
         ({"svg_size": (4097, 1)}, CodecResourceLimitError),
         ({"svg_dpi": float("nan")}, ValueError),
         ({"svg_dpi": float("inf")}, ValueError),
+        ({"svg_dpi": 10**400}, ValueError),
         ({"svg_dpi": 0}, ValueError),
         ({"svg_dpi": True}, TypeError),
         ({"svg_dpi": "96"}, TypeError),
@@ -126,6 +127,8 @@ def test_svg_trace_preserves_indexed_transparency():
 def test_option_validation(options: dict, error: type[Exception]) -> None:
     with pytest.raises(error):
         Image.decode(SVG, **options)
+    with pytest.raises(error):
+        Image.open(BytesIO(SVG), **options)
 
 
 def test_options_reject_other_formats() -> None:
