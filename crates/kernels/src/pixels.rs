@@ -121,11 +121,21 @@ pub fn float_color_layout<const S: usize, const D: usize>(source: &[f32], output
 }
 
 pub fn alpha_scale<const C: usize, const DIVIDE: bool>(pixels: &mut [u8]) {
+    scale_alpha::<C, DIVIDE>(None, pixels);
+}
+
+pub fn alpha_scale_into<const C: usize, const DIVIDE: bool>(source: &[u8], output: &mut [u8]) {
+    assert_eq!(source.len(), output.len());
+    scale_alpha::<C, DIVIDE>(Some(source), output);
+}
+
+#[inline]
+fn scale_alpha<const C: usize, const DIVIDE: bool>(source: Option<&[u8]>, pixels: &mut [u8]) {
     assert!(C == 2 || C == 4);
     assert_eq!(pixels.len() % C, 0);
     let end = pixels.len() / (C * 16) * (C * 16);
     for offset in (0..end).step_by(C * 16) {
-        let mut p = load::<C>(&pixels[offset..]);
+        let mut p = load::<C>(&source.unwrap_or(pixels)[offset..]);
         if DIVIDE {
             let alpha = p[C - 1];
             let zero = alpha.simd_eq(Bytes::splat(0));
@@ -147,6 +157,9 @@ pub fn alpha_scale<const C: usize, const DIVIDE: bool>(pixels: &mut [u8]) {
             }
         }
         store::<C>(&mut pixels[offset..], p);
+    }
+    if let Some(source) = source {
+        pixels[end..].copy_from_slice(&source[end..]);
     }
     for p in pixels[end..].as_chunks_mut::<C>().0 {
         for c in 0..C - 1 {

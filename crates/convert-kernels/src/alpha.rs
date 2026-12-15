@@ -1,15 +1,15 @@
 use blanket_kernels::parallel::{CHUNK_PIXELS, chunks_mut};
-use blanket_kernels::pixels::alpha_scale;
+use blanket_kernels::pixels::alpha_scale_into;
 
-/// Copy cache-sized chunks, then scale them in place while they are hot.
+/// Scale directly from the source into the destination.
 pub fn convert<const C: usize>(source: &[u8], output: &mut [u8], premultiply: bool) {
     assert_eq!(source.len(), output.len());
     chunks_mut(output, CHUNK_PIXELS * C, |chunk, dst| {
-        dst.copy_from_slice(&source[chunk * CHUNK_PIXELS * C..][..dst.len()]);
+        let src = &source[chunk * CHUNK_PIXELS * C..][..dst.len()];
         if premultiply {
-            alpha_scale::<C, false>(dst);
+            alpha_scale_into::<C, false>(src, dst);
         } else {
-            alpha_scale::<C, true>(dst);
+            alpha_scale_into::<C, true>(src, dst);
         }
     });
 }
