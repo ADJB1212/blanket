@@ -432,6 +432,21 @@ pub fn extract_two_channel(source: &[u8], channel: usize) -> Vec<u8> {
 
 pub fn extract_sample_channel(source: &[u8], channels: usize, channel: usize) -> Vec<u8> {
     fn extract<const C: usize>(source: &[u8], channel: usize) -> Vec<u8> {
+        const CHUNK: usize = 64 << 10;
+        if source.len() >= 4 << 20 {
+            let mut output = vec![0; source.len() / (C * 2) * 2];
+            crate::parallel::chunks_mut_above(&mut output, CHUNK, (4 << 20) / C, |chunk, dst| {
+                let src = &source[chunk * CHUNK * C..][..dst.len() * C];
+                let (blocks, tail) = dst.as_chunks_mut::<32>();
+                for (block, input) in blocks.iter_mut().zip(src.chunks_exact(32 * C)) {
+                    *block = load_sample_bytes::<C>(input)[channel].to_le_bytes().to_array();
+                }
+                for (sample, pixel) in tail.as_chunks_mut::<2>().0.iter_mut().zip(src[blocks.len() * 32 * C..].chunks_exact(2 * C)) {
+                    *sample = [pixel[channel * 2], pixel[channel * 2 + 1]];
+                }
+            });
+            return output;
+        }
         let count = source.len() / (32 * C);
         let (blocks, tail) = source.split_at(count * 32 * C);
         let mut output = Vec::with_capacity(count + usize::from(!tail.is_empty()));
@@ -999,6 +1014,19 @@ pub fn store_sample_bytes<const C: usize>(output: &mut [u8], values: [Samples; C
 #[cfg(test)]
 mod sample_tests {
     use super::*;
+
+    #[test]
+    fn large_sample_channel_handles_unaligned_partial_chunk() {
+        for channels in [3, 4] {
+            let count = (1 << 20) + 7;
+            let input: Vec<_> = (0..count * channels * 2 + 1).map(|i| (i * 79 + i / 13) as u8).collect();
+            let output = extract_sample_channel(&input[1..], channels, 2);
+            assert_eq!(output.len(), count * 2);
+            for (sample, pixel) in output.chunks_exact(2).zip(input[1..].chunks_exact(2 * channels)) {
+                assert_eq!(sample, &pixel[4..6]);
+            }
+        }
+    }
 
     #[test]
     fn channel_extraction_preserves_unaligned_samples_tails_and_source() {
