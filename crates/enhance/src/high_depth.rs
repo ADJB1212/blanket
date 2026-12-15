@@ -21,7 +21,7 @@ pub(crate) fn degenerate(py: Python<'_>, image: &Image, operation: &str) -> PyRe
     if operation == "sharpness" {
         return py.detach(|| {
             let source = samples::view(image)?;
-            samples::with_output(image, Some(&source), |values| {
+            samples::with_output(image, None, |values| {
                 smooth(&source, values, image.width() as usize, image.height() as usize, channels);
             })
         });
@@ -135,17 +135,23 @@ fn degenerate_bytes<const C: usize>(source: &[u16], output: &mut [u8], gray: Opt
 
 fn smooth(source: &[u16], output: &mut [u16], width: usize, height: usize, channels: usize) {
     if width < 3 || height < 3 {
+        output.copy_from_slice(source);
         return;
     }
     let stride = width * channels;
+    let alpha = std::simd::Mask::<i16, 16>::from_array(std::array::from_fn(|lane| channels == 4 && lane % 4 == 3));
     blanket_core::parallel::chunks_mut_above(output, stride * 32, 256 * 1024, |band, rows| {
         for (row_index, row) in rows.chunks_exact_mut(stride).enumerate() {
             let y = band * 32 + row_index;
+            let original_row = &source[y * stride..][..stride];
             if y == 0 || y + 1 == height {
+                row.copy_from_slice(original_row);
                 continue;
             }
             let first = channels;
             let last = stride - channels;
+            row[..first].copy_from_slice(&original_row[..first]);
+            row[last..].copy_from_slice(&original_row[last..]);
             let end = first + (last - first) / 16 * 16;
             for x in (first..end).step_by(16) {
                 let i = y * stride + x;
@@ -157,12 +163,12 @@ fn smooth(source: &[u16], output: &mut [u16], width: usize, height: usize, chann
                     }
                 }
                 let value = ((sum + Simd::splat(6)) / Simd::splat(13)).cast::<u16>();
-                let alpha = std::simd::Mask::<i16, 16>::from_array(std::array::from_fn(|lane| channels == 4 && (i + lane) % 4 == 3));
                 alpha.select(original, value).copy_to_slice(&mut row[x..x + 16]);
             }
             for x in end..last {
                 let i = y * stride + x;
                 if channels == 4 && i % 4 == 3 {
+                    row[x] = source[i];
                     continue;
                 }
                 let mut sum = u32::from(source[i]) * 4;
@@ -320,7 +326,6 @@ mod tests {
                     let storage: Vec<_> = (0..count + 1).map(|i| (i * 719 + 257) as u16).collect();
                     let source = &storage[1..];
                     let mut output = vec![173; count + 2];
-                    output[1..count + 1].copy_from_slice(source);
                     smooth(source, &mut output[1..count + 1], width, height, channels);
                     for y in 0..height {
                         for x in 0..width {
@@ -356,7 +361,6 @@ mod tests {
                 let backing: Vec<_> = (0..count + 1).map(|i| (i * 719 + 257) as u16).collect();
                 let source = &backing[1..];
                 let mut output = vec![173; count + 2];
-                output[1..count + 1].copy_from_slice(source);
                 smooth(source, &mut output[1..count + 1], width, height, channels);
                 for y in 0..height {
                     for x in 0..width {
