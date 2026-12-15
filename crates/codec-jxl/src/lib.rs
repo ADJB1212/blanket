@@ -179,12 +179,8 @@ pub fn decode_jxl(data: &[u8]) -> Result<Image, DecodeError> {
     let (mode, pixels) = match (info.num_color_channels, info.alpha_bits > 0) {
         (1, false) => (PixelMode::L, pixels.data),
         (3, false) => (PixelMode::Rgb, pixels.data),
-        (1, true) if wide => {
-            let mut rgba = vec![0; pixels.data.len() * 2];
-            blanket_core::pixels::expand_luma_alpha::<true, false>(&pixels.data, &mut rgba);
-            (PixelMode::Rgba, rgba)
-        }
-        (1, true) => (PixelMode::Rgba, luma_alpha_to_rgba(&pixels.data)),
+        (1, true) if wide => (PixelMode::Rgba, blanket_codec_common::expand_gray_alpha::<true, false>(&pixels.data)?),
+        (1, true) => (PixelMode::Rgba, blanket_codec_common::expand_gray_alpha::<false, false>(&pixels.data)?),
         (3, true) => (PixelMode::Rgba, pixels.data),
         (channels, has_alpha) => {
             return Err(format!("unsupported JPEG XL channel layout: {channels} color channels, alpha={has_alpha}").into());
@@ -198,6 +194,7 @@ pub fn decode_jxl(data: &[u8]) -> Result<Image, DecodeError> {
     .map_err(DecodeError::with_source)
 }
 
+#[cfg(test)]
 fn luma_alpha_to_rgba(luma_alpha: &[u8]) -> Vec<u8> {
     let mut rgba = vec![0; luma_alpha.len() * 2];
     blanket_core::pixels::expand_luma_alpha::<false, false>(luma_alpha, &mut rgba);

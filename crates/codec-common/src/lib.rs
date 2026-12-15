@@ -420,9 +420,36 @@ pub fn u16_bytes(samples: &[u16]) -> &[u8] {
     samples.as_bytes()
 }
 
+/// Expand packed gray-alpha samples directly into little-endian RGBA storage.
+pub fn expand_gray_alpha<const WIDE: bool, const BIG_ENDIAN: bool>(source: &[u8]) -> Result<Vec<u8>, DecodeError> {
+    const CHUNK: usize = 128 << 10;
+    let len = source.len().checked_mul(2).ok_or("image dimensions overflow addressable memory")?;
+    let mut rgba = blanket_core::raster::alloc_pixels(len).map_err(DecodeError::with_source)?;
+    blanket_core::parallel::chunks_mut_above(&mut rgba, CHUNK, 1 << 20, |chunk, dst| {
+        let src = &source[chunk * (CHUNK / 2)..][..dst.len() / 2];
+        blanket_core::pixels::expand_luma_alpha::<WIDE, BIG_ENDIAN>(src, dst);
+    });
+    Ok(rgba)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gray_alpha_expansion_preserves_partial_chunks_and_byte_order() {
+        let n = (1 << 18) + 17;
+        let source: Vec<u8> = (0..n * 4 + 1).map(|i| (i * 79 + i / 7) as u8).collect();
+        let src = &source[1..];
+        let rgba = expand_gray_alpha::<true, true>(src).unwrap();
+        for (&[h, l, a, b], &dst) in src.as_chunks::<4>().0.iter().zip(rgba.as_chunks::<8>().0) {
+            assert_eq!(dst, [l, h, l, h, l, h, b, a]);
+        }
+        let rgba = expand_gray_alpha::<false, false>(src).unwrap();
+        for (&[gray, alpha], &dst) in src.as_chunks::<2>().0.iter().zip(rgba.as_chunks::<4>().0) {
+            assert_eq!(dst, [gray, gray, gray, alpha]);
+        }
+    }
 
     #[test]
     fn backend_diagnostics_have_stable_categories() {

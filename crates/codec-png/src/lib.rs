@@ -254,14 +254,12 @@ fn decode_png_reader(mut reader: png::Reader<Cursor<&[u8]>>, bilevel: bool, prog
             })
             .map_or(16, |bits| bits[0]);
         if frame.color_type == png::ColorType::GrayscaleAlpha {
-            let mut rgba = vec![0; pixels.len() * 2];
-            if depth == 16 {
-                blanket_core::pixels::expand_luma_alpha::<true, true>(&pixels, &mut rgba);
+            pixels = if depth == 16 {
+                blanket_codec_common::expand_gray_alpha::<true, true>(&pixels)?
             } else {
                 blanket_convert_kernels::simd::samples_from_be16(&mut pixels, depth);
-                blanket_core::pixels::expand_luma_alpha::<true, false>(&pixels, &mut rgba);
-            }
-            pixels = rgba;
+                blanket_codec_common::expand_gray_alpha::<true, false>(&pixels)?
+            };
         } else {
             blanket_convert_kernels::simd::samples_from_be16(&mut pixels, depth);
         }
