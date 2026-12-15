@@ -157,13 +157,16 @@ fn filter_merge(py: Python<'_>, mode: &str, bands: Vec<PyRef<'_, Image>>) -> PyR
         if mode == PixelMode::L {
             return bands[0].getchannel(py, 0);
         }
-        let sources = bands.iter().map(|b| blanket_core::samples::view(b)).collect::<PyResult<Vec<_>>>()?;
-        let pixels = py.detach(|| match mode {
-            PixelMode::Rgb => Ok(merge_samples::<3>(&sources)),
-            PixelMode::Rgba => Ok(merge_samples::<4>(&sources)),
-            _ => Err(PyValueError::new_err("this mode requires 8-bit pixels")),
-        })?;
-        return Image::from_sample_bytes(width, height, mode, pixels, bands[0].bit_depth(), None);
+        let sources = bands.iter().map(|b| b.raw_data()).collect::<PyResult<Vec<_>>>()?;
+        let depth = bands[0].bit_depth();
+        return py.detach(|| {
+            let pixels = match mode {
+                PixelMode::Rgb => merge_samples::<3>(&sources),
+                PixelMode::Rgba => merge_samples::<4>(&sources),
+                _ => return Err(PyValueError::new_err("this mode requires 8-bit pixels")),
+            };
+            Image::from_sample_bytes(width, height, mode, pixels, depth, None)
+        });
     }
     if matches!(mode, PixelMode::One | PixelMode::L) {
         let mut band = bands[0].getchannel(py, 0)?;
@@ -181,20 +184,21 @@ fn filter_merge(py: Python<'_>, mode: &str, bands: Vec<PyRef<'_, Image>>) -> PyR
     Image::from_pixels(width, height, mode, pixels, None)
 }
 
-fn merge_samples<const C: usize>(sources: &[std::borrow::Cow<'_, [u16]>]) -> Vec<u8> {
-    let mut values = vec![0; sources[0].len() * C * 2];
+fn merge_samples<const C: usize>(sources: &[&[u8]]) -> Vec<u8> {
+    let mut values = vec![0; sources[0].len() * C];
     const CHUNK: usize = 128 * 1024;
     blanket_core::parallel::chunks_mut_above(&mut values, CHUNK * C * 2, 4 * 1024 * 1024, |chunk, dst| {
         let start = chunk * CHUNK;
         let count = dst.len() / (C * 2);
         let end = count / 16 * 16;
         for i in (0..end).step_by(16) {
-            let samples = std::array::from_fn(|c| blanket_core::pixels::Samples::from_slice(&sources[c][start + i..]));
+            let samples = std::array::from_fn(|c| blanket_core::pixels::load_u16::<false>(&sources[c][(start + i) * 2..]));
             blanket_core::pixels::store_sample_bytes::<C>(&mut dst[i * C * 2..], samples);
         }
         for (i, pixel) in dst[end * C * 2..].chunks_exact_mut(C * 2).enumerate() {
             for (c, sample) in pixel.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                *sample = sources[c][start + end + i].to_le_bytes();
+                let offset = (start + end + i) * 2;
+                sample.copy_from_slice(&sources[c][offset..offset + 2]);
             }
         }
     });
@@ -220,13 +224,13 @@ mod tests {
     fn sample_merge_preserves_parallel_boundaries_and_scalar_tails() {
         fn check<const C: usize>() {
             for count in [0, 1, 15, 16, 17, 131073, 1048593] {
-                let sources: Vec<std::borrow::Cow<'_, [u16]>> =
-                    (0..C).map(|c| std::borrow::Cow::Owned((0..count).map(|i| (i * 719 + c * 313) as u16).collect())).collect();
-                let actual = super::merge_samples::<C>(&sources);
+                let storage: [Vec<u8>; C] =
+                    std::array::from_fn(|c| std::iter::once(0).chain((0..count).flat_map(|i| ((i * 719 + c * 313) as u16).to_le_bytes())).collect());
+                let actual = super::merge_samples::<C>(&storage.each_ref().map(|band| &band[1..]));
                 assert_eq!(actual.len(), count * C * 2);
                 let actual: Vec<u16> = actual.as_chunks::<2>().0.iter().map(|&bytes| u16::from_le_bytes(bytes)).collect();
                 for (i, pixel) in actual.as_chunks::<C>().0.iter().enumerate() {
-                    assert_eq!(*pixel, std::array::from_fn(|c| sources[c][i]));
+                    assert_eq!(*pixel, std::array::from_fn(|c| (i * 719 + c * 313) as u16));
                 }
             }
         }
