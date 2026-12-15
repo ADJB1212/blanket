@@ -11,13 +11,12 @@
     <img src="assets/benchmark.svg" width="800"/>
 </p>
 
-Blanket is for when you want to write `image.resize(...)` and get on with your
-day. The API feels like Pillow, and Rust does the heavy lifting with SIMD kernels
-and parallel execution. Open, transform, and save images on the CPU with no
-runtime Python dependencies.
+If you’ve used Pillow, you’ll feel right at home. You write Python. Blanket
+puts Rust, SIMD, and multiple CPU cores to work on the pixels. The CPU path
+has no runtime Python dependencies.
 
-Start with a sideways photo. Give it a turn, fit it to a square, and save it
-as a WebP thumbnail.
+Let’s make a thumbnail. Your phone knows which way is up, but sometimes it
+leaves that detail in the EXIF metadata.
 
 ```python
 from blanket import Image, ImageOps
@@ -36,167 +35,137 @@ with Image.open("photo.jpg") as image:
 
 ## Installation
 
-With Python **3.12+**, one install gets you going.
+With **Python 3.12+**, you’re one command away.
 
 ```sh
 pip install pyblanket
 ```
 
-For CPU work, you're ready to go. The same wheels include Metal on macOS and
-CUDA on Linux. Ask for the GPU and Blanket raises an error if the hardware or
-runtime is missing. See setup and diagnostics in the
+That’s it for CPU work. The same wheels include Metal on macOS and CUDA on
+Linux. You choose when to use the GPU. If the hardware or runtime is missing,
+Blanket raises an error. See the
 [GPU guide](https://adjb1212.github.io/blanket-docs/gpu/).
+
+**Blanket is in beta.** If you’re coming from Pillow, check the
+[interoperability guide](https://adjb1212.github.io/blanket-docs/pillow-interop/)
+to see which parts of the API we support. Modes and
+[precision](https://adjb1212.github.io/blanket-docs/high-bit-depth/) vary by
+operation, and GPU results can differ from Pillow’s.
+[Get started with Blanket](https://adjb1212.github.io/blanket-docs/usage/).
 
 ## Capabilities
 
-- **Reach for the familiar tools.** Resize, crop, draw, filter, enhance,
-  composite, quantize, and gather image statistics through Pillow-shaped modules.
-- **Reuse CPU processing plans.** `ImageBatch.ProcessingPlan` combines ordered
-  8-bit point and tone lookups into one native pixel pass. Apply the same plan
-  to multiple images or use it as a step in an `ImageBatch.Pipeline`.
-- **Keep the extra bits.** Selected operations preserve 10/12/16-bit samples and
-  float color. Resize and composite in linear light where supported.
-- **Work with more than four bands.** `Image.stack(bands)` stores equal-sized
-  single-band images with their original sample modes and depths. Use
-  `select(indices)`, `reorder(indices)`, and `split()` to work with the planes.
-  `statistics()` returns count, extrema, mean, and population variance per band.
-- **Read and inspect scientific images.** Select FITS HDUs and planes with
-  `ImageScientific`, render single-frame monochrome DICOM with window and
-  level, and read GeoTIFF model and CRS tags with `ImageMetadata.get_geotiff()`.
-  Scientific colormaps, Radon and Hough transforms, and color scopes operate on
-  the resulting rasters and bands.
-- **Generate textures and shapes.** `ImageProcedural.noise((512, 512), "fbm", seed=7)`
-  creates a repeatable grayscale texture. The module also renders Gray-Scott
-  patterns, Voronoi labels, L-systems, and signed distance fields.
-- **Make room around the subject.** `image.seam_carve(size)` shrinks or enlarges
-  images while favoring prominent color and alpha edges.
-- **Polar resampling.** `image.polar(size, scaling="log")` unwraps
-  radius into columns and angle into rows; `image.polar_map()` builds reusable
-  linear or log-polar coordinate maps for sampling with constant, clamp,
-  reflect, or wrap borders.
-- **Flip through frames and pages.** Read GIF, WebP, APNG, and TIFF all at once
-  or on demand. Write animations and multi-page PDFs.
-- **Choose a TIFF layout.** Use `big_tiff=True` for 64-bit offsets and
-  `tile_size=(width, height)` for tiled output. LZW and Deflate support
-  horizontal prediction for integer samples and floating-point prediction
-  for float samples.
-- **Encode H.264, H.265, H.266, or AV1 video.** Pass an iterable of equal-sized images or
-  a stacked pixel array to `Video.write(frames, "clip.mp4", fps=30)`. For a
-  filesystem path, packets go to a temporary file during encoding. The finished
-  MP4 replaces the destination on success.
-  Stack arrays along the first axis in display order.
-  For H.264, use `codec=Video.Codec.H264` with positive even dimensions,
-  8-bit 4:2:0 output, and `crf` from 1 to 51. Lower values give higher quality.
-  For 10-bit or 12-bit HEVC 4:2:0, pass `bit_depth=10` or `bit_depth=12`
-  to `Video.encode()` or `Video.write()`. The linked x265 library must support
-  the requested bit depth.
-  Set `codec=Video.Codec.VVC` for H.266 or `codec=Video.Codec.AV1` for AV1. Pass a `Fraction` for
-  an exact fractional frame rate. Use `Video.encode()` to keep the MP4 in
-  memory. The returned video can also write to a
-  binary stream or return MP4 bytes with `tobytes()`. Use
-  `Video.write(frames, "clip.mp4", show_progress=True)` to display progress with
-  tqdm. `Video.encode()` and `Video.write()` show a frame total when the input
-  has a length. The encoded video's `write()` method also accepts
-  `show_progress=True`. Pass `progress=callback` to
-  receive checkpoints and return `False` to cancel. Source builds look up
-  x264 0.165.3222, x265 4.3, libvvenc 1.14.0, and libaom 3.15.3 or newer via pkg-config.
-  If x264 is unavailable, the build fetches a pinned revision and builds it with Make.
-  If libvvenc or libaom is unavailable, the build fetches the pinned version with
-  Git and compiles it with CMake and a C/C++ toolchain. The libaom source build
-  also requires Perl and, on x86, NASM or Yasm.
-- **Decode MP4 video.** Use `Video.iter_frames("clip.mp4")` to stream RGB
-  Blanket images in display order, or load the video with
-  `video = Video.decode("clip.mp4")` and access an image with `video.frames[0]`.
-  Native H.264, H.265, H.266, and AV1 decoding works without NumPy or `ffmpeg`.
-  The bundled OpenH264 decoder handles 8-bit 4:2:0 AVC tracks (`avc1` and `avc3`).
-  Higher-depth videos decode to 16-bit RGB.
-- **Color and metadata.** ICC transforms, HDR tone mapping, editable EXIF,
-  XMP parsing, and metadata rewrites that leave the pixels alone.
-- **Inspect sample bits.** `ImageOps.bit_plane()` visualizes a selected
-  bit in one band. `ImageOps.extract_lsb()` and `ImageOps.embed_lsb()` read
-  and write explicit test payloads in that band's least significant bits.
-- **Make every byte count.** Tune JPEG encoding, transform coefficients without
-  recompressing, or have Blanket search for a smaller encoding when you save.
-  Set `return_report=True` on your compressor to inspect the selected settings,
-  candidate sizes, measured error, and search time.
-- **Progress and cancellation.** Pass `progress=callback` to receive checkpoint
-  numbers starting at zero. Set `show_progress=True` on `open()`, `decode()`,
-  `open_region()`, `load()`, `seek()`, `resize()`, or `seam_carve()` to show a tqdm
-  checkpoint counter. For `Image.save()` and `Image.encode()`, set it on the compressor.
-  If tqdm is unavailable, the operation proceeds without a display.
-- **Quality scoring.** Native SSIM, MS-SSIM, and SSIMULACRA2 through
-  `ImageMetrics`, preserving integer sample depth. Use
-  `ImageMetrics.focus_measure` to rank frames by local sharpness.
-- **Extract image geometry.** Trace Canny edges and marching-squares
-  isolines, or locate Harris and FAST-9 corners at subpixel coordinates.
-- **Restore and align images.** Fill small masked holes or deblur float images
-  with a supplied point-spread kernel in `ImageFilter`. Use `ImageOps` to trim
-  margins, deskew text, rectify page boundaries, or stitch two overlapping
-  images with a projective warp and feathered blending.
-- **Find the near-duplicates.** `ImageHash` provides average, difference,
-  perceptual, color-distribution, and crop-resistant local-texture hashes with
-  hexadecimal serialization and Hamming distance. Use
-  `ImageHash.nearest_neighbors` to find matches within a Hamming radius and
-  `ImageHash.group_hashes` to group hashes connected by matches.
-  Use `ImageHash.cluster_images` to verify pHash candidates with native SSIM
-  or SSIMULACRA2 before grouping images.
-- **Set up the edit once.** Give `ImageBatch.Pipeline` a stack of images or file
-  paths. It can run transforms in parallel and stream results in input order,
-  with a cap on pending work. For training batches, compose random resized crop,
-  affine, color jitter, and erase with an optional seed. Use
-  `apply_with_replay`, `iter_with_replay`, or `map_with_replay` to get the
-  sampled steps and transform boxes, keypoints, and label masks alongside images.
-- **Prepare model inputs.** `ImageBatch.Letterbox` writes centered, aspect-preserving
-  RGB or L inputs as CHW float32 tensors and reports the content box.
-  `ImageBatch.TilePlan` writes NCHW patches with optional overlap and halo, then
-  blends predictions back onto the source canvas with Hann or feather weights.
-  Both support NumPy and CPU PyTorch.
-- **Interop.** Array imports (including float16), fused NumPy/PyTorch exports,
-  binary streams, perceptual hashes, a shared Pillow bridge, native capsules,
-  and explicit Metal/CUDA pipelines.
+### Editing and rendering
 
-Blanket is **alpha**. Mode and precision limits are operation-specific, the
-API covers a subset of Pillow, and it is not a drop-in for `PIL` (yet). GPU paths
-do not promise byte-exact Pillow output. Start with
-[getting started](https://adjb1212.github.io/blanket-docs/usage/),
-[sample precision](https://adjb1212.github.io/blanket-docs/high-bit-depth/), and
-[Pillow interoperability](https://adjb1212.github.io/blanket-docs/pillow-interop/).
+- **Image operations.** Resize, crop, draw, filter, enhance, composite,
+  quantize, and compute image statistics.
+- **Precision.** Selected operations preserve 10/12/16-bit samples and float
+  color, with linear-light resizing and compositing where supported.
+- **Content-aware resizing.** Need a narrower photo without cropping out
+  Uncle Ed? `image.seam_carve(size)` shrinks or enlarges images while
+  favoring prominent color and alpha edges.
+- **Polar resampling.** `image.polar()` maps radius to columns and angle to
+  rows. Reuse linear or log-polar maps from `image.polar_map()` with constant,
+  clamp, reflect, or wrap borders.
+- **Procedural graphics.** `ImageProcedural` generates seeded grayscale noise
+  (including fBm), Gray-Scott patterns, Voronoi labels, L-systems, and signed
+  distance fields.
+- **Restoration and alignment.** `ImageFilter` fills small masked holes and
+  deblurs float images with a point-spread kernel. `ImageOps` trims margins,
+  deskews text, rectifies pages, and stitches overlapping images with
+  projective warping and feathered blending.
+
+### Analysis and scientific imaging
+
+- **Multiband images.** `Image.stack(bands)` combines equal-sized planes,
+  preserving mode and depth even beyond four bands. Select, reorder, or
+  split planes. `statistics()` reports count, extrema, mean, and population
+  variance per band.
+- **Scientific imaging.** `ImageScientific` selects FITS HDUs and planes and
+  renders single-frame monochrome DICOM with window and level.
+  `ImageMetadata.get_geotiff()` reads model and CRS tags. Analysis tools include
+  scientific colormaps, Radon and Hough transforms, and color scopes.
+- **Sample bits.** `ImageOps.bit_plane()` visualizes one band’s selected bit.
+  `extract_lsb()` and `embed_lsb()` read and write test payloads.
+- **Quality and focus.** `ImageMetrics` computes native SSIM, MS-SSIM, and
+  SSIMULACRA2 at the original integer depth. `focus_measure()` ranks local sharpness.
+- **Geometry.** Trace Canny edges and marching-squares isolines. Locate
+  Harris and FAST-9 corners with subpixel precision.
+- **Near-duplicates.** Compare `final.jpg`, `final-2.jpg`, and
+  `final-actually-final.jpg`. `ImageHash` supports average, difference, perceptual,
+  color-distribution, and crop-resistant local-texture hashes, hex serialization,
+  and Hamming distance. Find radius matches with `nearest_neighbors()`, group
+  connected matches with `group_hashes()`, or verify pHash candidates with
+  SSIM or SSIMULACRA2 using `cluster_images()`.
+
+### Files, color, and video
+
+- **Frames and pages.** Read GIF, WebP, APNG, and TIFF eagerly or on demand.
+  Write animations and multi-page PDFs.
+- **TIFF layout.** Use `big_tiff=True` for 64-bit offsets and `tile_size` for
+  tiled output. LZW and Deflate support horizontal prediction for integers
+  and floating-point prediction for floats.
+- **Color and metadata.** Apply ICC transforms and HDR tone mapping, edit
+  EXIF, parse XMP, and rewrite metadata without changing pixels.
+- **Compression.** Tune JPEG settings, transform coefficients without
+  recompression, or let Blanket search for a smaller file on save. Set
+  `return_report=True` on the compressor to see the winning settings,
+  candidate sizes, measured error, and search time.
+- **MP4 encoding.** `Video.write()` accepts equal-sized images or frame-first
+  arrays in display order. Write H.264, H.265, H.266, or AV1 to a stream or
+  replace a file on success. `Video.encode()` keeps the MP4 in memory for
+  `write()` or `tobytes()`. Use `Fraction` for exact frame rates. H.264 requires
+  positive even dimensions and outputs 8-bit 4:2:0 (`crf` 1–51, lower is
+  higher quality). Compatible x265 builds also support 10/12-bit HEVC 4:2:0
+  via `bit_depth`.
+- **MP4 decoding.** Stream RGB images in display order with `Video.iter_frames()`
+  or load `Video.decode(...).frames`. All four codecs work without NumPy or
+  FFmpeg. OpenH264 handles 8-bit 4:2:0 AVC (`avc1` and `avc3`). Higher depths
+  decode to 16-bit RGB.
+
+### Pipelines and interoperability
+
+- **CPU processing plans.** `ImageBatch.ProcessingPlan` fuses ordered 8-bit
+  point and tone lookups into one native pass. Reuse plans across images or
+  within a pipeline.
+- **Batch processing.** `ImageBatch.Pipeline` processes images or paths in
+  parallel, bounds pending work, and streams results in order. Seed random resized
+  crops, affine transforms, color jitter, and erasing. Replay sampled steps
+  on boxes, keypoints, and label masks with `apply_with_replay`,
+  `iter_with_replay`, or `map_with_replay`.
+- **Model inputs.** `ImageBatch.Letterbox` centers RGB or L images at their
+  original aspect ratio and returns CHW float32 tensors and content boxes.
+  `ImageBatch.TilePlan` creates NCHW patches with optional overlap and halo,
+  then blends predictions with Hann or feather weights. Both support NumPy
+  and CPU PyTorch.
+- **Interoperability.** Import arrays including float16, use fused NumPy/PyTorch
+  exports, binary streams, perceptual hashes, a shared Pillow bridge, native
+  capsules, and explicit Metal/CUDA pipelines.
+- **Progress and cancellation.** `progress=callback` receives checkpoints
+  starting at zero. Return `False` to cancel. With tqdm installed,
+  `show_progress=True` displays progress for `open()`, `decode()`, `open_region()`,
+  `load()`, `seek()`, `resize()`, `seam_carve()`, and video encoding and writing.
+  Video shows frame totals when known. For `Image.save()` and `Image.encode()`,
+  set progress on the compressor.
 
 ## Arrow, Polars and DuckDB
 
 Install `pyarrow>=24` and optionally `polars>=2` or `duckdb>=2`.
-`ImageArrow.to_arrow(images)` returns a nullable struct column. Each row
-stores mode, width, height, bit depth, palette mode, palette and packed pixels.
-Images can differ in size and mode. The snapshot covers the current frame and
-excludes file metadata and `image.info`, including transparency keys.
 
-For equal-size images with the same mode and depth, `tensor=True` exposes
-`pixels` as a fixed-size numeric array in row-major, channels-last order.
-Polars and DuckDB can then operate directly on the samples.
+- **Mixed images.** `ImageArrow.to_arrow()`, `to_polars()`, and `to_duckdb()`
+  store nullable structs with mode, dimensions, bit depth, palette mode,
+  palette, and packed pixels. Only the current frame is stored. File metadata
+  and `image.info` (including transparency keys) are excluded.
+- **Numeric samples.** For matching dimensions, mode, and depth, `tensor=True`
+  exposes fixed-size, row-major, channels-last pixels for direct queries.
+  `from_arrow()`, `from_polars()`, and `from_duckdb()` return independent images
+  and preserve nulls as `None`.
+- **Standalone tensors.** `ImageArrow.to_tensor()` and `from_tensor(column, mode)`
+  use HW or HWC shapes. Specify `bit_depth=10` or `12` for reduced-precision
+  uint16. Indexed tensors store only palette indices.
 
-```python
-import polars as pl
-from blanket import Image, ImageArrow
-
-images = [Image.frombytes("L", (2, 1), b"\x01\x02"), None, Image.new("L", (2, 1), 5)]
-frame = ImageArrow.to_polars(images, tensor=True).to_frame()
-image = pl.col("image")
-pixels = image.struct.field("pixels")
-flipped = frame.filter(image.struct.field("width") == 2).select(image.struct.with_fields(pixels=pixels.arr.reverse()))
-restored = list(ImageArrow.from_polars(flipped["image"]))
-
-relation = ImageArrow.to_duckdb(images, tensor=True)
-total = relation.filter("image.width = 2").aggregate("sum(list_sum(image.pixels))")
-assert total.fetchall() == [(13,)]
-```
-
-`from_arrow`, `from_polars` and `from_duckdb` yield independent images and
-preserve nulls as `None`. For a standalone Arrow fixed-shape tensor column,
-use `ImageArrow.to_tensor(images)` and `ImageArrow.from_tensor(column, mode)`.
-The shape is HW or HWC. Supply `bit_depth=10` or `12` for reduced-precision
-uint16 samples. Standalone tensors carry palette indices only. Tensor export
-requires at least one non-null, nonempty image and byte-aligned little-endian
-samples. Use the default binary column for modes `1` and `I;16B`.
+Tensor export requires at least one non-null, nonempty image and byte-aligned
+little-endian samples. Use binary storage for `1` and `I;16B`.
 
 ## Supported formats
 
@@ -207,24 +176,20 @@ samples. Use the default binary column for modes `1` and `I;16B`.
 | Write only     | PDF, PALM                                                                                                                              |
 | Read and trace | SVG                                                                                                                                    |
 
-The file extension only tells part of the story. Support also depends on mode,
-depth, and the codec backends in your build. EPS needs Ghostscript. TIFF writes
-a single page, while PDF can write many.
-Curious what your build can handle? Run `features.blanketinfo()`. For encoder
-settings and limits, see the
-[format guide](https://adjb1212.github.io/blanket-docs/formats/).
+What can your build open? Run `features.blanketinfo()` and check the
+[format guide](https://adjb1212.github.io/blanket-docs/formats/) for mode,
+depth, and backend limits.
+EPS requires Ghostscript. TIFF output is single-page.
 
-JPEG saves keep EXIF and ICC profiles. Pass `xmp=image.info.get("xmp")` if
-you want XMP to come along. Retention rules and pixel-preserving edits are
-in the [metadata guide](https://adjb1212.github.io/blanket-docs/metadata/).
-Use `ImageMetadata.get_c2pa("photo.jpg")` to inspect embedded Content
-Credentials in JPEG, PNG, WebP, HEIF, and AVIF. The report includes the active
-manifest label, COSE algorithm, signer certificate chain, and encoded
-assertions. Inspection is read-only and reports unverified metadata.
+JPEG saves retain EXIF and ICC. Pass `xmp=image.info.get("xmp")` to retain XMP.
+`ImageMetadata.get_c2pa()` reads Content Credentials from JPEG, PNG, WebP,
+HEIF, and AVIF, including the active manifest label, COSE algorithm, signer
+certificate chain, and encoded assertions. It does not verify authenticity.
+See the [metadata guide](https://adjb1212.github.io/blanket-docs/metadata/).
 
 ## Runtime configuration
 
-Use `blanket.config` to change process-wide settings before starting work.
+Set process-wide options before starting concurrent work.
 
 ```python
 from blanket import config
@@ -233,60 +198,38 @@ config.set_max_image_pixels("10M")
 config.set_max_gpu_pixels(50_000_000)
 config.set_max_decoded_bytes("2GiB")
 config.set_decode_profile("strict")
-config.enable_determinism()
-
-# Process images here.
-
-config.disable_determinism()
-config.reset()  # Restore all settings to their import-time values.
 ```
 
-Limits accept positive integers or whole-number strings. Suffixes ignore
-case. `K` means thousand, `M` million, and `B` or `G` billion. Video also
-accepts decimal bytes (`1GB` = 1,000,000,000) and binary bytes
-(`1GiB` = 1,073,741,824).
+| Setting        | Behavior                                                                                                                                                                                              |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Decode profile | `"strict"` loads stills immediately and checks JPEG, PNG/APNG, GIF, and WebP for truncation and unexpected chunks. `"permissive"` (default) allows recovery. Read with `config.get_decode_profile()`. |
+| Image pixels   | Applies to single images and cumulative sequence pixels. Defaults warn above 89,478,485 and reject above 178,956,970. Setting a limit also sets `Image.MAX_IMAGE_PIXELS`. Maximum 4,294,967,295.      |
+| GPU pixels     | Images and batches default to 178,956,970 pixels. Maximum 1,073,741,823.                                                                                                                              |
+| Decoded video  | Defaults to 5 GiB. `Video.iter_frames()` streams outside this budget.                                                                                                                                 |
 
-- `set_decode_profile("strict")` makes `Image.open()` and `Image.decode()`
-  reject truncated containers and unexpected optional chunks in JPEG,
-  PNG/APNG, GIF, and WebP. Strict mode loads still images immediately.
-  `"permissive"` restores the default recovery behavior.
-  Use `config.get_decode_profile()` to read the current setting.
-- `set_max_image_pixels` sets a hard decode limit for images and cumulative
-  sequence pixels. It also sets `Image.MAX_IMAGE_PIXELS` to the same value.
-  By default Blanket warns above 89,478,485 pixels and rejects above
-  178,956,970. The largest configurable limit is 4,294,967,295 pixels.
-- `set_max_gpu_pixels` limits GPU images and batches. The default is
-  178,956,970 pixels. GPU indexing allows up to 1,073,741,823 pixels.
-- `set_max_decoded_bytes` limits fully decoded videos (default 5 GiB).
-  Use `Video.iter_frames()` to stream frames outside this budget.
-
-Codec and device limits still apply. Raising limits increases potential
-memory use. Configure them before starting concurrent operations.
+Limits accept positive integers or whole-number strings with case-insensitive
+suffixes (`K` thousand, `M` million, `B` or `G` billion). Video also accepts decimal
+and binary units such as `GB` and `GiB`. Higher limits can increase memory use.
+Codec and device limits still apply. `config.reset()` restores import-time settings.
 
 ### Deterministic execution
 
-Call `config.enable_determinism()` or set `BLANKET_DETERMINISTIC=1` before
-starting Python. Check the current mode with `config.is_deterministic()`.
-Blanket works through pixel partitions and compression
-candidates in serial order. `ImageBatch.Pipeline` takes sources one
-at a time in input order, even when given a larger `max_workers`. Each call to
-`image.effect_spread()` or `ImagePalette.random()` starts from the same seed.
-Built-in batch augmentations use a repeatable seed when one is omitted.
+Use `config.enable_determinism()` or set `BLANKET_DETERMINISTIC=1` before
+starting Python. Check with `config.is_deterministic()` and disable with
+`config.disable_determinism()`.
 
-```sh
-BLANKET_DETERMINISTIC=1 python process_images.py
-```
+Pixel partitions, compression candidates, and batch inputs run serially,
+regardless of `max_workers`. `image.effect_spread()`, `ImagePalette.random()`,
+and built-in batch augmentations use repeatable default seeds.
 
-Serial execution can be slower. Use the same Blanket build, platform, codec
-backends, inputs, and options when comparing results. GPU execution, worker
-scheduling internal to codecs without thread controls, and randomness inside
-user-supplied pipeline steps are outside this setting.
+Serial execution can be slower. Compare results on the same build, platform,
+codecs, inputs, and options. GPU work, internal codec scheduling without
+thread controls, and user-defined randomness are outside this setting.
 
 ## Development
 
-Source builds use the nightly Rust toolchain pinned in `rust-toolchain.toml`
-for portable SIMD. Install the
-[native prerequisites](https://adjb1212.github.io/blanket-docs/development/), then:
+Install the [native prerequisites](https://adjb1212.github.io/blanket-docs/development/)
+and use the nightly Rust toolchain pinned in `rust-toolchain.toml` for portable SIMD.
 
 ```sh
 uv sync --no-install-project --dev
@@ -295,12 +238,20 @@ uv run --no-sync pytest tests/test_api.py
 uv run --no-sync scripts/verify_behavior.py
 ```
 
-Follow a pixel into [`crates/`](crates/) for native code, or start in
-[`python/blanket/`](python/blanket/) for the public API. Add a focused regression
-test in [`tests/`](tests/) with your fix or feature. For build options, see the
-[development guide](https://adjb1212.github.io/blanket-docs/development/).
-If you're bringing a stopwatch, use a release build and follow the
-[benchmark guide](https://adjb1212.github.io/blanket-docs/benchmarking/).
+Following a pixel through the code? Start in [python/blanket/](python/blanket/)
+for the public API and [crates/](crates/) for the native work. If you’re
+fixing a bug, give it a permanent home in [tests/](tests/).
+Use a release build for [benchmarks](https://adjb1212.github.io/blanket-docs/benchmarking/).
+
+<details>
+<summary>Video build dependencies</summary>
+
+Source builds use pkg-config to find x264 0.165.3222, x265 4.3, libvvenc 1.14.0,
+and libaom 3.15.3 or newer. Missing x264 builds from a pinned revision with
+Make. Missing libvvenc or libaom builds from pinned sources with Git, CMake,
+and a C/C++ toolchain. libaom also needs Perl and, on x86, NASM or Yasm.
+
+</details>
 
 ## License
 
