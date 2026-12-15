@@ -8,8 +8,10 @@ row buffers and compression state, plus the data supplied to each write.
 
 from __future__ import annotations
 
-__lazy_modules__ = {"contextlib", "types", "os"}
+__lazy_modules__ = {"asyncio", "concurrent.futures", "contextlib", "types", "os"}
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, cast
 
@@ -21,10 +23,18 @@ LOAD_TRUNCATED_IMAGES = False
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import AsyncIterable
     from types import TracebackType
-    from typing import BinaryIO, Self
+    from typing import BinaryIO, Protocol, Self
 
     from ._typing import FilePath
+
+    class _Reader(Protocol):
+        async def read(self, n: int, /) -> bytes: ...
+
+    class _Writer(Protocol):
+        def write(self, data: bytes, /) -> None: ...
+        async def drain(self) -> None: ...
 
 
 class Parser:
@@ -120,10 +130,14 @@ class Parser:
             if offset < len(view):
                 decoder.feed(view, offset)
         except Exception:
-            self._closed = True
-            self._decoder = None
-            self._prefix.clear()
+            del decoder
+            self._discard()
             raise
+
+    def _discard(self) -> None:
+        self._closed = True
+        self._decoder = None
+        self._prefix.clear()
 
     def close(self) -> Image:
         """
@@ -156,8 +170,46 @@ class Parser:
         self._prefix.clear()
         if decoder is None:
             raise OSError("incomplete image header")
-        self._image = Image(decoder.close())
+        try:
+            self._image = Image(decoder.close())
+        finally:
+            # Keep the thread-bound decoder out of exception tracebacks.
+            del decoder
         return self._image
+
+
+def _snapshot(data: bytes | bytearray | memoryview) -> bytes:
+    # A cancelled caller may reuse its buffer while the worker is still reading.
+    return data if isinstance(data, bytes) else memoryview(data).tobytes()
+
+
+async def decode_async(source: _Reader | AsyncIterable[bytes | bytearray | memoryview], *, chunk_size: int = MAXBLOCK) -> Image:
+    """
+    Decode one JPEG or JPEG XL stream through EOF without closing the source.
+
+    Args:
+        source: An asyncio reader or an async iterable of encoded chunks.
+        chunk_size: Positive read size for readers. Iterables choose their own chunks.
+
+    """
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
+    loop = asyncio.get_running_loop()
+    worker = ThreadPoolExecutor(max_workers=1)
+    parser = Parser()
+    try:
+        if hasattr(source, "read"):
+            reader = cast("_Reader", source)
+            while chunk := await reader.read(chunk_size):
+                await loop.run_in_executor(worker, parser.feed, _snapshot(chunk))
+        else:
+            async for data in source:
+                await loop.run_in_executor(worker, parser.feed, _snapshot(data))
+        return await loop.run_in_executor(worker, parser.close)
+    finally:
+        # Cancellation can leave a feed running. Dispose on its owning thread.
+        worker.submit(parser._discard)
+        worker.shutdown(wait=False)
 
 
 class PngWriter:
@@ -263,4 +315,42 @@ class PngWriter:
                 self._stack.close()
 
 
-__all__ = ["Parser", "PngWriter"]
+class _PngOutput:
+    def __init__(self) -> None:
+        self.chunks: list[bytes] = []
+
+    def write(self, data: bytes) -> int:
+        self.chunks.append(data)
+        return len(data)
+
+    async def flush(self, sink: _Writer) -> None:
+        for chunk in self.chunks:
+            sink.write(chunk)
+            await sink.drain()
+        self.chunks.clear()
+
+
+async def encode_png_async(sink: _Writer, mode: str, size: tuple[int, int], rows: AsyncIterable[bytes | bytearray | memoryview], *, bit_depth: int = 8, compress_level: int = 6) -> None:
+    """
+    Encode PNG rows to an asyncio stream, leaving the destination open.
+
+    Args:
+        sink: Stream with synchronous write and asynchronous drain.
+        mode: Image mode accepted by PngWriter.
+        size: Width and height in pixels.
+        rows: Async iterable of complete row batches in top-to-bottom order.
+        bit_depth: Significant sample bits.
+        compress_level: PNG deflate level from 0 through 9.
+
+    """
+    output = _PngOutput()
+    writer = await asyncio.to_thread(PngWriter, cast("BinaryIO", output), mode, size, bit_depth=bit_depth, compress_level=compress_level)
+    await output.flush(sink)
+    async for batch in rows:
+        await asyncio.to_thread(writer.write, _snapshot(batch))
+        await output.flush(sink)
+    await asyncio.to_thread(writer.close)
+    await output.flush(sink)
+
+
+__all__ = ["Parser", "PngWriter", "decode_async", "encode_png_async"]

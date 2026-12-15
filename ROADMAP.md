@@ -658,9 +658,9 @@ with new processing semantics exposed explicitly.
       to copy first
 - [ ] **Decode profiles** — `strict` rejects truncated streams and unusual
       optional chunks; `permissive` keeps the current recovery behavior
-- [ ] **Async I/O stream wrappers** — non-blocking stream adapters that feed
-      completed byte chunks to Rust codecs without blocking `asyncio` event
-      loops
+- [x] **Async I/O stream wrappers** — `ImageFile.decode_async` feeds JPEG
+      and JPEG XL chunks to a dedicated worker. `ImageFile.encode_png_async`
+      encodes row batches off the event loop and awaits stream drainage.
 - [ ] **Structured telemetry and memory profiling hooks** — optional
       per-operation counters for peak scratch bytes, SIMD/scalar fallback paths,
       and codec decode timings

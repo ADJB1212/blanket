@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import random
+import threading
 from io import BytesIO
 from typing import TYPE_CHECKING
 
@@ -81,6 +83,152 @@ def jpeg_encoded(mode: str = "RGB", *, progressive: bool = True, **options: obje
     channels = {"L": 1, "RGB": 3, "CMYK": 4}[mode]
     source = PillowImage.frombytes(mode, (33, 19), random.Random(81).randbytes(33 * 19 * channels))
     return encode_image(source, "JPEG", progressive=progressive, **options)
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "JXL"])
+def test_async_decode_reader(fmt, monkeypatch):
+    data = jpeg_encoded() if fmt == "JPEG" else encoded("RGBA")
+    owner = threading.get_ident()
+    workers = set()
+    feed = ImageFile.Parser.feed
+    close = ImageFile.Parser.close
+
+    def checked_feed(parser, chunk):
+        workers.add(threading.get_ident())
+        assert len(chunk) <= 11
+        feed(parser, chunk)
+
+    def checked_close(parser):
+        workers.add(threading.get_ident())
+        return close(parser)
+
+    monkeypatch.setattr(ImageFile.Parser, "feed", checked_feed)
+    monkeypatch.setattr(ImageFile.Parser, "close", checked_close)
+
+    async def decode():
+        reader = asyncio.StreamReader()
+        reader.feed_data(data)
+        reader.feed_eof()
+        return await ImageFile.decode_async(reader, chunk_size=11)
+
+    result = asyncio.run(decode())
+    assert len(workers) == 1 and owner not in workers
+    assert result.format == fmt
+    assert result.tobytes() == Image.open(BytesIO(data)).tobytes()
+
+
+def test_async_decode_chunks_and_errors():
+    data = jpeg_encoded()
+
+    async def chunks(payload):
+        yield bytearray(payload[:1])
+        yield b""
+        yield memoryview(payload)[1:]
+
+    result = asyncio.run(ImageFile.decode_async(chunks(data)))
+    assert result.tobytes() == Image.open(BytesIO(data)).tobytes()
+    with pytest.raises(OSError, match="truncated"):
+        asyncio.run(ImageFile.decode_async(chunks(data[:-10])))
+    with pytest.raises(UnidentifiedImageError):
+        asyncio.run(ImageFile.decode_async(chunks(b"unsupported input")))
+    with pytest.raises(ValueError, match="chunk_size"):
+        asyncio.run(ImageFile.decode_async(chunks(data), chunk_size=0))
+
+
+def test_async_decode_cancellation(monkeypatch):
+    data = jpeg_encoded()
+    release = threading.Event()
+    feed = ImageFile.Parser.feed
+    discard = ImageFile.Parser._discard
+
+    async def chunks():
+        yield data
+        pytest.fail("read ahead during feed")
+
+    async def cancel():
+        loop = asyncio.get_running_loop()
+        started = loop.create_future()
+        disposed = loop.create_future()
+
+        def paused(parser, chunk):
+            feed(parser, chunk)
+            loop.call_soon_threadsafe(started.set_result, threading.get_ident())
+            assert release.wait(5)
+
+        def cleanup(parser):
+            discard(parser)
+            loop.call_soon_threadsafe(disposed.set_result, threading.get_ident())
+
+        monkeypatch.setattr(ImageFile.Parser, "feed", paused)
+        monkeypatch.setattr(ImageFile.Parser, "_discard", cleanup)
+        task = asyncio.create_task(ImageFile.decode_async(chunks()))
+        try:
+            worker = await asyncio.wait_for(started, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release.set()
+        assert await asyncio.wait_for(disposed, 5) == worker
+
+    asyncio.run(cancel())
+
+
+class AsyncSink:
+    def __init__(self):
+        self.data = bytearray()
+        self.pending = False
+
+    def write(self, data):
+        asyncio.get_running_loop()
+        assert not self.pending
+        self.data.extend(data)
+        self.pending = True
+
+    async def drain(self):
+        await asyncio.sleep(0)
+        self.pending = False
+
+
+@pytest.mark.parametrize("depth", [8, 16])
+def test_async_png_rows(depth, monkeypatch):
+    sink = AsyncSink()
+    row = bytes(range(3 * 7 * (depth // 8)))
+    owner = threading.get_ident()
+    write = ImageFile.PngWriter.write
+
+    def checked_write(writer, batch):
+        assert threading.get_ident() != owner
+        write(writer, batch)
+
+    monkeypatch.setattr(ImageFile.PngWriter, "write", checked_write)
+
+    async def rows():
+        assert sink.data and not sink.pending
+        yield bytearray(row)
+        assert not sink.pending
+        yield memoryview(row * 2)
+
+    asyncio.run(ImageFile.encode_png_async(sink, "RGB", (7, 3), rows(), bit_depth=depth))
+    assert not sink.pending
+    assert_image_properties(Image.open(BytesIO(sink.data)), bit_depth=depth, pixels=row * 3)
+    assert PillowImage.open(BytesIO(sink.data)).size == (7, 3)
+
+
+def test_async_png_errors():
+    async def rows():
+        yield b"ab"
+
+    class BrokenSink(AsyncSink):
+        async def drain(self):
+            raise ConnectionError("disconnected")
+
+    with pytest.raises(ConnectionError, match="disconnected"):
+        asyncio.run(ImageFile.encode_png_async(BrokenSink(), "L", (2, 1), rows()))
+    with pytest.raises(OSError, match="incomplete"):
+        asyncio.run(ImageFile.encode_png_async(AsyncSink(), "L", (2, 2), rows()))
+    with pytest.raises(ValueError, match="complete rows"):
+        asyncio.run(ImageFile.encode_png_async(AsyncSink(), "L", (3, 1), rows()))
 
 
 @pytest.mark.parametrize("mode", ["L", "RGB", "CMYK"])
