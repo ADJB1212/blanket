@@ -4,7 +4,7 @@ use std::simd::num::{SimdFloat, SimdUint};
 use blanket_convert_kernels::{alpha, simd};
 use blanket_core::raster::alloc_pixels;
 use blanket_core::{Image, PixelMode};
-use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -531,18 +531,7 @@ pub fn convert(py: Python<'_>, source_image: &Image, mode: &str, bit_depth: Opti
         let indices = source_image.pixel_data()?;
         let converted = py.detach(|| {
             if source_image.pixel_mode() == PixelMode::Pa {
-                if matches!(destination, PixelMode::L | PixelMode::Rgb | PixelMode::Rgba) {
-                    return expand_pa(indices, *palette_mode, palette, destination);
-                }
-                let len = indices.len().checked_mul(2).ok_or_else(|| PyMemoryError::new_err("cannot allocate image"))?;
-                let mut rgba = blanket_core::buffers::reserved(len)?;
-                for pair in indices.as_chunks::<2>().0 {
-                    let entry = pair[0] as usize * palette_mode.channels();
-                    let rgb = palette.get(entry..entry + 3).unwrap_or(&[0, 0, 0]);
-                    rgba.extend_from_slice(rgb);
-                    rgba.push(pair[1]);
-                }
-                return Ok(convert_pixels(&rgba, PixelMode::Rgba, destination));
+                return expand_pa(indices, *palette_mode, palette, destination);
             }
             convert_palette(indices, *palette_mode, palette, destination)
         })?;
@@ -892,58 +881,48 @@ fn expand_palette<const C: usize>(indices: &[u8], palette: &[u8]) -> PyResult<Ve
         color.copy_from_slice(palette.get(slot * C..slot * C + C).unwrap_or(&[0, 0, 0, 255][..C]));
         color
     });
-    let mut expanded = blanket_core::buffers::reserved::<[u8; C]>(indices.len())?;
+    lookup_palette::<1, C, false>(indices, table.as_flattened())
+}
+
+fn expand_pa(indices: &[u8], palette_mode: PixelMode, palette: &[u8], destination: PixelMode) -> PyResult<Vec<u8>> {
+    // Convert only the 256 possible colors. PA stores alpha alongside each index.
+    let mut rgba = [[0, 0, 0, 255]; 256];
+    for (entry, color) in rgba.iter_mut().zip(palette.chunks_exact(palette_mode.channels())) {
+        entry[..3].copy_from_slice(&color[..3]);
+    }
+    let table = convert_pixels(rgba.as_flattened(), PixelMode::Rgba, destination);
+    match destination.channels() {
+        1 => lookup_palette::<2, 1, false>(indices, &table),
+        2 => lookup_palette::<2, 2, true>(indices, &table),
+        3 => lookup_palette::<2, 3, false>(indices, &table),
+        4 if destination == PixelMode::Rgba => lookup_palette::<2, 4, true>(indices, &table),
+        4 => lookup_palette::<2, 4, false>(indices, &table),
+        _ => unreachable!("validated palette destination"),
+    }
+}
+
+fn lookup_palette<const S: usize, const C: usize, const ALPHA: bool>(indices: &[u8], table: &[u8]) -> PyResult<Vec<u8>> {
+    let table: &[[u8; C]; 256] = table.as_chunks::<C>().0.try_into().expect("complete palette table");
+    let indices = indices.as_chunks::<S>().0;
+    let mut output = blanket_core::buffers::reserved::<[u8; C]>(indices.len())?;
     blanket_kernels::parallel::chunks_mut_above(
-        &mut expanded.spare_capacity_mut()[..indices.len()],
+        &mut output.spare_capacity_mut()[..indices.len()],
         blanket_kernels::parallel::CHUNK_PIXELS,
         blanket_kernels::parallel::MIN_PARALLEL_BYTES,
         |chunk, dst| {
             let start = chunk * blanket_kernels::parallel::CHUNK_PIXELS;
-            for (pixel, &slot) in dst.iter_mut().zip(&indices[start..]) {
-                pixel.write(table[usize::from(slot)]);
-            }
-        },
-    );
-    // SAFETY: Each reserved pixel was initialized by its palette lookup.
-    unsafe { expanded.set_len(indices.len()) };
-    Ok(expanded.into_flattened())
-}
-
-fn expand_pa(indices: &[u8], palette_mode: PixelMode, palette: &[u8], destination: PixelMode) -> PyResult<Vec<u8>> {
-    let table: [[u8; 3]; 256] = std::array::from_fn(|slot| {
-        let entry = slot * palette_mode.channels();
-        palette.get(entry..entry + 3).unwrap_or(&[0, 0, 0]).try_into().unwrap()
-    });
-    let channels = destination.channels();
-    let len = (indices.len() / 2).checked_mul(channels).ok_or_else(|| PyMemoryError::new_err("cannot allocate image"))?;
-    let mut output = blanket_core::buffers::reserved::<u8>(len)?;
-    blanket_kernels::parallel::chunks_mut_above(
-        &mut output.spare_capacity_mut()[..len],
-        blanket_kernels::parallel::CHUNK_PIXELS * channels,
-        blanket_kernels::parallel::MIN_PARALLEL_BYTES,
-        |chunk, dst| {
-            let start = chunk * blanket_kernels::parallel::CHUNK_PIXELS * 2;
-            let source = &indices[start..start + dst.len() / channels * 2];
-            for (pair, pixel) in source.as_chunks::<2>().0.iter().zip(dst.chunks_mut(channels)) {
-                let rgb = table[pair[0] as usize];
-                match destination {
-                    PixelMode::L => {
-                        pixel[0].write(simd::pillow_luma(rgb[0], rgb[1], rgb[2]));
-                    }
-                    PixelMode::Rgb => {
-                        pixel.write_copy_of_slice(&rgb);
-                    }
-                    PixelMode::Rgba => {
-                        pixel.write_copy_of_slice(&[rgb[0], rgb[1], rgb[2], pair[1]]);
-                    }
-                    _ => unreachable!(),
+            for (pixel, index) in dst.iter_mut().zip(&indices[start..]) {
+                let mut color = table[usize::from(index[0])];
+                if ALPHA {
+                    color[C - 1] = index[1];
                 }
+                pixel.write(color);
             }
         },
     );
-    // SAFETY: Each reserved output byte was initialized above, including alpha.
-    unsafe { output.set_len(len) };
-    Ok(output)
+    // SAFETY: Each index initialized one complete output pixel.
+    unsafe { output.set_len(indices.len()) };
+    Ok(output.into_flattened())
 }
 
 #[cfg(test)]
@@ -984,6 +963,25 @@ mod tests {
         check::<1>();
         check::<3>();
     }
+    #[test]
+    fn pa_table_matches_expanded_rgba() {
+        let indices: Vec<u8> = (0..259).flat_map(|i| [i as u8, (i * 71) as u8]).collect();
+        for mode in [PixelMode::Rgb, PixelMode::Rgba] {
+            let palette: Vec<u8> = (0..247 * mode.channels()).map(|i| (i * 83) as u8).collect();
+            let mut rgba = Vec::new();
+            for &[index, alpha] in indices.as_chunks::<2>().0 {
+                let offset = usize::from(index) * mode.channels();
+                rgba.extend_from_slice(palette.get(offset..offset + 3).unwrap_or(&[0; 3]));
+                rgba.push(alpha);
+            }
+            for target in
+                [PixelMode::One, PixelMode::L, PixelMode::La, PixelMode::Rgb, PixelMode::Rgba, PixelMode::Cmyk, PixelMode::Hsv, PixelMode::YCbCr]
+            {
+                assert_eq!(expand_pa(&indices, mode, &palette, target).unwrap(), convert_pixels(&rgba, PixelMode::Rgba, target));
+            }
+        }
+    }
+
     #[test]
     fn palette_table_conversion_matches_expanded_pixels() {
         let indices: Vec<u8> = (0..259).map(|i| (i * 71) as u8).collect();
