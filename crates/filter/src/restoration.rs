@@ -211,6 +211,12 @@ impl Tiles {
         let weight = if lo == hi { 0.0 } else { (coordinate - self.centers[lo]) / (self.centers[hi] - self.centers[lo]) };
         (lo, hi, weight)
     }
+
+    fn weights(&self, length: usize, repeats: usize) -> impl Fn(usize) -> (usize, usize, f64) {
+        // Bound scratch space for very long, narrow images.
+        let cache = if repeats > 1 && length <= CHUNK_PIXELS { (0..length).map(|i| self.blend(i)).collect::<Vec<_>>() } else { Vec::new() };
+        move |i| cache.get(i).copied().unwrap_or_else(|| self.blend(i))
+    }
 }
 
 type TileMap = Option<[f64; HISTOGRAM_BINS]>;
@@ -279,6 +285,8 @@ fn filter_clahe(py: Python<'_>, image: &Image, tiles: (i32, i32), clip_limit: f6
                 *map = tile_map(&raster, &x.bounds[column..=column + 1], &y.bounds[row..=row + 1], bin_width, clip_limit);
             }
         });
+        let horizontal = x.weights(raster.width, raster.height);
+        let vertical = y.weights(raster.height, raster.width);
         raster.process(CHUNK_PIXELS, |index, color| {
             let value = usize::from(color.into_iter().max().unwrap());
             let bin = value / bin_width;
@@ -290,8 +298,8 @@ fn filter_clahe(py: Python<'_>, image: &Image, tiles: (i32, i32), clip_limit: f6
                     blend(before, map[bin], fraction) * maximum
                 })
             };
-            let (left, right, tx) = x.blend(index % raster.width);
-            let (top, bottom, ty) = y.blend(index / raster.width);
+            let (left, right, tx) = horizontal(index % raster.width);
+            let (top, bottom, ty) = vertical(index / raster.width);
             let mapped = blend(blend(lookup(left, top), lookup(right, top), tx), blend(lookup(left, bottom), lookup(right, bottom), tx), ty);
             if value == 0 { [mapped; 3] } else { color.map(|sample| f64::from(sample) * (mapped / value as f64)) }
         })
