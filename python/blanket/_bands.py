@@ -167,6 +167,11 @@ class NBandImage:
         planes = tuple(self._planes[self._band_index(channel)] for channel in channels)
         if not planes:
             raise ValueError("select requires at least one band")
+        return self._from_planes(planes)
+
+    @staticmethod
+    def _from_planes(planes: tuple[Image, ...]) -> NBandImage:
+        """Share already validated snapshot planes between selections."""
         selected = object.__new__(NBandImage)
         selected._planes = planes
         return selected
@@ -198,7 +203,7 @@ class NBandImage:
         order = tuple(self._band_index(channel) for channel in channels)
         if len(order) != len(self) or len(set(order)) != len(self):
             raise ValueError("reorder requires each band index exactly once")
-        return self.select(order)
+        return self._from_planes(tuple(self._planes[i] for i in order))
 
     def statistics(self, mask: Image | None = None) -> tuple[BandStatistics, ...]:
         """
