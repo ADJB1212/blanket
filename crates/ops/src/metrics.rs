@@ -141,22 +141,28 @@ fn image_focus_measure(py: Python<'_>, image: &Image) -> PyResult<f64> {
         if width < 3 || height < 3 {
             return Err(PyValueError::new_err("focus measure requires an image at least 3x3"));
         }
-        let mut luma = reserved(width * height)?;
-        let grayscale = image.pixel_mode().channels() < 3;
-        for rgb in normalized(image, image.raw_data()?) {
-            let [r, g, b] = rgb?;
-            luma.push(if grayscale { r } else { 0.299 * r + 0.587 * g + 0.114 * b });
-        }
-        Ok(laplacian_variance(&luma, width, height))
+        laplacian_variance(image, width)
     })
 }
 
-fn laplacian_variance(luma: &[f64], width: usize, height: usize) -> f64 {
+fn laplacian_variance(image: &Image, width: usize) -> PyResult<f64> {
+    let pixels = image.raw_data()?.chunks_exact(width * image.raw_bytes_per_pixel());
+    let grayscale = image.pixel_mode().channels() < 3;
+    let mut rows = [reserved(width)?, reserved(width)?, reserved(width)?];
     let mut count = 0_usize;
     let mut mean = 0.0;
     let mut squared_deviations = 0.0;
-    for y in 1..height - 1 {
-        let [above, row, below] = std::array::from_fn(|i| &luma[(y - 1 + i) * width..(y + i) * width]);
+    for (y, source) in pixels.enumerate() {
+        rows.rotate_left(1);
+        let [above, row, below] = &mut rows;
+        below.clear();
+        for rgb in normalized(image, source) {
+            let [r, g, b] = rgb?;
+            below.push(if grayscale { r } else { 0.299 * r + 0.587 * g + 0.114 * b });
+        }
+        if y < 2 {
+            continue;
+        }
         for x in 1..width - 1 {
             let center = row[x];
             let value = (row[x - 1] - center) + (row[x + 1] - center) + (above[x] - center) + (below[x] - center);
@@ -167,7 +173,7 @@ fn laplacian_variance(luma: &[f64], width: usize, height: usize) -> f64 {
             squared_deviations += delta * (value - mean);
         }
     }
-    squared_deviations / count as f64
+    Ok(squared_deviations / count as f64)
 }
 
 fn gaussian() -> [f64; WINDOW] {
