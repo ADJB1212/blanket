@@ -49,9 +49,14 @@ pub(super) fn pixel_sequence<'py>(
 }
 
 pub(super) fn packed_pixel_data<'py, const C: usize>(py: Python<'py>, data: &[u8], tuple: bool) -> PyResult<Bound<'py, PyAny>> {
+    let pixels = data.as_chunks::<C>().0;
+    if pixels.len() < 64 {
+        let items = pixels.iter().map(|&pixel| PyTuple::new(py, pixel).map(Bound::into_any));
+        return pixel_sequence(py, items, tuple);
+    }
     let values: [_; 256] = std::array::from_fn(|v| (v as u8).into_pyobject(py).unwrap());
     let mut cache: [Option<([u8; C], Bound<'py, PyAny>)>; PIXEL_CACHE_SIZE] = std::array::from_fn(|_| None);
-    let items = data.as_chunks::<C>().0.iter().map(|pixel| {
+    let items = pixels.iter().map(|pixel| {
         let mut key = [0; 4];
         key[..C].copy_from_slice(pixel);
         let slot = (u32::from_le_bytes(key).wrapping_mul(PIXEL_HASH_MULTIPLIER) >> (u32::BITS - PIXEL_CACHE_BITS)) as usize;
