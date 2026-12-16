@@ -265,11 +265,16 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
     })
 }
 
-fn perimeter(radius: i32) -> Vec<(i32, i32)> {
+fn perimeter(radius: i32) -> impl Iterator<Item = (i32, i32)> {
     let (mut x, mut y, mut error) = (radius, 0, 1 - radius);
-    let mut offsets = Vec::new();
-    while x >= y {
-        offsets.extend([(x, y), (y, x), (-x, y), (-y, x), (x, -y), (y, -x), (-x, -y), (-y, -x)]);
+    std::iter::from_fn(move || {
+        if x < y {
+            return None;
+        }
+        // Axis and diagonal points have four distinct rotations. All other
+        // points also have four distinct reflected rotations.
+        let count = if y == 0 || y == x { 4 } else { 8 };
+        let offsets = [(x, y), (-y, x), (-x, -y), (y, -x), (y, x), (-x, y), (-y, -x), (x, -y)];
         y += 1;
         if error < 0 {
             error += 2 * y + 1;
@@ -277,10 +282,22 @@ fn perimeter(radius: i32) -> Vec<(i32, i32)> {
             x -= 1;
             error += 2 * (y - x) + 1;
         }
+        Some(offsets.into_iter().take(count))
+    })
+    .flatten()
+}
+
+#[test]
+fn circle_perimeter_has_unique_symmetric_offsets() {
+    for radius in [1, 2, 3, 4, 7, 17, 100, 8192] {
+        let points: std::collections::HashSet<_> = perimeter(radius).collect();
+        assert_eq!(points.len(), perimeter(radius).count());
+        assert!(points.contains(&(radius, 0)));
+        for &(x, y) in &points {
+            assert!(points.contains(&(y, x)));
+            assert!(points.contains(&(-y, x)));
+        }
     }
-    offsets.sort_unstable();
-    offsets.dedup();
-    offsets
 }
 
 type Circle = (u32, u32, u32, u32, f64);
@@ -312,7 +329,7 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         let mut peaks = Vec::new();
         let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
         for (r, &radius) in radii.iter().enumerate() {
-            let offsets = perimeter(radius);
+            let offsets: Vec<_> = perimeter(radius).collect();
             let (blocks, tail) = offsets.as_chunks::<8>();
             let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
             votes.fill(0);
@@ -347,7 +364,7 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
             if result.iter().any(|&(cx, cy, cr, _, _)| x.abs_diff(cx) <= 2 && y.abs_diff(cy) <= 2 && radius.abs_diff(cr) <= 1) {
                 continue;
             }
-            let support = perimeter(radii[r]).into_iter().filter(|&(dx, dy)| inside(x as i32 + dx, y as i32 + dy)).count();
+            let support = perimeter(radii[r]).filter(|&(dx, dy)| inside(x as i32 + dx, y as i32 + dy)).count();
             result.push((x, y, radius, vote, f64::from(vote) / support as f64));
             if result.len() == max_results {
                 break;
