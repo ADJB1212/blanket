@@ -304,7 +304,6 @@ fn circle_votes(votes: &mut [u32], (width, height): (u32, u32), radius: i32, poi
     let offsets: Vec<_> = perimeter(radius).collect();
     let (blocks, tail) = offsets.as_chunks::<8>();
     let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
-    votes.fill(0);
     for (x, y) in points {
         for &(dx, dy) in &blocks {
             let cx = (Simd::splat(x) - dx).cast::<u32>();
@@ -359,17 +358,34 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         } else {
             None
         };
-        let mut votes = vec![0u32; area];
-        let mut peaks = Vec::new();
-        let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
-        for (r, &radius) in radii.iter().enumerate() {
+        let vote = |(r, votes): (usize, &mut [u32])| {
             if let Some(points) = &points {
-                circle_votes(&mut votes, (width, height), radius, points.iter().copied());
+                circle_votes(votes, (width, height), radii[r], points.iter().copied());
             } else {
-                circle_votes(&mut votes, (width, height), radius, edges(&mask).map(coordinates));
+                circle_votes(votes, (width, height), radii[r], edges(&mask).map(coordinates));
             }
-            peaks.extend(votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse((r * area + i) as u32)))));
+        };
+        let mut peaks = Vec::new();
+        let mut collect = |offset: usize, votes: &[u32]| {
+            peaks.extend(votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse((offset + i) as u32)))));
+        };
+        let work = edge_count * steps;
+        if should_parallel(work, work / radii.len(), MIN_PARALLEL_BYTES) {
+            // The accumulator limit bounds all radius planes together to 16 MiB.
+            let mut votes = vec![0u32; cells];
+            votes.par_chunks_mut(area).enumerate().for_each(vote);
+            collect(0, &votes);
+        } else {
+            let mut votes = vec![0u32; area];
+            for r in 0..radii.len() {
+                if r > 0 {
+                    votes.fill(0);
+                }
+                vote((r, &mut votes));
+                collect(r * area, &votes);
+            }
         }
+        let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
         let mut peaks = BinaryHeap::from(peaks);
         let mut result = Vec::<Circle>::new();
         while let Some((vote, Reverse(index))) = peaks.pop() {
