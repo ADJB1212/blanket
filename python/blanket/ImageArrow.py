@@ -212,7 +212,7 @@ def to_arrow(images: Iterable[Image.Image | None], *, tensor: bool = False) -> p
     if tensor:
         pixels = _tensor(rows).storage
     else:
-        pixels = pa.array((None if image is None else image.tobytes() for image in rows), type=pa.large_binary())
+        pixels = pa.array((None if image is None else _packed_pixels(image) for image in rows), type=pa.large_binary())
     palettes = [image.palette if image is not None and image.mode in ("P", "PA") else None for image in rows]
     fields = {
         "mode": pa.array([image.mode if image is not None else None for image in rows], pa.string()),

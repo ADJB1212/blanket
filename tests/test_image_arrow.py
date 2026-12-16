@@ -43,13 +43,14 @@ def test_tensor_samples(mode, depth, value):
         assert list(map(snapshot, ImageArrow.from_arrow(column.slice(1)))) == [None, snapshot(image)]
 
 
-def test_tensor_snapshot_preserves_packed_layout():
+@pytest.mark.parametrize("tensor", [False, True])
+def test_snapshot_preserves_packed_layout(tensor):
     for image in (Image.frombuffer("L", (2, 2), bytearray(b"ab.cd."), "raw", "L", 3, -1), Image.new("LAB", (2, 2), (23, 45, 67)), Image.new("RGB", (2, 2), (1, 2, 3))):
         expected = image.tobytes()
-        column = ImageArrow.to_tensor([image])
+        column = ImageArrow.to_arrow([image], tensor=tensor)
         image.putpixel((0, 0), 0 if image.mode == "L" else (0, 0, 0))
         image.close()
-        assert next(ImageArrow.from_tensor(column, image.mode)).tobytes() == expected
+        assert next(ImageArrow.from_arrow(column)).tobytes() == expected
 
 
 def test_reject_malformed_columns():
