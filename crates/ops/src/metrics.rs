@@ -86,22 +86,35 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
         }
         let a = normalized(reference, reference.raw_data()?);
         let b = normalized(distorted, distorted.raw_data()?);
-        let mut map = if algorithm == "map" { blanket_core::buffers::reserved_buffer((w, h), 12)? } else { Vec::new() };
-        let mut sum = 0.0;
-        for (left, right) in a.zip(b) {
-            for (x, y) in left?.into_iter().zip(right?) {
-                let error = (x - y).abs();
-                match algorithm {
-                    "map" => map.extend_from_slice(&(error as f32).to_le_bytes()),
-                    "mae" => sum += error,
-                    "mse" => sum += error * error,
-                    _ => return Err(PyValueError::new_err("unknown error metric")),
+        let errors = a.zip(b).map(|(left, right)| {
+            let (left, right) = (left?, right?);
+            Ok::<[f64; 3], PyErr>(std::array::from_fn(|c| (left[c] - right[c]).abs()))
+        });
+        let sum = match algorithm {
+            "mae" => sum_errors(errors, |error| error)?,
+            "mse" => sum_errors(errors, |error| error * error)?,
+            "map" => {
+                let mut map = blanket_core::buffers::reserved_buffer((w, h), 12)?;
+                for pixel in errors {
+                    let bytes = pixel?.map(|error| (error as f32).to_le_bytes());
+                    map.extend_from_slice(bytes.as_flattened());
                 }
+                return Ok((0.0, Some(Image::from_color_float_bytes(w, h, PixelMode::RgbF, map)?)));
             }
-        }
-        let result = if map.is_empty() { None } else { Some(Image::from_color_float_bytes(w, h, PixelMode::RgbF, map)?) };
-        Ok((sum / (3.0 * f64::from(w) * f64::from(h)), result))
+            _ => return Err(PyValueError::new_err("unknown error metric")),
+        };
+        Ok((sum / (3.0 * f64::from(w) * f64::from(h)), None))
     })
+}
+
+fn sum_errors(errors: impl Iterator<Item = PyResult<[f64; 3]>>, term: impl Fn(f64) -> f64) -> PyResult<f64> {
+    let mut sum = 0.0;
+    for pixel in errors {
+        for error in pixel? {
+            sum += term(error);
+        }
+    }
+    Ok(sum)
 }
 
 #[pyfunction]
