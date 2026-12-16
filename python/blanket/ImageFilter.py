@@ -206,6 +206,11 @@ def richardson_lucy(image: Image.Image, psf: Sequence[Sequence[float]], *, itera
     return _restored(image, filter_richardson_lucy(source, [list(row) for row in psf], iterations))
 
 
+def _projection_values[T](values: Sequence[T]) -> Sequence[T]:
+    """Keep ranges compact while snapshotting mutable or one-shot inputs."""
+    return values if isinstance(values, range) else tuple(values)
+
+
 def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
     """
     Project scalar samples into a Radon sinogram.
@@ -238,7 +243,7 @@ def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
         ```
 
     """
-    return Image.Image(filter_radon(_restore_image(image), tuple(angles)))
+    return Image.Image(filter_radon(_restore_image(image), _projection_values(angles)))
 
 
 def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None, min_votes: int = 1, max_results: int = 10) -> list[HoughLine]:
@@ -273,7 +278,7 @@ def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None
 
     """
     mask = _restore_image(edge_mask, "edge_mask")
-    records = filter_hough_lines(mask, None if angles is None else tuple(angles), min_votes, max_results)
+    records = filter_hough_lines(mask, None if angles is None else _projection_values(angles), min_votes, max_results)
     return [HoughLine(*record) for record in records]
 
 
@@ -309,7 +314,7 @@ def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: in
 
     """
     mask = _restore_image(edge_mask, "edge_mask")
-    return [HoughCircle(*record) for record in filter_hough_circles(mask, tuple(radii), min_votes, max_results)]
+    return [HoughCircle(*record) for record in filter_hough_circles(mask, _projection_values(radii), min_votes, max_results)]
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:

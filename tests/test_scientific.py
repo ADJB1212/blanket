@@ -376,6 +376,15 @@ def test_scientific_color_and_scope_vectors_match_scalar_tiles() -> None:
             assert panel[pixel[i]][x] == 1
 
 
+def test_projection_ranges_match_materialized_values() -> None:
+    mask = Image.new("L", (19, 23), 1)
+    angles = range(179, 0, -7)
+    radii = range(2, 7)
+    assert ImageFilter.radon(mask, angles) == ImageFilter.radon(mask, list(angles))
+    assert ImageFilter.hough_lines(mask, angles=angles) == ImageFilter.hough_lines(mask, angles=tuple(angles))
+    assert ImageFilter.hough_circles(mask, radii) == ImageFilter.hough_circles(mask, list(radii))
+
+
 def test_radon_parallel_rows_match_individual_angles() -> None:
     values = (1.5, -2.25, math.nan, math.inf, -math.inf, 0.25, 0.0)
     image = Image.frombytes("F", (131, 105), struct.pack("<7f", *values) * (131 * 15))
