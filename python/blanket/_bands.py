@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from operator import index
 from typing import TYPE_CHECKING
 
-from ._blanket import stat_band
+from ._blanket import stat_band, stat_bands
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -235,7 +235,10 @@ class NBandImage:
             if mask.mode not in ("1", "L") or mask.bit_depth != 8 or mask.size != self.size:
                 raise ValueError("bad mask mode or size")
             native_mask = mask._native
-        return tuple(BandStatistics(*stat_band(plane._native, native_mask)) for plane in self._planes)
+        if len(self._planes) == 1:
+            return (BandStatistics(*stat_band(self._planes[0]._native, native_mask)),)
+        results = stat_bands([plane._native for plane in self._planes], native_mask)
+        return tuple(BandStatistics(*result) for result in results)
 
     def _band_index(self, channel: SupportsIndex) -> int:
         channel = index(channel)

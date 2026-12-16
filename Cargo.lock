@@ -675,6 +675,7 @@ dependencies = [
  "blanket-core",
  "blanket-histogram",
  "pyo3",
+ "rayon",
 ]
 
 [[package]]

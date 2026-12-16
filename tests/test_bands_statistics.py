@@ -66,6 +66,19 @@ def test_nband_statistics_use_sample_values_in_band_order() -> None:
     assert Image.stack([Image.new("L", (0, 2))]).statistics() == (Image.BandStatistics(0, None, None, None),)
 
 
+def test_nband_parallel_statistics_preserve_order_and_rounding() -> None:
+    size = (513, 257)
+    pixels = bytes(range(256)) * 515 + b"\x17"
+    source = Image.frombytes("L", size, pixels)
+    mask = Image.frombytes("L", size, pixels[::-1])
+    bands = [source, source.convert("F"), source.convert("I"), source.point(lambda n: 255 - n)]
+    stack = Image.stack(bands)
+    for selection in (None, mask):
+        expected = tuple(Image.stack([band]).statistics(selection)[0] for band in bands)
+        assert stack.statistics(selection) == expected
+        assert stack.select([3, 1, 1, 0]).statistics(selection) == (expected[3], expected[1], expected[1], expected[0])
+
+
 def test_nband_rejects_invalid_planes_indices_and_masks() -> None:
     plane = Image.new("L", (2, 1))
     for invalid in (Image.new("RGB", plane.size), Image.new("P", plane.size), Image.new("L", (1, 2))):
