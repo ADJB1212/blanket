@@ -965,10 +965,9 @@ def _gradients(image: Image.Image, operator: str) -> tuple[Image.Image, Image.Im
         raise TypeError("image must be a Blanket Image")
     image._ensure_loaded()
     gx, gy = filter_gradients(image._native, operator)
-    results = Image.Image(gx), Image.Image(gy)
-    for result in results:
-        result.info.update(image._metadata_info())
-    return results
+    # Copy the serialized metadata so each gradient owns its mutable lists.
+    horizontal = _restored(image, gx)
+    return horizontal, _restored(horizontal, gy)
 
 
 def sobel(image: Image.Image) -> tuple[Image.Image, Image.Image]:

@@ -10,6 +10,27 @@ from helpers import image_buffer
 from blanket import Image, ImageFilter, ImagePath
 
 
+@pytest.mark.parametrize("gradients", [ImageFilter.sobel, ImageFilter.scharr])
+def test_gradient_metadata_serializes_edits_once(gradients, monkeypatch):
+    source = Image.new("L", (3, 3))
+    source.info["items"] = [1, 2]
+    source.getexif()[305] = "Edited"
+    serialize = Image.Exif.tobytes
+    calls = []
+
+    def tracked(self, *args, **kwargs):
+        calls.append(self)
+        return serialize(self, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Exif, "tobytes", tracked)
+    gx, gy = gradients(source)
+    assert len(calls) == 1
+    assert gx.getexif()[305] == gy.getexif()[305] == "Edited"
+    gx.info["items"].append(3)
+    assert gy.info["items"] == source.info["items"] == [1, 2]
+    assert gy.info["items"] is not source.info["items"]
+
+
 @pytest.mark.parametrize("vertical", [False, True])
 def test_edge_paths_refine_a_step_and_retain_only_detected_edges(vertical):
     image = Image.new("L", (17, 17))
