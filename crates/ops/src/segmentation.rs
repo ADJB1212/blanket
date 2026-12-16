@@ -67,6 +67,23 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
     })
 }
 
+// Negative labels cannot collide with the positive component numbers.
+const UNLABELED: [u8; 4] = (-1_i32).to_le_bytes();
+
+// Mark the whole run before queuing it so other neighbors cannot enqueue it again.
+fn mark_span(row: &mut [[u8; 4]], x: usize, label: [u8; 4]) -> std::ops::Range<usize> {
+    let mut left = x;
+    while left > 0 && row[left - 1] == UNLABELED {
+        left -= 1;
+    }
+    let mut right = x + 1;
+    while right < row.len() && row[right] == UNLABELED {
+        right += 1;
+    }
+    row[left..right].fill(label);
+    left..right
+}
+
 #[pyfunction]
 fn ops_connected_components(py: Python<'_>, image: &Image, connectivity: i32) -> PyResult<(Image, i32)> {
     if !matches!(connectivity, 4 | 8) {
@@ -76,28 +93,46 @@ fn ops_connected_components(py: Python<'_>, image: &Image, connectivity: i32) ->
         let samples = scalar(image)?;
         let (w, h) = (image.width() as usize, image.height() as usize);
         let mut labels = buffer(image.size(), 4)?;
+        let pixels = labels.as_chunks_mut::<4>().0;
+        if image.bit_depth() == 8 {
+            for (pixel, &sample) in pixels.iter_mut().zip(samples.bytes()) {
+                *pixel = if sample == 0 { [0; 4] } else { UNLABELED };
+            }
+        } else {
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                if samples.get_f64(i) != 0.0 {
+                    *pixel = UNLABELED;
+                }
+            }
+        }
         let mut count = 0_i32;
         let mut pending = Vec::new();
-        for seed in 0..samples.sample_count() {
-            if samples.get_f64(seed) == 0.0 || labels[seed * 4..][..4] != [0; 4] {
+        let margin = usize::from(connectivity == 8);
+        for seed in 0..pixels.len() {
+            if pixels[seed] != UNLABELED {
                 continue;
             }
             count = count.checked_add(1).ok_or_else(|| PyValueError::new_err("too many components"))?;
             let label = count.to_le_bytes();
-            labels[seed * 4..][..4].copy_from_slice(&label);
-            pending.push(seed);
-            while let Some(i) = pending.pop() {
-                let (x, y) = (i % w, i / w);
-                for ny in y.saturating_sub(1)..=usize::min(y + 1, h - 1) {
-                    for nx in x.saturating_sub(1)..=usize::min(x + 1, w - 1) {
-                        if connectivity == 4 && nx != x && ny != y {
-                            continue;
-                        }
-                        let j = ny * w + nx;
-                        let dst = &mut labels[j * 4..][..4];
-                        if dst == [0; 4] && samples.get_f64(j) != 0.0 {
-                            dst.copy_from_slice(&label);
-                            pending.push(j);
+            let y = seed / w;
+            let span = mark_span(&mut pixels[y * w..][..w], seed % w, label);
+            pending.push((y, span));
+            while let Some((y, span)) = pending.pop() {
+                let start = span.start.saturating_sub(margin);
+                let end = w.min(span.end + margin);
+                for ny in [y.wrapping_sub(1), y + 1] {
+                    if ny >= h {
+                        continue;
+                    }
+                    let row = &mut pixels[ny * w..][..w];
+                    let mut x = start;
+                    while x < end {
+                        if row[x] == UNLABELED {
+                            let run = mark_span(row, x, label);
+                            x = run.end;
+                            pending.push((ny, run));
+                        } else {
+                            x += 1;
                         }
                     }
                 }

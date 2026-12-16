@@ -36,6 +36,35 @@ def test_threshold_clips_edges(dtype: str) -> None:
             assert mask.getpixel((x, y)) == 255 * (samples[y, x] > window.mean() - 0.25)
 
 
+@pytest.mark.parametrize("connectivity", [4, 8])
+@pytest.mark.parametrize("shape", [(1, 43), (39, 1), (33, 41)])
+def test_component_labels_follow_raster_order(connectivity: int, shape: tuple[int, int]) -> None:
+    height, width = shape
+    foreground = np.random.default_rng(19).integers(0, 2, shape, dtype=np.uint8)
+    labels = np.zeros(shape, dtype=np.int32)
+    count = 0
+    for seed in np.ndindex(shape):
+        if not foreground[seed] or labels[seed]:
+            continue
+        count += 1
+        labels[seed] = count
+        pending = [seed]
+        while pending:
+            y, x = pending.pop()
+            for ny in range(max(0, y - 1), min(height, y + 2)):
+                for nx in range(max(0, x - 1), min(width, x + 2)):
+                    if connectivity == 4 and ny != y and nx != x:
+                        continue
+                    if foreground[ny, nx] and not labels[ny, nx]:
+                        labels[ny, nx] = count
+                        pending.append((ny, nx))
+    for mode in ("1", "L", "I;16B", "I", "F"):
+        image = Image.fromarray(foreground * 255).convert(mode)
+        result, actual_count = ImageOps.connected_components(image, connectivity)
+        assert actual_count == count
+        assert np.array_equal(np.asarray(result), labels)
+
+
 def test_component_labels() -> None:
     image = Image.fromarray(np.array([[1, 0, 2], [0, -1, 2], [0, 0, 0]], dtype=np.int32))
     labels, count = ImageOps.connected_components(image, 4)
