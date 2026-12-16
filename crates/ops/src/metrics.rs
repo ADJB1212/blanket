@@ -101,20 +101,33 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
         if reference.size() != distorted.size() || w == 0 || h == 0 {
             return Err(PyValueError::new_err("metric image dimensions must match and be nonempty"));
         }
-        let a = normalized(reference, reference.raw_data()?);
-        let b = normalized(distorted, distorted.raw_data()?);
-        let errors = a.zip(b).map(|(left, right)| {
-            let (left, right) = (left?, right?);
-            Ok::<[f64; 3], PyErr>(std::array::from_fn(|c| (left[c] - right[c]).abs()))
-        });
+        let a = reference.raw_data()?;
+        let b = distorted.raw_data()?;
+        let errors = |start: usize| {
+            let left = normalized(reference, &a[start * reference.raw_bytes_per_pixel()..]);
+            let right = normalized(distorted, &b[start * distorted.raw_bytes_per_pixel()..]);
+            left.zip(right).map(|(left, right)| {
+                let (left, right) = (left?, right?);
+                Ok::<[f64; 3], PyErr>(std::array::from_fn(|c| (left[c] - right[c]).abs()))
+            })
+        };
         let sum = match algorithm {
-            "mae" => sum_errors(errors, |error| error)?,
-            "mse" => sum_errors(errors, |error| error * error)?,
+            "mae" => sum_errors(errors(0), |error| error)?,
+            "mse" => sum_errors(errors(0), |error| error * error)?,
             "map" => {
-                let mut map = blanket_core::buffers::reserved_buffer((w, h), 12)?;
-                for pixel in errors {
-                    let bytes = pixel?.map(|error| (error as f32).to_le_bytes());
-                    map.extend_from_slice(bytes.as_flattened());
+                const CHUNK_BYTES: usize = CHUNK_PIXELS * 12;
+                let mut map = blanket_core::buffers::buffer((w, h), 12)?;
+                let write = |(i, chunk): (usize, &mut [u8])| {
+                    for (dst, pixel) in chunk.as_chunks_mut::<12>().0.iter_mut().zip(errors(i * CHUNK_PIXELS)) {
+                        let bytes = pixel?.map(|error| (error as f32).to_le_bytes());
+                        dst.copy_from_slice(bytes.as_flattened());
+                    }
+                    Ok::<_, PyErr>(())
+                };
+                if should_parallel(map.len(), CHUNK_BYTES, MIN_PARALLEL_BYTES) {
+                    map.par_chunks_mut(CHUNK_BYTES).enumerate().try_for_each(write)?;
+                } else {
+                    write((0, &mut map))?;
                 }
                 return Ok((0.0, Some(Image::from_color_float_bytes(w, h, PixelMode::RgbF, map)?)));
             }

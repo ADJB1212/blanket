@@ -102,6 +102,18 @@ def test_byte_error_rounding_and_order(mode: str) -> None:
     assert ImageMetrics.difference_map(source, other).tobytes() == np.array(errors, dtype="<f4").tobytes()
 
 
+def test_difference_map_chunk_offsets_and_validation() -> None:
+    size = (257, 193)
+    data = np.random.default_rng(11).random((193, 257, 4), dtype=np.float32)
+    data[:, :, 3] = np.nan
+    gray = Image.new("I;16B", size, 65535)
+    diff = ImageMetrics.difference_map(gray, Image.fromarray(data))
+    assert diff.tobytes() == (1.0 - data[:, :, :3].astype(float)).astype("<f4").tobytes()
+    data[-1, -1, 1] = np.inf
+    with pytest.raises(ValueError, match="finite"):
+        ImageMetrics.difference_map(gray, Image.fromarray(data))
+
+
 def test_normalized_errors() -> None:
     reference = Image.frombytes("I;16B", (1, 1), bytes([0, 1]))
     other = Image.new("RGBA", (1, 1), (255, 0, 0, 0))
