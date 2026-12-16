@@ -180,6 +180,33 @@ fn check_detection(min_votes: u32, max_results: usize) -> PyResult<()> {
     Ok(())
 }
 
+fn collect_peaks(votes: &[u32], offset: usize, minimum: u32, peaks: &mut Vec<(u32, Reverse<u32>)>) {
+    let (blocks, tail) = votes.as_chunks::<16>();
+    for (i, &block) in blocks.iter().enumerate() {
+        let mut active = Simd::from_array(block).simd_ge(Simd::splat(minimum)).to_bitmask();
+        while active != 0 {
+            let lane = active.trailing_zeros() as usize;
+            active &= active - 1;
+            peaks.push((block[lane], Reverse((offset + i * 16 + lane) as u32)));
+        }
+    }
+    let start = offset + blocks.len() * 16;
+    peaks.extend(tail.iter().enumerate().filter_map(|(i, &value)| (value >= minimum).then_some((value, Reverse((start + i) as u32)))));
+}
+
+#[test]
+fn peaks_preserve_indices_at_unaligned_block_boundaries() {
+    for n in [0, 1, 15, 16, 17, 31, 32, 33, 101] {
+        let votes: Vec<u32> = (0..=n).map(|i| i % 5).collect();
+        for minimum in [1, 4, 5] {
+            let mut peaks = Vec::new();
+            collect_peaks(&votes[1..], 53, minimum, &mut peaks);
+            let expected: Vec<_> = (1..=n).filter(|i| i % 5 >= minimum).map(|i| (i % 5, Reverse(52 + i))).collect();
+            assert_eq!(peaks, expected);
+        }
+    }
+}
+
 type Line = (f64, f64, u32, f64);
 
 #[pyfunction]
@@ -219,7 +246,8 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
                 votes[(blocks.len() * 4 + i) * bins + bin] += 1;
             }
         }
-        let peaks: Vec<_> = votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse(i as u32)))).collect();
+        let mut peaks = Vec::new();
+        collect_peaks(&votes, 0, min_votes, &mut peaks);
         let mut peaks = BinaryHeap::from(peaks);
         let mut selected = Vec::<usize>::new();
         let mut result = Vec::new();
@@ -366,15 +394,12 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
             }
         };
         let mut peaks = Vec::new();
-        let mut collect = |offset: usize, votes: &[u32]| {
-            peaks.extend(votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse((offset + i) as u32)))));
-        };
         let work = edge_count * steps;
         if should_parallel(work, work / radii.len(), MIN_PARALLEL_BYTES) {
             // The accumulator limit bounds all radius planes together to 16 MiB.
             let mut votes = vec![0u32; cells];
             votes.par_chunks_mut(area).enumerate().for_each(vote);
-            collect(0, &votes);
+            collect_peaks(&votes, 0, min_votes, &mut peaks);
         } else {
             let mut votes = vec![0u32; area];
             for r in 0..radii.len() {
@@ -382,7 +407,7 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
                     votes.fill(0);
                 }
                 vote((r, &mut votes));
-                collect(r * area, &votes);
+                collect_peaks(&votes, r * area, min_votes, &mut peaks);
             }
         }
         let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
