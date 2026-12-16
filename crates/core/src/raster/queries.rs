@@ -254,6 +254,56 @@ pub(super) fn integer_extrema(data: &[u8], mode: super::PixelMode) -> (i64, i64)
     })
 }
 
+pub(super) fn byte_counts(data: &[u8], maxcolors: usize) -> Option<[usize; 256]> {
+    use rayon::prelude::*;
+
+    use crate::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+
+    let count = |bytes: &[u8]| {
+        let mut bins = [0_usize; 256];
+        if let Some([value]) = blanket_kernels::ops::constant_pixel::<1>(bytes) {
+            bins[value as usize] = bytes.len();
+        } else {
+            for &value in bytes {
+                bins[value as usize] += 1;
+            }
+        }
+        bins
+    };
+    let exceeds = |bins: &[usize; 256]| bins.iter().filter(|&&n| n != 0).count() > maxcolors;
+    // Reject a small color budget before scheduling a full scan.
+    if maxcolors < 256 && data.len() > 4096 && exceeds(&count(&data[..1024])) {
+        return None;
+    }
+    let bins = if should_parallel(data.len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES) {
+        data.par_chunks(CHUNK_PIXELS).map(count).reduce(
+            || [0; 256],
+            |mut total, chunk| {
+                for (sum, value) in total.iter_mut().zip(chunk) {
+                    *sum += value;
+                }
+                total
+            },
+        )
+    } else {
+        count(data)
+    };
+    (maxcolors >= 256 || !exceeds(&bins)).then_some(bins)
+}
+
+#[test]
+fn byte_counts_check_limits_across_partitions() {
+    let mut data = vec![42; 300_001];
+    assert_eq!(byte_counts(&data, 1).unwrap()[42], data.len());
+    data[300_000] = 1;
+    assert!(byte_counts(&data, 1).is_none());
+    let bins = byte_counts(&data, 2).unwrap();
+    assert_eq!((bins[42], bins[1]), (300_000, 1));
+    data[0] = 2;
+    assert!(byte_counts(&data, 1).is_none());
+    assert_eq!(byte_counts(&[], 0), Some([0; 256]));
+}
+
 pub(super) fn count_colors<const N: usize>(data: &[u8], maxcolors: usize) -> Option<ColorCounts> {
     const CHUNK: usize = 128 << 10;
     if maxcolors >= 64 && crate::parallel::should_parallel(data.len() / N, CHUNK, CHUNK * 2) {

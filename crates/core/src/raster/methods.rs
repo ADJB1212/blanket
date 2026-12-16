@@ -273,16 +273,7 @@ impl Image {
                 2
             };
         if stride == 1 {
-            let counts = py.detach(|| {
-                let mut counts = [0_usize; 256];
-                for &value in data {
-                    counts[value as usize] += 1;
-                }
-                counts
-            });
-            if counts.iter().filter(|&&n| n != 0).count() > maxcolors {
-                return Ok(None);
-            }
+            let Some(counts) = py.detach(|| super::queries::byte_counts(data, maxcolors)) else { return Ok(None) };
             return Ok(Some(PyList::new(py, counts.into_iter().enumerate().filter(|&(_, n)| n != 0).map(|(v, n)| (n, v)))?.unbind()));
         }
         if maxcolors <= 256 && stride <= 8 {
