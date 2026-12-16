@@ -57,13 +57,18 @@ def test_extract_known_bits_uses_most_significant_bit_first_across_rows() -> Non
     assert ImageOps.embed_lsb(empty, b"").size == (0, 3)
 
 
-def test_extract_across_chunk_boundaries() -> None:
+def test_payload_across_chunk_boundaries() -> None:
     expected = bytes(range(256)) * 129 + b"\x85"
     samples = bytes((value >> bit) & 1 for value in expected for bit in reversed(range(8)))
     pixels = bytearray(3 * (len(samples) + 9))
     pixels[1 : len(samples) * 3 : 3] = samples
     image = Image.frombytes("RGB", (len(pixels) // 3, 1), bytes(pixels))
     assert ImageOps.extract_lsb(image, len(expected), channel="G") == expected
+    marked = ImageOps.embed_lsb(Image.new("RGB", image.size, (17, 255, 42)), expected, channel="G")
+    pixels = marked.tobytes()
+    assert pixels[::3] == bytes([17]) * image.width
+    assert pixels[1::3] == bytes(254 + value for value in samples) + b"\xff" * 9
+    assert pixels[2::3] == bytes([42]) * image.width
 
 
 def test_embed_accepts_strided_buffers_and_returns_an_independent_image() -> None:

@@ -159,11 +159,17 @@ fn ops_embed_lsb(py: Python<'_>, image: &Image, channel: usize, payload: &[u8]) 
     }
     py.detach(|| {
         let mut pixels = copy(source)?;
-        for (group, &value) in pixels.chunks_exact_mut(sample.payload_stride()).zip(payload) {
-            for (bit, pixel) in group.chunks_exact_mut(sample.stride).enumerate() {
-                pixel[sample.offset] = (pixel[sample.offset] & !1) | ((value >> (7 - bit)) & 1);
+        let stride = sample.payload_stride();
+        let prefix = &mut pixels[..payload.len() * stride];
+        chunks_mut(prefix, CHUNK_PIXELS * sample.stride, |i, chunk| {
+            let bytes = &payload[i * (CHUNK_PIXELS / 8)..];
+            for (group, &value) in chunk.chunks_exact_mut(stride).zip(bytes) {
+                for bit in 0..8 {
+                    let byte = &mut group[bit * sample.stride + sample.offset];
+                    *byte = (*byte & !1) | ((value >> (7 - bit)) & 1);
+                }
             }
-        }
+        });
         output(image, image.size(), pixels)
     })
 }
