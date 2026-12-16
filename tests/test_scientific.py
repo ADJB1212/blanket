@@ -350,6 +350,14 @@ def test_scientific_color_and_scope_vectors_match_scalar_tiles() -> None:
             assert panel[pixel[i]][x] == 1
 
 
+def test_radon_parallel_rows_match_individual_angles() -> None:
+    values = (1.5, -2.25, math.nan, math.inf, -math.inf, 0.25, 0.0)
+    image = Image.frombytes("F", (131, 105), struct.pack("<7f", *values) * (131 * 15))
+    angles = [360.0, 35.25, -90.0, 35.25, 90.0, *range(18)]
+    expected = b"".join(ImageFilter.radon(image, [angle]).tobytes() for angle in angles)
+    assert ImageFilter.radon(image, angles).tobytes() == expected
+
+
 def test_radon_vector_projection_keeps_sample_weight() -> None:
     image = Image.new("F", (19, 3))
     for x, value in [(0, 1), (15, 2), (16, 4), (18, -8)]:

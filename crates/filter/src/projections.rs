@@ -4,10 +4,12 @@ use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 use std::simd::{Simd, StdFloat};
 
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
 use blanket_core::samples::SampleReader;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 const MAX_CELLS: usize = 4_194_304;
 const MAX_WORK: usize = 134_217_728;
@@ -46,6 +48,53 @@ impl Detector {
         Ok(Self { width: image.width() as usize, cx, cy, radius: cx.hypot(cy).ceil() as usize })
     }
 
+    fn project(&self, source: &SampleReader<'_>, height: usize, angle: f64, row: &mut [f64]) {
+        let bins = row.len();
+        let x_lanes = Simd::<f64, 16>::from_array(std::array::from_fn(|i| i as f64));
+        let end = self.width / 16 * 16;
+
+        row.fill(0.);
+        let direction = angle.rem_euclid(360.).to_radians().sin_cos();
+        for y in 0..height {
+            let start = y * self.width;
+            let projected_y = (y as f64 - self.cy) * direction.0;
+            for x in (0..end).step_by(16) {
+                let values = source.band_f64(start + x, 0);
+                let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
+                if !active.any() {
+                    continue;
+                }
+                let cols = (Simd::splat(x as f64) + x_lanes - Simd::splat(self.cx)) * Simd::splat(direction.1);
+                let positions =
+                    (cols + Simd::splat(projected_y) + Simd::splat(self.radius as f64)).simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
+                let indices = positions.cast::<usize>();
+                let fractions = positions - indices.cast::<f64>();
+                let left = (values * (Simd::splat(1.) - fractions)).to_array();
+                let right = (values * fractions).to_array();
+                let indices = indices.to_array();
+                // Update in raster order even when multiple lanes share a bin.
+                let mut active = active.to_bitmask();
+                while active != 0 {
+                    let lane = active.trailing_zeros() as usize;
+                    active &= active - 1;
+                    let bin = indices[lane];
+                    row[bin] += left[lane];
+                    row[(bin + 1).min(bins - 1)] += right[lane];
+                }
+            }
+            for index in start + end..start + self.width {
+                let value = source.get_f64(index);
+                if value.is_finite() && value != 0. {
+                    let position = self.position(index, direction);
+                    let left = position as usize;
+                    let fraction = position.fract();
+                    row[left] += value * (1. - fraction);
+                    row[(left + 1).min(bins - 1)] += value * fraction;
+                }
+            }
+        }
+    }
+
     fn bins(&self) -> usize {
         self.radius * 2 + 1
     }
@@ -68,52 +117,22 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
         check_work(source.sample_count(), angles.len(), cells)?;
-        let mut output = blanket_core::buffers::reserved::<u8>(cells * 4)?;
-        let mut row = vec![0.; bins];
-        let x_lanes = Simd::<f64, 16>::from_array(std::array::from_fn(|i| i as f64));
-        let end = detector.width / 16 * 16;
-        for angle in &angles {
-            row.fill(0.);
-            let direction = angle.rem_euclid(360.).to_radians().sin_cos();
-            for y in 0..image.height() as usize {
-                let start = y * detector.width;
-                let projected_y = (y as f64 - detector.cy) * direction.0;
-                for x in (0..end).step_by(16) {
-                    let values = source.band_f64(start + x, 0);
-                    let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
-                    if !active.any() {
-                        continue;
-                    }
-                    let cols = (Simd::splat(x as f64) + x_lanes - Simd::splat(detector.cx)) * Simd::splat(direction.1);
-                    let positions = (cols + Simd::splat(projected_y) + Simd::splat(detector.radius as f64))
-                        .simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
-                    let indices = positions.cast::<usize>();
-                    let fractions = positions - indices.cast::<f64>();
-                    let left = (values * (Simd::splat(1.) - fractions)).to_array();
-                    let right = (values * fractions).to_array();
-                    let indices = indices.to_array();
-                    // Update in raster order even when multiple lanes share a bin.
-                    let mut active = active.to_bitmask();
-                    while active != 0 {
-                        let lane = active.trailing_zeros() as usize;
-                        active &= active - 1;
-                        let bin = indices[lane];
-                        row[bin] += left[lane];
-                        row[(bin + 1).min(bins - 1)] += right[lane];
-                    }
-                }
-                for index in start + end..start + detector.width {
-                    let value = source.get_f64(index);
-                    if value.is_finite() && value != 0. {
-                        let position = detector.position(index, direction);
-                        let left = position as usize;
-                        let fraction = position.fract();
-                        row[left] += value * (1. - fraction);
-                        row[(left + 1).min(bins - 1)] += value * fraction;
-                    }
+        let mut output = blanket_core::raster::alloc_pixels(cells * 4)?;
+        let group = CHUNK_PIXELS.div_ceil(source.sample_count());
+        let project = |(i, dst): (usize, &mut [u8])| {
+            let mut row = vec![0.; bins];
+            for (angle, output) in angles[i * group..].iter().zip(dst.chunks_exact_mut(bins * 4)) {
+                detector.project(&source, image.height() as usize, *angle, &mut row);
+                for (target, &value) in output.as_chunks_mut::<4>().0.iter_mut().zip(&row) {
+                    *target = (value as f32).to_le_bytes();
                 }
             }
-            output.extend(row.iter().flat_map(|&value| (value as f32).to_le_bytes()));
+        };
+        let work = source.sample_count() * angles.len();
+        if should_parallel(work, group * source.sample_count(), MIN_PARALLEL_BYTES) {
+            output.par_chunks_mut(group * bins * 4).enumerate().for_each(project);
+        } else {
+            project((0, &mut output));
         }
         Image::from_float_bytes(bins as u32, angles.len() as u32, output)
     })
