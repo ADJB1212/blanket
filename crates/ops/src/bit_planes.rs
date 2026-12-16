@@ -1,6 +1,11 @@
 //! Bit-plane visualization and explicit payload access in unsigned rasters.
 
+use std::simd::Select;
+use std::simd::cmp::SimdPartialEq;
+
 use blanket_core::buffers::{copy, output};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
+use blanket_core::pixels::{Bytes, load};
 use blanket_core::raster::alloc_pixels;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -56,6 +61,33 @@ impl SampleBit {
         self.stride * 8
     }
 
+    fn plane(&self, source: &[u8], output: &mut [u8]) {
+        match self.stride {
+            1 => self.plane_rows::<1>(source, output),
+            2 => self.plane_rows::<2>(source, output),
+            3 => self.plane_rows::<3>(source, output),
+            4 => self.plane_rows::<4>(source, output),
+            6 => self.plane_rows::<6>(source, output),
+            8 => self.plane_rows::<8>(source, output),
+            _ => unreachable!(),
+        }
+    }
+
+    fn plane_rows<const S: usize>(&self, source: &[u8], output: &mut [u8]) {
+        let mask = Bytes::splat(self.mask);
+        chunks_mut(output, CHUNK_PIXELS, |i, chunk| {
+            let source = &source[i * CHUNK_PIXELS * S..];
+            let (blocks, tail) = chunk.as_chunks_mut::<16>();
+            for (dst, src) in blocks.iter_mut().zip(source.chunks_exact(16 * S)) {
+                let values = load::<S>(src)[self.offset];
+                *dst = (values & mask).simd_ne(Bytes::splat(0)).select(Bytes::splat(255), Bytes::splat(0)).to_array();
+            }
+            for (dst, pixel) in tail.iter_mut().zip(source[blocks.len() * 16 * S..].as_chunks::<S>().0) {
+                *dst = if pixel[self.offset] & self.mask == 0 { 0 } else { 255 };
+            }
+        });
+    }
+
     fn check_capacity(&self, source: &[u8], length: usize) -> PyResult<()> {
         if length > source.len() / self.payload_stride() {
             return Err(PyValueError::new_err("payload exceeds the selected band's capacity"));
@@ -70,11 +102,27 @@ fn ops_bit_plane(py: Python<'_>, image: &Image, channel: usize, bit: u8) -> PyRe
     let source = image.raw_data()?;
     py.detach(|| {
         let mut pixels = alloc_pixels(source.len() / sample.stride)?;
-        for (target, pixel) in pixels.iter_mut().zip(source.chunks_exact(sample.stride)) {
-            *target = if pixel[sample.offset] & sample.mask == 0 { 0 } else { 255 };
-        }
+        sample.plane(source, &mut pixels);
         Image::from_pixels(image.width(), image.height(), PixelMode::L, pixels, None)
     })
+}
+
+#[test]
+fn plane_checks_unaligned_blocks_tails_and_guards() {
+    for stride in [1, 2, 3, 4, 6, 8] {
+        for n in [0, 1, 15, 16, 17, 2 * CHUNK_PIXELS + 3, 16 * CHUNK_PIXELS + 1] {
+            let source: Vec<_> = (0..=n * stride).map(|i| i.wrapping_mul(79) as u8).collect();
+            for offset in 0..stride {
+                let sample = SampleBit { stride, offset, mask: 1 << offset };
+                let mut output = vec![42; n + 2];
+                sample.plane(&source[1..], &mut output[1..=n]);
+                assert_eq!((output[0], output[n + 1]), (42, 42));
+                for (i, &value) in output[1..=n].iter().enumerate() {
+                    assert_eq!(value, if source[1 + i * stride + offset] & sample.mask == 0 { 0 } else { 255 });
+                }
+            }
+        }
+    }
 }
 
 #[pyfunction]
