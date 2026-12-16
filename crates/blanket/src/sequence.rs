@@ -39,8 +39,8 @@ fn is_opaque(py: Python<'_>, image: &Image, has_transparency_key: bool) -> PyRes
     let mode = image.pixel_mode();
     if matches!(mode, PixelMode::La | PixelMode::Rgba) {
         let pixels = image.pixel_data()?;
-        let channels = mode.channels();
-        return Ok(py.detach(|| pixels.chunks_exact(channels).all(|pixel| pixel[channels - 1] == 255)));
+        use blanket_core::pixels::alpha_is_opaque;
+        return Ok(py.detach(|| if mode == PixelMode::La { alpha_is_opaque::<2>(pixels) } else { alpha_is_opaque::<4>(pixels) }));
     }
     Ok(true)
 }
