@@ -267,12 +267,18 @@ fn filter_clahe(py: Python<'_>, image: &Image, tiles: (i32, i32), clip_limit: f6
         let y = Tiles::new(raster.height, rows);
         let maximum = f64::from(raster.maximum);
         let bin_width = (usize::from(raster.maximum) + 1) / HISTOGRAM_BINS;
-        let mut maps = reserved(columns * rows)?;
-        for y_bounds in y.bounds.windows(2) {
-            for x_bounds in x.bounds.windows(2) {
-                maps.push(tile_map(&raster, x_bounds, y_bounds, bin_width, clip_limit));
+        let count = columns * rows;
+        let tile_pixels = raster.width * raster.height / count;
+        let chunk_tiles = CHUNK_PIXELS.div_ceil(tile_pixels);
+        let mut maps = reserved(count)?;
+        maps.resize_with(count, || None);
+        chunks_mut_above(&mut maps, chunk_tiles, 2 * chunk_tiles * size_of::<TileMap>(), |chunk, group| {
+            for (i, map) in group.iter_mut().enumerate() {
+                let index = chunk * chunk_tiles + i;
+                let (column, row) = (index % columns, index / columns);
+                *map = tile_map(&raster, &x.bounds[column..=column + 1], &y.bounds[row..=row + 1], bin_width, clip_limit);
             }
-        }
+        });
         raster.process(CHUNK_PIXELS, |index, color| {
             let value = usize::from(color.into_iter().max().unwrap());
             let bin = value / bin_width;
