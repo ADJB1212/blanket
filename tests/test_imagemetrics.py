@@ -135,7 +135,7 @@ def test_ms_ssim_matches_independent_reference(shape):
 
 @pytest.mark.parametrize("metric", METRICS)
 def test_grayscale_score_matches_replicated_color(metric):
-    a = np.random.default_rng(55).integers(0, 256, (163, 165), dtype=np.uint8)
+    a = np.random.default_rng(55).integers(0, 256, (183, 185), dtype=np.uint8)
     gray = Image.fromarray(a)
     other = Image.fromarray(np.minimum(a.astype(np.uint16) + 18, 255).astype(np.uint8))
     rgb, other_rgb = gray.convert("RGB"), other.convert("RGB")

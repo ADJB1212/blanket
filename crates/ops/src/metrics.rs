@@ -4,10 +4,11 @@ use std::simd::Simd;
 use std::simd::num::SimdFloat;
 
 use blanket_core::buffers::reserved;
-use blanket_core::parallel::with_rayon_worker_limit;
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel, with_rayon_worker_limit};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use ssimulacra2::{ColorPrimaries, Rgb, TransferCharacteristic, compute_frame_ssimulacra2};
 
 const WINDOW: usize = 11;
@@ -323,13 +324,19 @@ fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algo
     let mut scores = [1.0; 3];
     let levels = if algorithm == "ssim" { 1 } else { WEIGHTS.len() };
     for (level, &weight) in WEIGHTS.iter().enumerate().take(levels) {
-        for (channel, score) in scores[..=last_channel].iter_mut().enumerate() {
+        let update = |(channel, score): (usize, &mut f64)| {
             let (ssim, cs) = statistics(&a[channel.min(a_last)], &b[channel.min(b_last)], width, &weights);
             if levels == 1 {
                 *score = ssim;
             } else {
                 *score *= (if level + 1 == levels { ssim } else { cs }).max(0.0).powf(weight);
             }
+        };
+        let bands = &mut scores[..=last_channel];
+        if bands.len() > 1 && should_parallel(a[0].len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<f64>()) {
+            bands.par_iter_mut().enumerate().for_each(update);
+        } else {
+            bands.iter_mut().enumerate().for_each(update);
         }
         if level + 1 < levels {
             for plane in a[..=a_last].iter_mut().chain(&mut b[..=b_last]) {
