@@ -309,6 +309,14 @@ def test_hough_edge_counts_and_vote_limit(count: int) -> None:
         assert ImageFilter.hough_circles(mask, [1, 2], min_votes=count + 1) == []
 
 
+def test_hough_lines_parallel_angle_groups_match_single_angles() -> None:
+    mask = Image.new("L", (151, 139), 255)
+    angles = list(range(0, 175, 7))
+    separate = [line for angle in angles for line in ImageFilter.hough_lines(mask, angles=[angle])]
+    expected = sorted(separate, key=lambda line: -line.votes)[:10]
+    assert ImageFilter.hough_lines(mask, angles=angles[::-1]) == expected
+
+
 def test_hough_circles_preserve_radius_order_and_support() -> None:
     mask = Image.new("L", (97, 79), 255)
     radii = [8, 2, 4, 6, 4]

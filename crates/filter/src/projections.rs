@@ -207,6 +207,26 @@ fn peaks_preserve_indices_at_unaligned_block_boundaries() {
     }
 }
 
+fn line_votes(detector: &Detector, votes: &mut [u32], directions: &[(f64, f64)], indices: impl Iterator<Item = usize>) {
+    let bins = detector.bins();
+    let (blocks, tail) = directions.as_chunks::<4>();
+    let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
+    for index in indices {
+        let x = Simd::splat((index % detector.width) as f64 - detector.cx);
+        let y = Simd::splat((index / detector.width) as f64 - detector.cy);
+        for (block, &(sin, cos)) in blocks.iter().enumerate() {
+            let positions = (x * cos + y * sin + Simd::splat(detector.radius as f64)).simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
+            for (lane, bin) in positions.round().cast::<usize>().to_array().into_iter().enumerate() {
+                votes[(block * 4 + lane) * bins + bin] += 1;
+            }
+        }
+        for (i, &direction) in tail.iter().enumerate() {
+            let bin = detector.position(index, direction).round() as usize;
+            votes[(blocks.len() * 4 + i) * bins + bin] += 1;
+        }
+    }
+}
+
 type Line = (f64, f64, u32, f64);
 
 #[pyfunction]
@@ -230,21 +250,19 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
         }
         let mut votes = vec![0u32; cells];
         let directions: Vec<_> = angles.iter().map(|angle| angle.to_radians().sin_cos()).collect();
-        let (blocks, tail) = directions.as_chunks::<4>();
-        let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
-        for index in edges(&mask) {
-            let x = Simd::splat((index % detector.width) as f64 - detector.cx);
-            let y = Simd::splat((index / detector.width) as f64 - detector.cy);
-            for (block, &(sin, cos)) in blocks.iter().enumerate() {
-                let positions = (x * cos + y * sin + Simd::splat(detector.radius as f64)).simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
-                for (lane, bin) in positions.round().cast::<usize>().to_array().into_iter().enumerate() {
-                    votes[(block * 4 + lane) * bins + bin] += 1;
-                }
-            }
-            for (i, &direction) in tail.iter().enumerate() {
-                let bin = detector.position(index, direction).round() as usize;
-                votes[(blocks.len() * 4 + i) * bins + bin] += 1;
-            }
+        const ANGLES_PER_GROUP: usize = 12;
+        let work = edge_count * angles.len();
+        // Limit the shared index list to 8 MiB even for dense masks.
+        if edge_count <= (1 << 20) && should_parallel(work, edge_count * ANGLES_PER_GROUP, MIN_PARALLEL_BYTES) {
+            let mut indices = blanket_core::buffers::reserved(edge_count)?;
+            indices.extend(edges(&mask));
+            votes.par_chunks_mut(ANGLES_PER_GROUP * bins).enumerate().for_each(|(i, group)| {
+                let start = i * ANGLES_PER_GROUP;
+                let directions = &directions[start..start + group.len() / bins];
+                line_votes(&detector, group, directions, indices.iter().copied());
+            });
+        } else {
+            line_votes(&detector, &mut votes, &directions, edges(&mask));
         }
         let mut peaks = Vec::new();
         collect_peaks(&votes, 0, min_votes, &mut peaks);
