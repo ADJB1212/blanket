@@ -96,6 +96,16 @@ def test_distance_field_matches_brute_force(size: tuple[int, int]) -> None:
         assert field.getpixel((x, y)) == pytest.approx(distance if foreground else -distance)
 
 
+@pytest.mark.parametrize("value", [0, 255])
+def test_distance_field_with_one_opposite_pixel(value: int) -> None:
+    width, height = 517, 149
+    image = Image.new("L", (width, height), value)
+    image.putpixel((3, 67), 255 - value)
+    sign = 1 if value else -1
+    expected = [sign * (hypot(x - 3, y - 67) - 0.5) for y in range(height) for x in range(width)]
+    assert ImageFilter.distance_field(image).tobytes() == pack(f"<{width * height}f", *expected)
+
+
 @pytest.mark.parametrize("value,sign", [(0, -1), (255, 1)])
 def test_uniform_distance_field_uses_diagonal_and_explicit_cap(value: int, sign: int) -> None:
     image = Image.new("L", (300, 400), value)

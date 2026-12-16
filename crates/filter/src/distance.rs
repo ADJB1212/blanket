@@ -28,24 +28,12 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
             output.as_chunks_mut::<4>().0.fill(value.to_le_bytes());
             return Image::from_float_bytes(image.width(), image.height(), output);
         }
-        let mut grid = reserved(inside.len())?;
-        grid.resize(inside.len(), 0.0);
-        let mut envelope = Envelope::new(width.max(height))?;
-        for seed in [false, true] {
-            for (&inside, distance) in inside.iter().zip(&mut grid) {
-                *distance = if inside == seed { 0.0 } else { f64::INFINITY };
-            }
-            for row in grid.chunks_exact_mut(width) {
-                envelope.transform(row, 1);
-            }
-            for x in 0..width {
-                envelope.transform(&mut grid[x..], width);
-            }
-            for ((&inside, &distance), dst) in inside.iter().zip(&grid).zip(output.as_chunks_mut::<4>().0) {
-                if inside != seed {
-                    let magnitude = ((distance.sqrt() - 0.5) as f32).min(limit);
-                    *dst = if inside { magnitude } else { -magnitude }.to_le_bytes();
-                }
+        let rows = output.as_chunks_mut::<4>().0;
+        vertical_distances(&inside, width, rows);
+        let mut envelope = Envelope::new(width)?;
+        for (mask, row) in inside.chunks_exact(width).zip(rows.chunks_exact_mut(width)) {
+            for seed in [false, true] {
+                envelope.transform(mask, row, seed, limit);
             }
         }
         Image::from_float_bytes(image.width(), image.height(), output)
@@ -82,6 +70,21 @@ fn classify(image: &Image, threshold: f64) -> PyResult<Vec<bool>> {
     Ok(inside)
 }
 
+// Store the nearest opposite-class vertical distance in the output until
+// the horizontal pass replaces it with a signed float. MAX means no seed.
+fn vertical_distances(inside: &[bool], width: usize, distances: &mut [[u8; 4]]) {
+    distances[..width].fill(u32::MAX.to_ne_bytes());
+    for i in width..inside.len() {
+        let above = u32::from_ne_bytes(distances[i - width]);
+        distances[i] = if inside[i] == inside[i - width] { above.saturating_add(1) } else { 1 }.to_ne_bytes();
+    }
+    for i in (0..inside.len() - width).rev() {
+        let above = u32::from_ne_bytes(distances[i]);
+        let below = u32::from_ne_bytes(distances[i + width]);
+        distances[i] = if inside[i] == inside[i + width] { above.min(below.saturating_add(1)) } else { 1 }.to_ne_bytes();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Site {
     position: f64,
@@ -98,13 +101,17 @@ impl Envelope {
         Ok(Self { sites: reserved(length)? })
     }
 
-    fn transform(&mut self, line: &mut [f64], stride: usize) {
+    fn transform(&mut self, mask: &[bool], row: &mut [[u8; 4]], seed: bool, limit: f32) {
         self.sites.clear();
         // Lower envelope of the squared-distance parabolas along this line.
-        for (index, &distance) in line.iter().step_by(stride).enumerate() {
-            if distance == f64::INFINITY {
+        for (index, (&inside, &bytes)) in mask.iter().zip(row.iter()).enumerate() {
+            // Only the opposite class needs its stored distance. Seed bytes
+            // may already contain the other pass's final result.
+            let dy = if inside == seed { 0 } else { u32::from_ne_bytes(bytes) };
+            if dy == u32::MAX {
                 continue;
             }
+            let distance = f64::from(dy).powi(2);
             let position = index as f64;
             let mut start = f64::NEG_INFINITY;
             while let Some(last) = self.sites.last() {
@@ -121,12 +128,17 @@ impl Envelope {
         let Some(first) = self.sites.first() else { return };
         let mut active = first;
         let mut later = self.sites[1..].iter().peekable();
-        for (index, distance) in line.iter_mut().step_by(stride).enumerate() {
+        for (index, (&inside, dst)) in mask.iter().zip(row).enumerate() {
+            if inside == seed {
+                continue;
+            }
             let x = index as f64;
             while later.peek().is_some_and(|site| site.start < x) {
                 active = later.next().unwrap();
             }
-            *distance = (x - active.position).powi(2) + active.distance;
+            let squared = (x - active.position).powi(2) + active.distance;
+            let magnitude = ((squared.sqrt() - 0.5) as f32).min(limit);
+            *dst = if inside { magnitude } else { -magnitude }.to_le_bytes();
         }
     }
 }
