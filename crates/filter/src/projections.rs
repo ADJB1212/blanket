@@ -109,10 +109,10 @@ impl Detector {
 #[pyfunction]
 fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Image> {
     let detector = Detector::new(image)?;
-    if angles.is_empty() || angles.iter().any(|angle| !angle.is_finite()) {
-        return Err(invalid("angles must be a nonempty sequence of finite degrees"));
-    }
     py.detach(|| {
+        if angles.is_empty() || angles.iter().any(|angle| !angle.is_finite()) {
+            return Err(invalid("angles must be a nonempty sequence of finite degrees"));
+        }
         let source = SampleReader::scalar(image)?;
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
@@ -233,13 +233,13 @@ type Line = (f64, f64, u32, f64);
 fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, min_votes: u32, max_results: usize) -> PyResult<Vec<Line>> {
     check_detection(min_votes, max_results)?;
     let detector = Detector::new(image)?;
-    let mut angles = angles.unwrap_or_else(|| (0..180).map(f64::from).collect());
-    if angles.is_empty() || angles.iter().any(|angle| !(0.0..180.0).contains(angle)) {
-        return Err(invalid("line angles must be in [0, 180) degrees"));
-    }
-    angles.sort_by(f64::total_cmp);
-    angles.dedup();
     py.detach(|| {
+        let mut angles = angles.unwrap_or_else(|| (0..180).map(f64::from).collect());
+        if angles.is_empty() || angles.iter().any(|angle| !(0.0..180.0).contains(angle)) {
+            return Err(invalid("line angles must be in [0, 180) degrees"));
+        }
+        angles.sort_unstable_by(f64::total_cmp);
+        angles.dedup();
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
         let mask = edge_mask(image)?;
@@ -376,17 +376,17 @@ type Circle = (u32, u32, u32, u32, f64);
 #[pyfunction]
 fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_votes: u32, max_results: usize) -> PyResult<Vec<Circle>> {
     check_detection(min_votes, max_results)?;
-    if radii.is_empty() || radii.iter().any(|r| !(1..=8192).contains(r)) {
-        return Err(invalid("circle radii must be between 1 and 8192"));
-    }
-    radii.sort_unstable();
-    radii.dedup();
-    let (width, height) = image.size();
-    let area = (width as usize).saturating_mul(height as usize);
-    if area == 0 {
-        return Err(invalid("projection requires a nonempty image"));
-    }
     py.detach(|| {
+        if radii.is_empty() || radii.iter().any(|r| !(1..=8192).contains(r)) {
+            return Err(invalid("circle radii must be between 1 and 8192"));
+        }
+        radii.sort_unstable();
+        radii.dedup();
+        let (width, height) = image.size();
+        let area = (width as usize).saturating_mul(height as usize);
+        if area == 0 {
+            return Err(invalid("projection requires a nonempty image"));
+        }
         let cells = area.saturating_mul(radii.len());
         check_work(area, radii.len(), cells)?;
         let mask = edge_mask(image)?;
