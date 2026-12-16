@@ -79,6 +79,13 @@ def to_tensor(images: Iterable[Image.Image | None]) -> pa.FixedShapeTensorArray:
     return _tensor(_rows(images))
 
 
+def _packed_pixels(image: Image.Image) -> memoryview | bytes:
+    # Mapped images can have padding or inverted rows. Respect subclass encoders.
+    if type(image) is Image.Image and image.mode not in ("1", "LAB"):
+        return image.buffer_view()
+    return image.tobytes()
+
+
 def _tensor(images: list[Image.Image | None]) -> pa.FixedShapeTensorArray:
     import pyarrow as pa
 
@@ -91,14 +98,14 @@ def _tensor(images: list[Image.Image | None]) -> pa.FixedShapeTensorArray:
     sample = _sample_type(first.mode, first.bit_depth)
     count = first.width * first.height * len(first.getbands())
     row_bytes = count * sample.byte_width
-    data = bytearray(row_bytes * len(images))
+    data = memoryview(bytearray(row_bytes * len(images)))
     for index, image in enumerate(images):
         if image is None:
             continue
         if (image.mode, image.size, image.bit_depth) != (first.mode, first.size, first.bit_depth):
             raise ValueError("tensor images must share mode, size and bit depth")
         start = index * row_bytes
-        data[start : start + row_bytes] = image.tobytes()
+        data[start : start + row_bytes] = _packed_pixels(image)
     values = pa.Array.from_buffers(sample, count * len(images), [None, pa.py_buffer(data)])
     mask = pa.array([image is None for image in images], pa.bool_())
     storage = pa.FixedSizeListArray.from_arrays(values, count, mask=mask)
