@@ -23,6 +23,11 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
         let inside = classify(image, threshold)?;
         let limit = max_distance.unwrap_or_else(|| (f64::from(image.width()).hypot(f64::from(image.height()))) as f32);
         let mut output = buffer(image.size(), 4)?;
+        if inside.iter().all(|&value| value == inside[0]) {
+            let value = if inside[0] { limit } else { -limit };
+            output.as_chunks_mut::<4>().0.fill(value.to_le_bytes());
+            return Image::from_float_bytes(image.width(), image.height(), output);
+        }
         let mut grid = reserved(inside.len())?;
         grid.resize(inside.len(), 0.0);
         let mut envelope = Envelope::new(width.max(height))?;
