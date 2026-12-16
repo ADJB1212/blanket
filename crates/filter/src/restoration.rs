@@ -1,5 +1,5 @@
 use blanket_core::buffers::{self, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above};
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -103,12 +103,12 @@ impl<'a> Raster<'a> {
         }
     }
 
-    fn process(&self, filter: impl Fn(usize, [u16; 3]) -> [f64; 3] + Sync) -> PyResult<Image> {
+    fn process(&self, chunk_pixels: usize, filter: impl Fn(usize, [u16; 3]) -> [f64; 3] + Sync) -> PyResult<Image> {
         let mut output = buffers::copy(self.source)?;
-        let chunk_size = CHUNK_PIXELS * self.pixel_bytes;
-        chunks_mut(&mut output, chunk_size, |chunk, pixels| {
+        let chunk_size = chunk_pixels * self.pixel_bytes;
+        chunks_mut_above(&mut output, chunk_size, chunk_size * 2, |chunk, pixels| {
             for (offset, pixel) in pixels.chunks_exact_mut(self.pixel_bytes).enumerate() {
-                let index = chunk * CHUNK_PIXELS + offset;
+                let index = chunk * chunk_pixels + offset;
                 self.write_color(pixel, filter(index, self.color(index)));
             }
         });
@@ -151,9 +151,11 @@ fn filter_bilateral(py: Python<'_>, image: &Image, radius: i32, range_sigma: f64
             }
         }
         let range_scale = range_sigma * f64::from(raster.maximum);
+        // Balance work by neighborhood visits, including on small single-band images.
+        let chunk_pixels = CHUNK_PIXELS.div_ceil(taps.len()).max(256);
         if raster.color_channels == 1 && raster.sample_bytes == 1 && (raster.width * raster.height).saturating_mul(taps.len()) >= 256 {
             let weights: [f64; 256] = std::array::from_fn(|delta| gaussian((delta * delta) as f64, range_scale));
-            return raster.process(|index, center| {
+            return raster.process(chunk_pixels, |index, center| {
                 let (x, y) = ((index % raster.width) as i64, (index / raster.width) as i64);
                 let mut sum = 0.0;
                 let mut weight_sum = 0.0;
@@ -168,7 +170,7 @@ fn filter_bilateral(py: Python<'_>, image: &Image, radius: i32, range_sigma: f64
                 [sum / weight_sum, 0.0, 0.0]
             });
         }
-        raster.process(|index, center| {
+        raster.process(chunk_pixels, |index, center| {
             let (x, y) = ((index % raster.width) as i64, (index / raster.width) as i64);
             let center = center.map(f64::from);
             let mut sum = [0.0; 3];
@@ -271,7 +273,7 @@ fn filter_clahe(py: Python<'_>, image: &Image, tiles: (i32, i32), clip_limit: f6
                 maps.push(tile_map(&raster, x_bounds, y_bounds, bin_width, clip_limit));
             }
         }
-        raster.process(|index, color| {
+        raster.process(CHUNK_PIXELS, |index, color| {
             let value = usize::from(color.into_iter().max().unwrap());
             let bin = value / bin_width;
             let fraction = (value % bin_width + 1) as f64 / bin_width as f64;

@@ -44,8 +44,8 @@ def test_bilateral_matches_direct_gaussian_weights(size, border):
 
 @pytest.mark.parametrize("border", ["clamp", "reflect", "wrap"])
 def test_bilateral_byte_luma_matches_one_active_color_channel(border):
-    values = bytes(range(256)) + b"\xff" * 33
-    luma = Image.frombytes("L", (17, 17), values)
+    values = bytes(range(256)) * 4 + b"\xff" * 65
+    luma = Image.frombytes("L", (33, 33), values)
     alpha = Image.frombytes("L", luma.size, values[::-1])
     blank = Image.new("L", luma.size)
     rgb = Image.merge("RGB", (luma, blank, blank))
