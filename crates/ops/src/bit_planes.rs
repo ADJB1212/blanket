@@ -4,7 +4,7 @@ use std::simd::Select;
 use std::simd::cmp::SimdPartialEq;
 
 use blanket_core::buffers::{copy, output};
-use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut, chunks_mut_above};
 use blanket_core::pixels::{Bytes, load};
 use blanket_core::raster::alloc_pixels;
 use blanket_core::{Image, PixelMode};
@@ -130,14 +130,23 @@ fn ops_extract_lsb<'py>(py: Python<'py>, image: &Image, channel: usize, length: 
     let sample = SampleBit::new(image, channel, 0)?;
     let source = image.raw_data()?;
     sample.check_capacity(source, length)?;
-    let payload = py.detach(|| {
-        let mut payload = alloc_pixels(length)?;
-        for (target, group) in payload.iter_mut().zip(source.chunks_exact(sample.payload_stride())) {
-            *target = group.chunks_exact(sample.stride).fold(0, |value, pixel| (value << 1) | (pixel[sample.offset] & 1));
-        }
-        Ok::<_, PyErr>(payload)
-    })?;
-    Ok(PyBytes::new(py, &payload))
+    PyBytes::new_with(py, length, |payload| {
+        py.detach(|| {
+            const CHUNK: usize = CHUNK_PIXELS / 8;
+            let stride = sample.payload_stride();
+            chunks_mut_above(payload, CHUNK, MIN_PARALLEL_BYTES / 8, |i, chunk| {
+                let src = &source[i * CHUNK * stride..];
+                for (target, group) in chunk.iter_mut().zip(src.chunks_exact(stride)) {
+                    let mut value = 0;
+                    for bit in 0..8 {
+                        value = (value << 1) | (group[bit * sample.stride + sample.offset] & 1);
+                    }
+                    *target = value;
+                }
+            });
+        });
+        Ok(())
+    })
 }
 
 #[pyfunction]
