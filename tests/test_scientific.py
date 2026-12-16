@@ -299,6 +299,16 @@ def test_radon_geometry_and_hough_visible_support() -> None:
         ImageFilter.hough_circles(Image.new("L", (4096, 1025)), [1])
 
 
+@pytest.mark.parametrize("count", [63, 64, 65, 129])
+def test_hough_edge_counts_and_vote_limit(count: int) -> None:
+    for depth in (8, 16):
+        sample = b"\x01" if depth == 8 else b"\x00\x01"
+        mask = Image.frombytes("L", (1, count), sample * count, bit_depth=depth)
+        assert ImageFilter.hough_lines(mask, angles=[0], min_votes=count) == [ImageFilter.HoughLine(0, 0, count, 1)]
+        assert ImageFilter.hough_lines(mask, angles=[0], min_votes=count + 1) == []
+        assert ImageFilter.hough_circles(mask, [1, 2], min_votes=count + 1) == []
+
+
 def test_hough_peak_order_with_tied_votes() -> None:
     mask = Image.new("L", (17, 13), 255)
     assert ImageFilter.hough_lines(mask, angles=[135, 90, 45, 0], min_votes=1, max_results=4) == [ImageFilter.HoughLine(-1, 45, 26, 1), ImageFilter.HoughLine(-1, 135, 26, 1), ImageFilter.HoughLine(-4, 45, 19, 1), ImageFilter.HoughLine(4, 45, 19, 1)]

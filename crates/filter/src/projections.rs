@@ -145,6 +145,15 @@ fn edge_mask(image: &Image) -> PyResult<SampleReader<'_>> {
     SampleReader::scalar(image)
 }
 
+fn edge_count(mask: &SampleReader<'_>) -> usize {
+    if mask.bytes().len() != mask.sample_count() {
+        return edges(mask).count();
+    }
+    let (blocks, tail) = mask.bytes().as_chunks::<64>();
+    let count = blocks.iter().map(|&block| Simd::from_array(block).simd_ne(Simd::splat(0)).to_bitmask().count_ones() as usize).sum::<usize>();
+    count + tail.iter().filter(|&&value| value != 0).count()
+}
+
 fn edges<'source>(source: &'source SampleReader<'_>) -> impl Iterator<Item = usize> + 'source {
     let count = source.sample_count();
     let end = count / 16 * 16;
@@ -187,8 +196,11 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
         let mask = edge_mask(image)?;
-        let edge_count = edges(&mask).count();
+        let edge_count = edge_count(&mask);
         check_work(edge_count, angles.len(), cells)?;
+        if edge_count < min_votes as usize {
+            return Ok(Vec::new());
+        }
         let mut votes = vec![0u32; cells];
         let directions: Vec<_> = angles.iter().map(|angle| angle.to_radians().sin_cos()).collect();
         let (blocks, tail) = directions.as_chunks::<4>();
@@ -290,12 +302,12 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         let cells = area.saturating_mul(radii.len());
         check_work(area, radii.len(), cells)?;
         let mask = edge_mask(image)?;
-        let edge_count = edges(&mask).count();
-        if edge_count == 0 {
-            return Ok(Vec::new());
-        }
+        let edge_count = edge_count(&mask);
         let steps = radii.iter().map(|&r| r as usize * 8).sum::<usize>();
         check_work(edge_count, steps, cells)?;
+        if edge_count < min_votes as usize {
+            return Ok(Vec::new());
+        }
         let mut votes = vec![0u32; area];
         let mut peaks = Vec::new();
         let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
