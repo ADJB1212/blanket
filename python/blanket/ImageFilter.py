@@ -343,7 +343,7 @@ def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, 
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    image.load()
+    image._ensure_loaded()
     result = Image.Image(filter_bilateral(image._native, radius, range_sigma, spatial_sigma, border))
     result.info.update(image._metadata_info())
     return result
@@ -382,7 +382,7 @@ def clahe(image: Image.Image, *, tiles: tuple[int, int] = (8, 8), clip_limit: fl
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    image.load()
+    image._ensure_loaded()
     result = Image.Image(filter_clahe(image._native, tiles, clip_limit))
     result.info.update(image._metadata_info())
     return result
@@ -392,7 +392,7 @@ def _restore_image(image: Image.Image, name: str = "image", *, load: bool = Fals
     if not isinstance(image, Image.Image):
         raise TypeError(f"{name} must be a Blanket Image")
     if load:
-        image.load()
+        image._ensure_loaded()
     return image._native
 
 
@@ -953,7 +953,7 @@ def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: f
     """
     if not isinstance(mask, Image.Image):
         raise TypeError("mask must be a Blanket Image")
-    mask.load()
+    mask._ensure_loaded()
     result = Image.Image(filter_distance_field(mask._native, threshold, max_distance))
     result.info.update(mask._metadata_info())
     return result
@@ -963,7 +963,7 @@ def _gradients(image: Image.Image, operator: str) -> tuple[Image.Image, Image.Im
     """Wrap native derivatives and retain source metadata."""
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    image.load()
+    image._ensure_loaded()
     gx, gy = filter_gradients(image._native, operator)
     results = Image.Image(gx), Image.Image(gy)
     for result in results:
@@ -1073,7 +1073,7 @@ def canny(image: Image.Image, low_threshold: float = 0.1, high_threshold: float 
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    image.load()
+    image._ensure_loaded()
     result = Image.Image(filter_canny(image._native, low_threshold, high_threshold, sigma))
     result.info.update(image._metadata_info())
     return result
