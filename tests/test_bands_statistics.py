@@ -79,6 +79,23 @@ def test_nband_parallel_statistics_preserve_order_and_rounding() -> None:
         assert stack.select([3, 1, 1, 0]).statistics(selection) == (expected[3], expected[1], expected[1], expected[0])
 
 
+def test_statistics_scan_repeated_snapshots_once(monkeypatch) -> None:
+    from blanket import _bands
+
+    stack = Image.stack(Image.new("L", (3, 2), value) for value in (17, 35))
+    compute = _bands.stat_bands
+    calls = []
+
+    def tracked(planes, mask):
+        calls.append(len(planes))
+        return compute(planes, mask)
+
+    monkeypatch.setattr(_bands, "stat_bands", tracked)
+    selection = stack.select([1, 0, 1, 0]).reorder([0, 2, 1, 3])
+    assert [band.mean for band in selection.statistics()] == [35, 35, 17, 17]
+    assert calls == [2]
+
+
 def test_nband_rejects_invalid_planes_indices_and_masks() -> None:
     plane = Image.new("L", (2, 1))
     for invalid in (Image.new("RGB", plane.size), Image.new("P", plane.size), Image.new("L", (1, 2))):

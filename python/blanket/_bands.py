@@ -242,7 +242,13 @@ class NBandImage:
             native_mask = mask._native
         if len(self._planes) == 1:
             return (BandStatistics(*stat_band(self._planes[0]._native, native_mask)),)
-        results = stat_bands([plane._native for plane in self._planes], native_mask)
+        planes = [plane._native for plane in self._planes]
+        # select() may repeat the same native snapshot many times.
+        unique = list(dict.fromkeys(planes))
+        results = stat_bands(unique, native_mask)
+        if len(unique) != len(planes):
+            by_plane = dict(zip(unique, results, strict=True))
+            return tuple(BandStatistics(*by_plane[plane]) for plane in planes)
         return tuple(BandStatistics(*result) for result in results)
 
     def _band_index(self, channel: SupportsIndex) -> int:
