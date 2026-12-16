@@ -300,6 +300,32 @@ fn circle_perimeter_has_unique_symmetric_offsets() {
     }
 }
 
+fn circle_votes(votes: &mut [u32], (width, height): (u32, u32), radius: i32, points: impl Iterator<Item = (i32, i32)>) {
+    let offsets: Vec<_> = perimeter(radius).collect();
+    let (blocks, tail) = offsets.as_chunks::<8>();
+    let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
+    votes.fill(0);
+    for (x, y) in points {
+        for &(dx, dy) in &blocks {
+            let cx = (Simd::splat(x) - dx).cast::<u32>();
+            let cy = (Simd::splat(y) - dy).cast::<u32>();
+            let mut valid = (cx.simd_lt(Simd::splat(width)) & cy.simd_lt(Simd::splat(height))).to_bitmask();
+            let centers = (cy * Simd::splat(width) + cx).to_array();
+            while valid != 0 {
+                let lane = valid.trailing_zeros() as usize;
+                valid &= valid - 1;
+                votes[centers[lane] as usize] += 1;
+            }
+        }
+        for &(dx, dy) in tail {
+            let (cx, cy) = (x - dx, y - dy);
+            if (cx as u32) < width && (cy as u32) < height {
+                votes[cy as usize * width as usize + cx as usize] += 1;
+            }
+        }
+    }
+}
+
 type Circle = (u32, u32, u32, u32, f64);
 
 #[pyfunction]
@@ -325,33 +351,22 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         if edge_count < min_votes as usize {
             return Ok(Vec::new());
         }
+        let coordinates = |index: usize| ((index % width as usize) as i32, (index / width as usize) as i32);
+        let points = if radii.len() > 1 {
+            let mut points = blanket_core::buffers::reserved(edge_count)?;
+            points.extend(edges(&mask).map(coordinates));
+            Some(points)
+        } else {
+            None
+        };
         let mut votes = vec![0u32; area];
         let mut peaks = Vec::new();
         let inside = |x: i32, y: i32| 0 <= x && x < width as i32 && 0 <= y && y < height as i32;
         for (r, &radius) in radii.iter().enumerate() {
-            let offsets: Vec<_> = perimeter(radius).collect();
-            let (blocks, tail) = offsets.as_chunks::<8>();
-            let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
-            votes.fill(0);
-            for index in edges(&mask) {
-                let (x, y) = ((index % width as usize) as i32, (index / width as usize) as i32);
-                for &(dx, dy) in &blocks {
-                    let cx = (Simd::splat(x) - dx).cast::<u32>();
-                    let cy = (Simd::splat(y) - dy).cast::<u32>();
-                    let mut valid = (cx.simd_lt(Simd::splat(width)) & cy.simd_lt(Simd::splat(height))).to_bitmask();
-                    let centers = (cy * Simd::splat(width) + cx).to_array();
-                    while valid != 0 {
-                        let lane = valid.trailing_zeros() as usize;
-                        valid &= valid - 1;
-                        votes[centers[lane] as usize] += 1;
-                    }
-                }
-                for &(dx, dy) in tail {
-                    let (cx, cy) = (x - dx, y - dy);
-                    if inside(cx, cy) {
-                        votes[cy as usize * width as usize + cx as usize] += 1;
-                    }
-                }
+            if let Some(points) = &points {
+                circle_votes(&mut votes, (width, height), radius, points.iter().copied());
+            } else {
+                circle_votes(&mut votes, (width, height), radius, edges(&mask).map(coordinates));
             }
             peaks.extend(votes.iter().enumerate().filter_map(|(i, &vote)| (vote >= min_votes).then_some((vote, Reverse((r * area + i) as u32)))));
         }
