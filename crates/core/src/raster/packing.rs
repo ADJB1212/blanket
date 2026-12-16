@@ -79,12 +79,21 @@ pub fn pack_bilevel_into(pixels: &[u8], width: usize, packed: &mut [u8]) {
 }
 
 pub fn lab_raw_bytes(source: &[u8]) -> Vec<u8> {
-    let mut output = source.to_vec();
-    lab_raw_bytes_mut(&mut output);
+    let mut output = vec![0; source.len()];
+    lab_raw_bytes_into(source, &mut output);
     output
 }
 
+pub fn lab_raw_bytes_into(source: &[u8], output: &mut [u8]) {
+    assert_eq!(source.len(), output.len());
+    lab_transform(Some(source), output);
+}
+
 pub fn lab_raw_bytes_mut(pixels: &mut [u8]) {
+    lab_transform(None, pixels);
+}
+
+fn lab_transform(source: Option<&[u8]>, pixels: &mut [u8]) {
     const MASK: [u8; 48] = {
         let mut mask = [128; 48];
         let mut i = 0;
@@ -94,11 +103,16 @@ pub fn lab_raw_bytes_mut(pixels: &mut [u8]) {
         }
         mask
     };
-    let (blocks, tail) = pixels.as_chunks_mut::<48>();
-    for block in blocks {
-        *block = std::array::from_fn(|i| block[i] ^ MASK[i]);
-    }
-    for (value, mask) in tail.iter_mut().zip(MASK) {
-        *value ^= mask;
-    }
+    const CHUNK: usize = 48 * 4096;
+    crate::parallel::chunks_mut_above(pixels, CHUNK, 4 << 20, |index, dst| {
+        let input = source.map(|bytes| bytes[index * CHUNK..][..dst.len()].as_chunks::<48>());
+        let (blocks, tail) = dst.as_chunks_mut::<48>();
+        for (n, block) in blocks.iter_mut().enumerate() {
+            let values = input.map_or(&*block, |(src, _)| &src[n]);
+            *block = std::array::from_fn(|i| values[i] ^ MASK[i]);
+        }
+        for (i, value) in tail.iter_mut().enumerate() {
+            *value = input.map_or(*value, |(_, src)| src[i]) ^ MASK[i];
+        }
+    });
 }

@@ -1,4 +1,4 @@
-use blanket_core::raster::{alloc_pixels, integer_value, lab_raw_bytes, lab_raw_bytes_mut, pack_bilevel, pack_bilevel_into, unpack_bilevel};
+use blanket_core::raster::{alloc_pixels, integer_value, lab_raw_bytes_into, lab_raw_bytes_mut, pack_bilevel, pack_bilevel_into, unpack_bilevel};
 use blanket_core::{Image, PixelMode};
 use pyo3::buffer::{PyBuffer, PyUntypedBuffer};
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
@@ -24,10 +24,7 @@ pub(crate) fn tobytes(py: Python<'_>, source_image: &Image, rawmode: Option<&str
         }
         if source_image.pixel_mode() == PixelMode::Lab {
             return PyBytes::new_with(py, pixels.len(), |output| {
-                py.detach(|| {
-                    output.copy_from_slice(pixels);
-                    lab_raw_bytes_mut(output);
-                });
+                py.detach(|| lab_raw_bytes_into(pixels, output));
                 Ok(())
             })
             .map(Bound::unbind);
@@ -35,10 +32,7 @@ pub(crate) fn tobytes(py: Python<'_>, source_image: &Image, rawmode: Option<&str
         return Ok(PyBytes::new(py, pixels).unbind());
     }
     let packed;
-    let source = if source_image.pixel_mode() == PixelMode::Lab {
-        packed = py.detach(|| lab_raw_bytes(pixels));
-        packed.as_slice()
-    } else if source_image.pixel_mode() == PixelMode::One {
+    let source = if source_image.pixel_mode() == PixelMode::One {
         packed = py.detach(|| pack_bilevel(pixels, source_image.width() as usize, source_image.height() as usize));
         packed.as_slice()
     } else {

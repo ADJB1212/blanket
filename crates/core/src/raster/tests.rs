@@ -265,9 +265,10 @@ use super::*;
 
 #[test]
 fn lab_conversion_bounds_capacity_and_reuses_owned_storage() {
-    for count in [0, 1, 15, 16, 17, 1048577] {
+    for count in [0, 1, 15, 16, 17, 1048577, 1500001] {
         let source: Vec<u8> = (0..count * 3).map(|i| (i * 71) as u8).collect();
         let output = lab_raw_bytes(&source);
+        assert!(output.iter().enumerate().all(|(i, &v)| v == source[i] ^ if i % 3 == 0 { 0 } else { 128 }));
         assert_eq!(output.len(), source.len());
         assert!(output.capacity() <= source.len() + 47);
         let mut owned = output;

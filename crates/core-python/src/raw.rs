@@ -350,10 +350,20 @@ pub(crate) fn encode<'py>(
     py: Python<'py>, data: &[u8], mode: PixelMode, size: (u32, u32), depth: u8, rawmode: Option<&str>, stride: usize, orientation: i8,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let layout = Layout::new(mode, size.0 as usize, depth, rawmode, stride, orientation, true)?;
-    if layout.is_identity(orientation) {
+    if layout.is_identity(orientation) && mode != PixelMode::Lab {
         return Ok(PyBytes::new(py, data));
     }
-    let rows = Rows::new(layout, mode, size, orientation, true, data.len())?;
+    let mut rows = Rows::new(layout, mode, size, orientation, true, data.len())?;
+    let converted;
+    let data = if mode != PixelMode::Lab {
+        data
+    } else if matches!(rows.operation, RowOperation::Copy) {
+        rows.operation = RowOperation::Convert(blanket_core::raster::lab_raw_bytes_into);
+        data
+    } else {
+        converted = py.detach(|| blanket_core::raster::lab_raw_bytes(data));
+        &converted
+    };
     PyBytes::new_with(py, rows.length, |output| {
         py.detach(|| rows.write(data, output));
         Ok(())

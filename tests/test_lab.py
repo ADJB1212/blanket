@@ -23,6 +23,14 @@ def test_srgb_conversion(count: int) -> None:
     assert actual.convert("RGB").tobytes() == expected.convert("RGB").tobytes()
 
 
+@pytest.mark.parametrize("stride", [51, 55])
+@pytest.mark.parametrize("orientation", [1, -1])
+def test_lab_raw_rows(stride: int, orientation: int) -> None:
+    rows = [random.Random(i).randbytes(51) for i in range(5)]
+    image = Image.frombytes("LAB", (17, 5), b"".join(rows))
+    assert image.tobytes("raw", "LAB", stride, orientation) == b"".join(row.ljust(stride, b"\0") for row in rows[::orientation])
+
+
 def test_reference_colors_and_raw_bytes() -> None:
     for rgb, lab in [((0, 0, 0), (0, 128, 128)), ((255, 255, 255), (255, 128, 128)), ((255, 0, 0), (138, 209, 198))]:
         image = Image.new("RGB", (1, 1), rgb).convert("LAB")
