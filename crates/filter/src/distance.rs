@@ -1,7 +1,9 @@
 use blanket_core::buffers::{buffer, reserved};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(filter_distance_field, module)?)
@@ -30,11 +32,22 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
         }
         let rows = output.as_chunks_mut::<4>().0;
         vertical_distances(&inside, width, rows);
-        let mut envelope = Envelope::new(width)?;
-        for (mask, row) in inside.chunks_exact(width).zip(rows.chunks_exact_mut(width)) {
-            for seed in [false, true] {
-                envelope.transform(mask, row, seed, limit);
+        // Keep at least 16 rows per envelope to bound scratch space on wide masks.
+        let chunk = CHUNK_PIXELS.div_ceil(width).max(16).min(height) * width;
+        let process = |(i, band): (usize, &mut [[u8; 4]])| {
+            let mut envelope = Envelope::new(width)?;
+            let masks = inside[i * chunk..].chunks_exact(width);
+            for (mask, row) in masks.zip(band.chunks_exact_mut(width)) {
+                for seed in [false, true] {
+                    envelope.transform(mask, row, seed, limit);
+                }
             }
+            Ok::<_, PyErr>(())
+        };
+        if should_parallel(rows.len(), chunk, MIN_PARALLEL_BYTES / 4) {
+            rows.par_chunks_mut(chunk).enumerate().try_for_each(process)?;
+        } else {
+            process((0, rows))?;
         }
         Image::from_float_bytes(image.width(), image.height(), output)
     })
