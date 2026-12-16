@@ -151,6 +151,23 @@ fn filter_bilateral(py: Python<'_>, image: &Image, radius: i32, range_sigma: f64
             }
         }
         let range_scale = range_sigma * f64::from(raster.maximum);
+        if raster.color_channels == 1 && raster.sample_bytes == 1 && (raster.width * raster.height).saturating_mul(taps.len()) >= 256 {
+            let weights: [f64; 256] = std::array::from_fn(|delta| gaussian((delta * delta) as f64, range_scale));
+            return raster.process(|index, center| {
+                let (x, y) = ((index % raster.width) as i64, (index / raster.width) as i64);
+                let mut sum = 0.0;
+                let mut weight_sum = 0.0;
+                for &(dx, dy, spatial_weight) in &taps {
+                    let nx = border.index(x + dx, raster.width);
+                    let ny = border.index(y + dy, raster.height);
+                    let sample = raster.source[(ny * raster.width + nx) * raster.pixel_bytes];
+                    let weight = spatial_weight * weights[usize::from(sample.abs_diff(center[0] as u8))];
+                    sum += f64::from(sample) * weight;
+                    weight_sum += weight;
+                }
+                [sum / weight_sum, 0.0, 0.0]
+            });
+        }
         raster.process(|index, center| {
             let (x, y) = ((index % raster.width) as i64, (index / raster.width) as i64);
             let center = center.map(f64::from);

@@ -42,6 +42,20 @@ def test_bilateral_matches_direct_gaussian_weights(size, border):
     assert list(image.getdata()) == values
 
 
+@pytest.mark.parametrize("border", ["clamp", "reflect", "wrap"])
+def test_bilateral_byte_luma_matches_one_active_color_channel(border):
+    values = bytes(range(256)) + b"\xff" * 33
+    luma = Image.frombytes("L", (17, 17), values)
+    alpha = Image.frombytes("L", luma.size, values[::-1])
+    blank = Image.new("L", luma.size)
+    rgb = Image.merge("RGB", (luma, blank, blank))
+    la = Image.merge("LA", (luma, alpha))
+    expected = ImageFilter.bilateral(rgb, 3, range_sigma=0.24, border=border).getchannel(0)
+    assert ImageFilter.bilateral(luma, 3, range_sigma=0.24, border=border) == expected
+    result = ImageFilter.bilateral(la, 3, range_sigma=0.24, border=border)
+    assert result.split() == (expected, alpha)
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_bilateral_zero_radius_keeps_an_independent_snapshot(mapped):
     data = bytearray([4, 5, 6])
