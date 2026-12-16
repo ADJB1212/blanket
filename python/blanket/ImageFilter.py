@@ -238,7 +238,7 @@ def radon(image: Image.Image, angles: Sequence[float]) -> Image.Image:
         ```
 
     """
-    return Image.Image(filter_radon(_restore_image(image), list(angles)))
+    return Image.Image(filter_radon(_restore_image(image), tuple(angles)))
 
 
 def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None, min_votes: int = 1, max_results: int = 10) -> list[HoughLine]:
@@ -273,7 +273,7 @@ def hough_lines(edge_mask: Image.Image, *, angles: Sequence[float] | None = None
 
     """
     mask = _restore_image(edge_mask, "edge_mask")
-    records = filter_hough_lines(mask, None if angles is None else list(angles), min_votes, max_results)
+    records = filter_hough_lines(mask, None if angles is None else tuple(angles), min_votes, max_results)
     return [HoughLine(*record) for record in records]
 
 
@@ -309,7 +309,7 @@ def hough_circles(edge_mask: Image.Image, radii: Sequence[int], *, min_votes: in
 
     """
     mask = _restore_image(edge_mask, "edge_mask")
-    return [HoughCircle(*record) for record in filter_hough_circles(mask, list(radii), min_votes, max_results)]
+    return [HoughCircle(*record) for record in filter_hough_circles(mask, tuple(radii), min_votes, max_results)]
 
 
 def bilateral(image: Image.Image, radius: int = 2, *, range_sigma: float = 0.1, spatial_sigma: float | None = None, border: str = "reflect") -> Image.Image:
