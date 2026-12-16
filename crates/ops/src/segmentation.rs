@@ -1,10 +1,12 @@
 //! Local mean thresholding and nonzero component labels for scalar images.
 
 use blanket_core::buffers::{buffer, reserved};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
 use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ops_adaptive_threshold, module)?)?;
@@ -30,41 +32,65 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
         let radius = size as usize / 2;
         let mut mask = buffer(image.size(), 1)?;
         if !mask.is_empty() {
-            let mut columns = reserved(w)?;
-            columns.resize(w, 0.0);
-            let mut bottom = 0;
-            for y in 0..h {
-                let top = y.saturating_sub(radius);
-                if y > radius {
-                    for (x, sum) in columns.iter_mut().enumerate() {
-                        *sum -= samples.get_f64((top - 1) * w + x);
-                    }
+            // Only split unsigned inputs. Their column sums are exact in f64,
+            // so restarting a rolling sum cannot change the threshold.
+            let rows = CHUNK_PIXELS.div_ceil(w).max(4).max(radius.saturating_mul(4)).min(h);
+            let chunk = rows * w;
+            let process = |(i, output): (usize, &mut [u8])| {
+                let start = i * rows;
+                if image.pixel_mode() == PixelMode::L && image.bit_depth() == 8 {
+                    let bytes = samples.bytes();
+                    threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(bytes[index]))
+                } else {
+                    threshold_rows(output, (w, h), start, radius, offset, |index| samples.get_f64(index))
                 }
-                while bottom < h.min(y + radius + 1) {
-                    for (x, sum) in columns.iter_mut().enumerate() {
-                        *sum += samples.get_f64(bottom * w + x);
-                    }
-                    bottom += 1;
-                }
-                let mut total = 0.0;
-                let mut right = 0;
-                for x in 0..w {
-                    let left = x.saturating_sub(radius);
-                    if x > radius {
-                        total -= columns[left - 1];
-                    }
-                    while right < w.min(x + radius + 1) {
-                        total += columns[right];
-                        right += 1;
-                    }
-                    let mean = total / ((right - left) * (bottom - top)) as f64;
-                    let i = y * w + x;
-                    mask[i] = if samples.get_f64(i) > mean - offset { 255 } else { 0 };
-                }
+            };
+            if !matches!(image.pixel_mode(), PixelMode::I | PixelMode::F) && should_parallel(mask.len(), chunk, MIN_PARALLEL_BYTES) {
+                mask.par_chunks_mut(chunk).enumerate().try_for_each(process)?;
+            } else {
+                process((0, &mut mask))?;
             }
         }
         Image::from_pixels(image.width(), image.height(), PixelMode::L, mask, None)
     })
+}
+
+fn threshold_rows(
+    output: &mut [u8], (w, h): (usize, usize), start: usize, radius: usize, offset: f64, sample: impl Fn(usize) -> f64,
+) -> PyResult<()> {
+    let mut columns = reserved(w)?;
+    columns.resize(w, 0.0);
+    let mut bottom = start.saturating_sub(radius);
+    for (i, row) in output.chunks_exact_mut(w).enumerate() {
+        let y = start + i;
+        let top = y.saturating_sub(radius);
+        if i > 0 && y > radius {
+            for (x, sum) in columns.iter_mut().enumerate() {
+                *sum -= sample((top - 1) * w + x);
+            }
+        }
+        while bottom < h.min(y + radius + 1) {
+            for (x, sum) in columns.iter_mut().enumerate() {
+                *sum += sample(bottom * w + x);
+            }
+            bottom += 1;
+        }
+        let mut total = 0.0;
+        let mut right = 0;
+        for (x, dst) in row.iter_mut().enumerate() {
+            let left = x.saturating_sub(radius);
+            if x > radius {
+                total -= columns[left - 1];
+            }
+            while right < w.min(x + radius + 1) {
+                total += columns[right];
+                right += 1;
+            }
+            let mean = total / ((right - left) * (bottom - top)) as f64;
+            *dst = if sample(y * w + x) > mean - offset { 255 } else { 0 };
+        }
+    }
+    Ok(())
 }
 
 // Negative labels cannot collide with the positive component numbers.

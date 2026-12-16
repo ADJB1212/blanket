@@ -36,6 +36,18 @@ def test_threshold_clips_edges(dtype: str) -> None:
             assert mask.getpixel((x, y)) == 255 * (samples[y, x] > window.mean() - 0.25)
 
 
+@pytest.mark.parametrize("dtype", ["u1", ">u2"])
+def test_threshold_matches_serial_columns_across_bands(dtype: str) -> None:
+    pixels = np.random.default_rng(3).integers(0, 256, (531, 513), dtype=np.uint8).astype(dtype)
+    if dtype == ">u2":
+        pixels *= 257
+    source = Image.frombytes("I;16B", (513, 531), pixels.tobytes()) if dtype == ">u2" else Image.fromarray(pixels)
+    signed = Image.fromarray(pixels.astype(np.int32))
+    for size in (1, 13, 53, 2001):
+        expected = ImageOps.adaptive_threshold(signed, size, offset=-0.125)
+        assert ImageOps.adaptive_threshold(source, size, offset=-0.125).tobytes() == expected.tobytes()
+
+
 @pytest.mark.parametrize("connectivity", [4, 8])
 @pytest.mark.parametrize("shape", [(1, 43), (39, 1), (33, 41)])
 def test_component_labels_follow_raster_order(connectivity: int, shape: tuple[int, int]) -> None:
