@@ -135,11 +135,12 @@ fn filter_bilateral(py: Python<'_>, image: &Image, radius: i32, range_sigma: f64
         "wrap" => Border::Wrap,
         _ => return Err(PyValueError::new_err("border must be 'clamp', 'reflect', or 'wrap'")),
     };
+    if radius == 0 {
+        py.detach(|| Raster::new(image))?;
+        return image.copy(py);
+    }
     py.detach(|| {
         let raster = Raster::new(image)?;
-        if radius == 0 {
-            return buffers::output(image, image.size(), buffers::copy(raster.source)?);
-        }
         let mut taps = Vec::new();
         for dy in -radius..=radius {
             for dx in -radius..=radius {

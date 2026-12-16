@@ -42,6 +42,18 @@ def test_bilateral_matches_direct_gaussian_weights(size, border):
     assert list(image.getdata()) == values
 
 
+@pytest.mark.parametrize("mapped", [False, True])
+def test_bilateral_zero_radius_keeps_an_independent_snapshot(mapped):
+    data = bytearray([4, 5, 6])
+    source = Image.frombuffer("L", (3, 1), data) if mapped else Image.frombytes("L", (3, 1), bytes(data))
+    result = ImageFilter.bilateral(source, 0)
+    source.putpixel((0, 0), 22)
+    data[1] = 42
+    assert result.tobytes() == b"\x04\x05\x06"
+    result.putpixel((2, 0), 0)
+    assert source.getpixel((2, 0)) == 6
+
+
 def test_bilateral_smooths_noise_and_preserves_step():
     image = Image.frombytes("L", (8, 1), bytes([36, 40, 44, 38, 210, 214, 218, 212]))
     result = ImageFilter.bilateral(image, range_sigma=0.08)
