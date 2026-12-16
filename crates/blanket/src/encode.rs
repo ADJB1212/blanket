@@ -75,13 +75,18 @@ pub(crate) fn _encode(
     {
         let pixels = image.pixel_data()?;
         let path = output_path(py, output)?;
-        let file = py
-            .detach(|| std::fs::File::create(path).map_err(|error| (error.raw_os_error(), error.to_string())))
-            .map_err(|error| output_error(error, output))?;
-        let mut writer = BufWriter::with_capacity(64 * 1024, file);
-        py.detach(|| blanket_codecs::encode_png_to(image, pixels, compress_level, &mut writer))
-            .map_err(|error| blanket_codecs::encode_error(error, format.as_str()))?;
-        py.detach(|| writer.flush().map_err(|error| (error.raw_os_error(), error.to_string()))).map_err(|error| output_error(error, output))?;
+        py.detach(|| {
+            let io_error = |error: std::io::Error| (error.raw_os_error(), error.to_string());
+            let file = std::fs::File::create(path).map_err(io_error)?;
+            let mut writer = BufWriter::with_capacity(64 * 1024, file);
+            let result = blanket_codecs::encode_png_to(image, pixels, compress_level, &mut writer);
+            if result.is_ok() {
+                writer.flush().map_err(io_error)?;
+            }
+            Ok(result)
+        })
+        .map_err(|error| output_error(error, output))?
+        .map_err(|error| blanket_codecs::encode_error(error, format.as_str()))?;
         return Ok((None, None));
     }
     let recorder = return_report.then(Recorder::default);

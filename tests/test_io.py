@@ -313,11 +313,19 @@ def test_metadata_file_save_matches_stream_and_preserves_file_on_error(tmp_path:
         assert path.read_bytes() == stream.getvalue()
 
 
+def test_streamed_png_file_matches_memory(tmp_path: Path) -> None:
+    source = Image.new("RGBA", (257, 256), (11, 27, 45, 129))
+    path = tmp_path / "streamed.png"
+    source.save(path)
+    assert path.read_bytes() == image_buffer(source, "PNG").getvalue()
+
+
+@pytest.mark.parametrize("size", [(1, 1), (512, 512)])
 @pytest.mark.parametrize("path_type", [str, os.fsencode])
-def test_file_save_errors_include_filename(tmp_path: Path, path_type: Callable[[Path], str | bytes]) -> None:
+def test_file_save_errors_include_filename(tmp_path: Path, path_type: Callable[[Path], str | bytes], size: tuple[int, int]) -> None:
     path = path_type(tmp_path / "missing" / "image.png")
     with pytest.raises(FileNotFoundError) as error:
-        Image.new("RGB", (1, 1)).save(path)
+        Image.new("RGB", size).save(path)
     assert error.value.filename == path
 
 
