@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import Image
+from ._blanket import image_buffer_view
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -82,7 +83,8 @@ def to_tensor(images: Iterable[Image.Image | None]) -> pa.FixedShapeTensorArray:
 def _packed_pixels(image: Image.Image) -> memoryview | bytes:
     # Mapped images can have padding or inverted rows. Respect subclass encoders.
     if type(image) is Image.Image and image.mode not in ("1", "LAB"):
-        return image.buffer_view()
+        # Only indices are needed here. Avoid syncing a separate palette.
+        return image_buffer_view(image._native)
     return image.tobytes()
 
 

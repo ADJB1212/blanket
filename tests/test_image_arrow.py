@@ -53,6 +53,13 @@ def test_snapshot_preserves_packed_layout(tensor):
         assert next(ImageArrow.from_arrow(column)).tobytes() == expected
 
 
+def test_index_tensor_does_not_serialize_palette(monkeypatch):
+    image = Image.new("P", (1, 1), 7)
+    image.putpalette(bytes(range(24)))
+    monkeypatch.setattr(image.palette, "tobytes", lambda: pytest.fail("unexpected palette serialization"))
+    assert ImageArrow.to_tensor([image]).storage[0].values[0].as_py() == 7
+
+
 def test_reject_malformed_columns():
     image = Image.new("L", (2, 1))
     column = ImageArrow.to_arrow([image], tensor=True)
