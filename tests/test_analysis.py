@@ -54,6 +54,25 @@ def test_component_labels() -> None:
             operation(Image.new("RGB", (2, 1)))
 
 
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
+def test_byte_error_rounding_and_order(mode: str) -> None:
+    samples = bytes(range(256)) * len(mode)
+    source = Image.frombytes(mode, (16, 16), samples)
+    other = Image.frombytes("L", source.size, bytes(reversed(range(256))))
+    absolute = squared = 0.0
+    errors = []
+    for i in range(256):
+        for c in range(3):
+            sample = samples[i * len(mode) + (c if len(mode) >= 3 else 0)]
+            error = abs(sample / 255 - (255 - i) / 255)
+            absolute += error
+            squared += error * error
+            errors.append(error)
+    assert ImageMetrics.mae(source, other) == absolute / len(errors)
+    assert ImageMetrics.mse(source, other) == squared / len(errors)
+    assert ImageMetrics.difference_map(source, other).tobytes() == np.array(errors, dtype="<f4").tobytes()
+
+
 def test_normalized_errors() -> None:
     reference = Image.frombytes("I;16B", (1, 1), bytes([0, 1]))
     other = Image.new("RGBA", (1, 1), (255, 0, 0, 0))

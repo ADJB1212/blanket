@@ -45,6 +45,17 @@ pub(super) fn validate_mode(image: &Image) -> PyResult<()> {
     Ok(())
 }
 
+// Keep the original division rounding for every byte value.
+static NORMALIZED_BYTES: [f64; 256] = {
+    let mut values = [0.0; 256];
+    let mut i = 0;
+    while i < values.len() {
+        values[i] = i as f64 / 255.0;
+        i += 1;
+    }
+    values
+};
+
 fn normalized<'a>(image: &Image, data: &'a [u8]) -> impl Iterator<Item = PyResult<[f64; 3]>> + use<'a> {
     let mode = image.pixel_mode();
     let sample_bytes = if mode.is_float() { 4 } else { usize::from(image.bit_depth().div_ceil(8)) };
@@ -52,13 +63,18 @@ fn normalized<'a>(image: &Image, data: &'a [u8]) -> impl Iterator<Item = PyResul
     let colors = if channels < 3 { 1 } else { 3 };
     let maximum = if mode.is_float() { 1.0 } else { ((1_u32 << image.bit_depth()) - 1) as f64 };
     data.chunks_exact(channels * sample_bytes).map(move |pixel| {
+        if sample_bytes == 1 {
+            let value = |byte: u8| NORMALIZED_BYTES[usize::from(byte)];
+            return Ok(match pixel {
+                [r, g, b, ..] => [value(*r), value(*g), value(*b)],
+                _ => [value(pixel[0]); 3],
+            });
+        }
         let mut rgb = [0.0; 3];
         for (c, value) in rgb.iter_mut().enumerate().take(colors) {
             let sample = &pixel[c * sample_bytes..(c + 1) * sample_bytes];
             *value = if mode.is_float() {
                 f64::from(f32::from_le_bytes(sample.try_into().unwrap()))
-            } else if sample_bytes == 1 {
-                f64::from(sample[0]) / maximum
             } else if mode.is_big_endian() {
                 f64::from(u16::from_be_bytes(sample.try_into().unwrap())) / maximum
             } else {
