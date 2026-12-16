@@ -254,11 +254,10 @@ fn array_bytes(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
     }
     let exporter = if obj.cast_exact::<PyMemoryView>().is_ok() { obj.getattr("obj")? } else { obj.clone() };
     if let Ok(view) = PyMemoryView::from(obj) {
-        if let Ok(raw) = view.call_method1("cast", ("B",)) {
-            let buffer = PyBuffer::<u8>::get(&raw)?;
-            return with_critical_section(&exporter, || buffer.to_vec(obj.py()));
-        }
         let buffer = PyUntypedBuffer::get(&view)?;
+        if buffer.is_c_contiguous() {
+            return with_critical_section(&exporter, || copy_buffer_rows(obj.py(), &buffer, 1, buffer.len_bytes(), |_| 0));
+        }
         if let Some((rows, row_bytes)) = contiguous_inner_rows(&buffer) {
             return with_critical_section(&exporter, || copy_buffer_rows(obj.py(), &buffer, rows, row_bytes, |y| y));
         }
@@ -332,8 +331,10 @@ fn copy_buffer_rows(
     let mut pixels = blanket_core::buffers::reserved::<u8>(len)?;
     let mut indices = vec![0; buffer.dimensions()];
     for i in 0..rows {
-        indices[0] = row_index(i);
-        // SAFETY: packed_input_rows or contiguous_inner_rows validated each row in the live export.
+        if let Some(first) = indices.first_mut() {
+            *first = row_index(i);
+        }
+        // SAFETY: The caller validated contiguous storage for each row in the live export.
         // The destination is disjoint and within the checked allocation.
         unsafe { copy_contiguous(py, buffer.get_ptr(&indices), pixels.as_mut_ptr().add(i * row_bytes), row_bytes)? };
     }
@@ -366,9 +367,10 @@ pub(crate) fn fromarray(
 ) -> PyResult<Image> {
     let interface = interface.map_or_else(|| obj.getattr("__array_interface__"), Ok)?;
     let shape: Vec<usize> = interface.get_item("shape")?.extract()?;
-    let typestr: String = interface.get_item("typestr")?.extract()?;
-    let wide = matches!(typestr.as_str(), "<u2" | ">u2" | "=u2");
-    let inferred_mode = array_mode(&shape, if wide && bit_depth.is_some() { "|u1" } else { &typestr })?;
+    let type_item = interface.get_item("typestr")?;
+    let typestr = type_item.extract::<&str>()?;
+    let wide = matches!(typestr, "<u2" | ">u2" | "=u2");
+    let inferred_mode = array_mode(&shape, if wide && bit_depth.is_some() { "|u1" } else { typestr })?;
     let mode = mode.map_or(Ok(inferred_mode), PixelMode::parse)?;
 
     let maximum_dimensions = match mode {
@@ -397,7 +399,7 @@ pub(crate) fn fromarray(
         }
         let mut raw = array_bytes(obj)?;
         return py.detach(|| {
-            let pixels = match typestr.as_str() {
+            let pixels = match typestr {
                 "<f2" => expand_half_array(&raw, f16::from_le_bytes)?,
                 "=f2" => expand_half_array(&raw, f16::from_ne_bytes)?,
                 ">f2" => expand_half_array(&raw, f16::from_be_bytes)?,
@@ -422,7 +424,7 @@ pub(crate) fn fromarray(
         });
     }
     if mode.is_integer() {
-        let source = match typestr.as_str() {
+        let source = match typestr {
             "<i4" | "=i4" => PixelMode::I,
             "<u2" => PixelMode::I16L,
             "=u2" => PixelMode::I16N,
