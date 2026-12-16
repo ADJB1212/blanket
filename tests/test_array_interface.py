@@ -32,6 +32,16 @@ def test_array_conversion_matches_pillow(mode):
     assert not result.flags.writeable
 
 
+def test_big_endian_array_import_across_parallel_chunks() -> None:
+    values = np.full((701, 1001, 3), 0x123, dtype=">u2")
+    values[-1, -1] = [0, 1, 4095]
+    image = Image.fromarray(values, bit_depth=12)
+    assert image.tobytes() == values.astype("<u2").tobytes()
+    values[-1, -1, -1] = 4096
+    with pytest.raises(ValueError, match="outside bit_depth range"):
+        Image.fromarray(values, bit_depth=12)
+
+
 @pytest.mark.parametrize("mode,channels", [("L", 1), ("RGB", 3), ("RGBA", 4)])
 @pytest.mark.parametrize("depth", [10, 12, 16])
 def test_high_depth_array_conversion_retains_samples(mode, channels, depth):

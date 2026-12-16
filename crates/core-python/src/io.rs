@@ -361,6 +361,14 @@ fn expand_half_array(raw: &[u8], decode: impl Fn([u8; 2]) -> f16 + Sync) -> PyRe
     Ok(pixels)
 }
 
+fn swap_u16_bytes(raw: &mut [u8]) {
+    blanket_core::parallel::chunks_mut_above(raw, 128 << 10, 4 << 20, |_, chunk| {
+        for bytes in chunk.as_chunks_mut::<2>().0 {
+            bytes.swap(0, 1);
+        }
+    });
+}
+
 #[pyfunction(signature = (obj, mode = None, bit_depth = None, interface = None))]
 pub(crate) fn fromarray(
     py: Python<'_>, obj: &Bound<'_, PyAny>, mode: Option<&str>, bit_depth: Option<u8>, interface: Option<Bound<'_, PyAny>>,
@@ -440,9 +448,7 @@ pub(crate) fn fromarray(
         if source != PixelMode::I && mode != PixelMode::I {
             let mut raw = raw;
             if source.is_big_endian() != mode.is_big_endian() {
-                for bytes in raw.as_chunks_mut::<2>().0 {
-                    bytes.swap(0, 1);
-                }
+                py.detach(|| swap_u16_bytes(&mut raw));
             }
             return Image::from_integer_bytes(width, height, mode, raw);
         }
@@ -453,19 +459,19 @@ pub(crate) fn fromarray(
     let depth = bit_depth.unwrap_or(if wide { 16 } else { 8 });
     if wide {
         let mut raw = array_bytes(obj)?;
-        if typestr == ">u2" {
-            for bytes in raw.as_chunks_mut::<2>().0 {
-                bytes.swap(0, 1);
+        return py.detach(|| {
+            if typestr == ">u2" {
+                swap_u16_bytes(&mut raw);
             }
-        }
-        return Image::from_sample_bytes(width, height, mode, raw, depth, None);
+            Image::from_sample_bytes(width, height, mode, raw, depth, None)
+        });
     }
     if depth != 8 {
         return Err(PyValueError::new_err("high-bit-depth arrays must use uint16 samples"));
     }
     let mut pixels = array_bytes(obj)?;
     if mode == PixelMode::Lab {
-        lab_raw_bytes_mut(&mut pixels);
+        py.detach(|| lab_raw_bytes_mut(&mut pixels));
     }
     Image::from_pixels(width, height, mode, pixels, None)
 }
