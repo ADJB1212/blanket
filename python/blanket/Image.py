@@ -2716,7 +2716,7 @@ class Image:
         """Resolve a band name or validate a zero-based band index."""
         if isinstance(channel, str):
             try:
-                channel = self.getbands().index(channel)
+                return self.getbands().index(channel)
             except ValueError as error:
                 raise ValueError(f'The image has no channel "{channel}"') from error
         channel = index(channel)
