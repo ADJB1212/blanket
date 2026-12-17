@@ -3224,18 +3224,19 @@ class Image:
             source = self if report is None else self.copy()
             if not linear_light and source.mode not in ("RGB;F", "RGBA;F") and box[0] == int(box[0]) and box[1] == int(box[1]) and (box[2] - box[0], box[3] - box[1]) == size:
                 _checkpoint(report, 0)
-                crop_box = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
-                if method != Resampling.NEAREST and source.mode in ("LA", "RGBA") and source.bit_depth == 8 and box != (0, 0, *source.size):
-                    result = source.convert("La" if source.mode == "LA" else "RGBa").crop(crop_box).convert(source.mode)
+                if type(source) is Image and box == (0, 0, *source.size):
+                    result = source.copy()
                 else:
-                    result = source.crop(crop_box)
+                    crop_box = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
+                    if method != Resampling.NEAREST and source.mode in ("LA", "RGBA") and source.bit_depth == 8 and box != (0, 0, *source.size):
+                        result = source.convert("La" if source.mode == "LA" else "RGBa").crop(crop_box).convert(source.mode)
+                    else:
+                        result = source.crop(crop_box)
                 _checkpoint(report, 1)
                 return result
             native = source._native
             if linear_light or source.mode in ("RGB;F", "RGBA;F"):
                 native = ops_color_resize(native, size, method, box, linear_light and transfer == "srgb", premultiply_alpha, report)
-            elif size == source.size and box == (0, 0, *source.size):
-                native = ops_transpose(native, 1)
             else:
                 native = ops_resize(native, size, method, box, reducing_gap, report)
         result = Image(native)

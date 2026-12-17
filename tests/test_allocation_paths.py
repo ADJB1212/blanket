@@ -23,6 +23,23 @@ def test_document_operations_skip_pixel_access(monkeypatch):
     assert ImageOps.stitch(image, image, homography=(1, 0, 0, 0, 1, 0, 0, 0, 1)).size == image.size
 
 
+@pytest.mark.parametrize("mode", ["L", "P", "RGBA", "I;16B", "F"])
+def test_identity_resize_skips_canvas(mode, monkeypatch):
+    image = Image.new(mode, (7, 5))
+    image.info["items"] = [1]
+
+    def no_canvas(*args):
+        pytest.fail("identity resize built a crop canvas")
+
+    monkeypatch.setattr(Image, "ops_canvas", no_canvas)
+    result = image.resize(image.size)
+    assert result == image
+    result.info["items"].append(2)
+    result.putpixel((0, 0), (1, 2, 3, 4) if mode == "RGBA" else 1)
+    assert result.tobytes() != image.tobytes()
+    assert image.info["items"] == [1]
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 
