@@ -179,27 +179,28 @@ fn edges<'source>(source: &'source SampleReader<'_>) -> impl Iterator<Item = usi
     let count = source.sample_count();
     let bytes = source.bytes();
     let byte_mask = bytes.len() == count;
-    let end = count / 32 * 32;
-    (0..end)
-        .step_by(32)
-        .flat_map(move |start| {
-            let mut nonzero = if byte_mask {
-                let block = Simd::<u8, 32>::from_slice(&bytes[start..]);
-                if block == Simd::splat(0) { 0 } else { block.simd_ne(Simd::splat(0)).to_bitmask() }
+    let lanes = if byte_mask { 64 } else { 32 };
+    let (blocks, tail) = bytes.as_chunks::<64>();
+    let mut blocks = blocks.iter().enumerate();
+    let mut active = 0_u64;
+    let mut start = 0;
+    let end = count - if byte_mask { tail.len() } else { tail.len() / 2 };
+    std::iter::from_fn(move || {
+        while active == 0 {
+            let (index, &block) = blocks.next()?;
+            start = index * lanes;
+            let packed = Simd::from_array(block);
+            active = if byte_mask {
+                packed.simd_ne(Simd::splat(0)).to_bitmask()
             } else {
-                let block = Simd::<u16, 32>::from_ne_bytes(Simd::from_slice(&bytes[start * 2..]));
-                if block == Simd::splat(0) { 0 } else { block.simd_ne(Simd::splat(0)).to_bitmask() }
+                Simd::<u16, 32>::from_ne_bytes(packed).simd_ne(Simd::splat(0)).to_bitmask()
             };
-            std::iter::from_fn(move || {
-                if nonzero == 0 {
-                    return None;
-                }
-                let lane = nonzero.trailing_zeros() as usize;
-                nonzero &= nonzero - 1;
-                Some(start + lane)
-            })
-        })
-        .chain((end..count).filter(|&i| source.get(i) != 0.))
+        }
+        let lane = active.trailing_zeros() as usize;
+        active &= active - 1;
+        Some(start + lane)
+    })
+    .chain((end..count).filter(|&i| source.get(i) != 0.))
 }
 
 fn check_detection(min_votes: u32, max_results: usize) -> PyResult<()> {
