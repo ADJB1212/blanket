@@ -186,6 +186,9 @@ fn palette_decode<'py>(py: Python<'py>, mode: &str, rawmode: &str, data: &[u8]) 
         return Err(PyValueError::new_err("unrecognized raw mode"));
     }
     let count = (data.len() / 3).min(256);
+    if rawmode == "RGB" {
+        return Ok(PyBytes::new(py, &data[..count * 3]));
+    }
     let planar = rawmode.ends_with(";L");
     let reverse = rawmode.starts_with("BGR");
     PyBytes::new_with(py, count * 3, |pixels| {
