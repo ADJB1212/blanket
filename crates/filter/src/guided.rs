@@ -15,7 +15,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(filter_domain_transform, module)?)
 }
 
-fn reduce_guide(source: &[Color], grid: Grid, target: Grid) -> PyResult<Vec<Color>> {
+fn reduce_guide(source: &Raster<'_>, target: Grid) -> PyResult<Vec<Color>> {
+    source.validate()?;
+    let grid = source.grid;
     let mut reduced = reserved(target.len())?;
     let (sx, sy) = (grid.width as f64 / target.width as f64, grid.height as f64 / target.height as f64);
     for y in 0..target.height {
@@ -27,7 +29,7 @@ fn reduce_guide(source: &[Color], grid: Grid, target: Grid) -> PyResult<Vec<Colo
                 let wy = bottom.min((j + 1) as f64) - top.max(j as f64);
                 for i in left.floor() as usize..(right.ceil() as usize).min(grid.width) {
                     let wx = right.min((i + 1) as f64) - left.max(i as f64);
-                    for (value, sample) in color.iter_mut().zip(source[grid.index(i, j)]) {
+                    for (value, sample) in color.iter_mut().zip(source.color(grid.index(i, j))) {
                         *value += sample * wx * wy;
                     }
                 }
@@ -97,10 +99,14 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             }));
             return source.write(guide.size(), &output);
         }
-        let full_guide = if self_guided { None } else { Some(guide_raster.read()?) };
-        let full_guide = full_guide.as_deref().unwrap_or(&input);
-        let reduced = if grid == target { None } else { Some(reduce_guide(full_guide, target, grid)?) };
-        let guidance = reduced.as_deref().unwrap_or(full_guide);
+        let guidance = if self_guided {
+            None
+        } else if grid == target {
+            Some(guide_raster.read()?)
+        } else {
+            Some(reduce_guide(&guide_raster, grid)?)
+        };
+        let guidance = guidance.as_deref().unwrap_or(&input);
         let mut mean_guide = copy(guidance)?;
         mean(grid, &mut mean_guide, radius)?;
         let mut covariance: Vec<[f64; 6]> = zeros(grid.len())?;
@@ -156,7 +162,8 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
                         let (x, y) = grid.source_coords(target, i);
                         grid.bilinear(x, y, |k| coefficients[k])
                     };
-                    color[channel] = dot([r, g, b], full_guide[i]) + bias;
+                    let guide = if grid == target { guidance[i] } else { guide_raster.color(i) };
+                    color[channel] = dot([r, g, b], guide) + bias;
                 }
             });
         }
