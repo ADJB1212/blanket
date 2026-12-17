@@ -164,6 +164,7 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
                 }
             });
         }
+        drop((guidance, mean_guide, covariance, coefficients, scratch));
         source.write(guide.size(), &output)
     })
 }
