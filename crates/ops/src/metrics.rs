@@ -418,8 +418,13 @@ fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algo
             bands.iter_mut().enumerate().for_each(update);
         }
         if level + 1 < levels {
-            for plane in a[..=a_last].iter_mut().chain(&mut b[..=b_last]) {
-                downsample(plane, width);
+            let (left, right) = (&mut a[..=a_last], &mut b[..=b_last]);
+            if should_parallel(left[0].len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<f64>()) {
+                left.par_iter_mut().chain(right).for_each(|plane| downsample(plane, width));
+            } else {
+                for plane in left.iter_mut().chain(right) {
+                    downsample(plane, width);
+                }
             }
             width = width.div_ceil(2);
         }
