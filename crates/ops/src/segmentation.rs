@@ -39,7 +39,17 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
         let (w, h) = (image.width() as usize, image.height() as usize);
         let radius = size as usize / 2;
         let mut mask = buffer(image.size(), 1)?;
-        if !mask.is_empty() {
+        if radius == 0 {
+            // Small positive offsets can round away, especially on float images.
+            if offset >= 1.0 && image.pixel_mode() != PixelMode::F {
+                mask.fill(255);
+            } else if offset > 0.0 {
+                for (index, dst) in mask.iter_mut().enumerate() {
+                    let sample = samples.get_f64(index);
+                    *dst = if sample > sample - offset { 255 } else { 0 };
+                }
+            }
+        } else if !mask.is_empty() {
             // Only split unsigned inputs. Their column sums are exact in f64,
             // so restarting a rolling sum cannot change the threshold.
             let rows = CHUNK_PIXELS.div_ceil(w).max(4).max(radius.saturating_mul(4)).min(h);
