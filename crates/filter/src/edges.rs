@@ -213,11 +213,20 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
     Ok(output)
 }
 
-fn hysteresis(thinned: &[f32], width: usize, height: usize, low: f64, high: f64) -> PyResult<Vec<u8>> {
-    let mut output = zeros::<u8>(thinned.len())?;
+fn classify(value: f32, low: f64, high: f64) -> u8 {
+    if value <= 0.0 || f64::from(value) < low {
+        0
+    } else if f64::from(value) >= high {
+        2
+    } else {
+        1
+    }
+}
+
+fn hysteresis(output: &mut [u8], width: usize, height: usize) -> PyResult<()> {
     let mut stack = Vec::new();
-    for (i, &value) in thinned.iter().enumerate() {
-        if output[i] != 0 || value <= 0.0 || f64::from(value) < high {
+    for i in 0..output.len() {
+        if output[i] != 2 {
             continue;
         }
         output[i] = 255;
@@ -227,7 +236,7 @@ fn hysteresis(thinned: &[f32], width: usize, height: usize, low: f64, high: f64)
             for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
                 for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
                     let neighbor = ny * width + nx;
-                    if output[neighbor] == 0 && thinned[neighbor] > 0.0 && f64::from(thinned[neighbor]) >= low {
+                    if matches!(output[neighbor], 1 | 2) {
                         output[neighbor] = 255;
                         stack.try_reserve(1).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate edge stack"))?;
                         stack.push(neighbor);
@@ -237,7 +246,12 @@ fn hysteresis(thinned: &[f32], width: usize, height: usize, low: f64, high: f64)
             next = stack.pop();
         }
     }
-    Ok(output)
+    for value in output {
+        if *value == 1 {
+            *value = 0;
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct CannyResponse {
@@ -309,7 +323,7 @@ fn suppress_block(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, i: us
     output
 }
 
-fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, height: usize) -> PyResult<Vec<f32>> {
+fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width: usize, height: usize, low: f64, high: f64) -> PyResult<Vec<u8>> {
     let mut thinned = zeros(magnitude.len())?;
     if width < 3 || height < 3 {
         return Ok(thinned);
@@ -318,13 +332,13 @@ fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width
         let mut x = 1;
         while VECTOR && x + SUPPRESSION_LANES < width {
             let i = y * width + x;
-            thinned[i..i + SUPPRESSION_LANES].copy_from_slice(&suppress_block(gx, gy, magnitude, width, i));
+            thinned[i..i + SUPPRESSION_LANES].copy_from_slice(&suppress_block(gx, gy, magnitude, width, i).map(|v| classify(v, low, high)));
             x += SUPPRESSION_LANES;
         }
         let start = y * width + x;
         let end = y * width + width - 1;
         for (i, output) in (start..end).zip(&mut thinned[start..end]) {
-            *output = suppress_at(gx, gy, magnitude, width, i);
+            *output = classify(suppress_at(gx, gy, magnitude, width, i), low, high);
         }
     }
     Ok(thinned)
@@ -337,8 +351,8 @@ pub(super) fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, hig
     for ((value, &x), &y) in magnitude.iter_mut().zip(&gx).zip(&gy) {
         *value = x.hypot(y);
     }
-    let thinned = suppress::<true>(&gx, &gy, &magnitude, width, height)?;
-    let mask = hysteresis(&thinned, width, height, low, high)?;
+    let mut mask = suppress::<true>(&gx, &gy, &magnitude, width, height, low, high)?;
+    hysteresis(&mut mask, width, height)?;
     Ok(CannyResponse { mask, magnitude, gx, gy })
 }
 
@@ -398,8 +412,8 @@ mod tests {
                 magnitude.push(42.0);
                 let input = (&gx[1..=count], &gy[1..=count], &magnitude[1..=count]);
                 assert_eq!(
-                    suppress::<true>(input.0, input.1, input.2, width, height).unwrap(),
-                    suppress::<false>(input.0, input.1, input.2, width, height).unwrap(),
+                    suppress::<true>(input.0, input.1, input.2, width, height, 0.2, 0.5).unwrap(),
+                    suppress::<false>(input.0, input.1, input.2, width, height, 0.2, 0.5).unwrap(),
                     "{width}, boundary={boundary}"
                 );
                 for buffer in [&gx, &gy, &magnitude] {
@@ -452,9 +466,10 @@ mod tests {
         values[16] = 0.3;
         values[24] = 0.3;
         values[40] = 0.3;
-        let result = hysteresis(&values, 7, 7, 0.2, 0.5).unwrap();
+        let mut result: Vec<_> = values.into_iter().map(|v| classify(v, 0.2, 0.5)).collect();
+        hysteresis(&mut result, 7, 7).unwrap();
         assert_eq!(result.iter().filter(|&&v| v == 255).count(), 3);
         assert_eq!(result[40], 0);
-        assert!(hysteresis(&[0.0; 9], 3, 3, 0.0, 0.0).unwrap().iter().all(|&v| v == 0));
+        assert_eq!(classify(0.0, 0.0, 0.0), 0);
     }
 }
