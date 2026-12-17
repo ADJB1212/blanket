@@ -156,11 +156,15 @@ fn ops_connected_components(py: Python<'_>, image: &Image, connectivity: i32) ->
             for (pixel, &sample) in pixels.iter_mut().zip(samples.bytes()) {
                 *pixel = if sample == 0 { [0; 4] } else { UNLABELED };
             }
+        } else if image.raw_bytes_per_pixel() == 2 {
+            for (pixel, &sample) in pixels.iter_mut().zip(samples.bytes().as_chunks::<2>().0) {
+                *pixel = if sample == [0; 2] { [0; 4] } else { UNLABELED };
+            }
         } else {
-            for (i, pixel) in pixels.iter_mut().enumerate() {
-                if samples.get_f64(i) != 0.0 {
-                    *pixel = UNLABELED;
-                }
+            // Ignore the sign bit of floating point zero, but retain every integer bit.
+            let mask = if image.pixel_mode() == PixelMode::F { 0x7fff_ffff } else { u32::MAX };
+            for (pixel, &sample) in pixels.iter_mut().zip(samples.bytes().as_chunks::<4>().0) {
+                *pixel = if u32::from_le_bytes(sample) & mask == 0 { [0; 4] } else { UNLABELED };
             }
         }
         let mut count = 0_i32;
