@@ -90,6 +90,12 @@ fn stat_histogram2d<'py>(py: Python<'py>, x: &Image, y: &Image, bins: (usize, us
         let x_direct = ranges.is_none() && x_range.1 + 1. == bins.0 as f64;
         let y_direct = ranges.is_none() && y_range.1 + 1. == bins.1 as f64;
         let count = xs.sample_count();
+        if x_direct && y_direct && bins == (256, 256) && x.pixel_mode() == PixelMode::L && y.pixel_mode() == PixelMode::L {
+            for (&col, &row) in xs.bytes().iter().zip(ys.bytes()) {
+                output[usize::from(u16::from_le_bytes([col, row]))] += 1;
+            }
+            return Ok(output);
+        }
         let end = count / 16 * 16;
         for start in (0..end).step_by(16) {
             let (x_mask, cols) = range_bins(xs.band_f64(start, 0), x_range, bins.0, x_direct);
