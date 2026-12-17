@@ -215,17 +215,22 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
         let Some((mut matrix, count, sum)) = best else {
             return Err(invalid("could not estimate a nondegenerate homography"));
         };
-        let inliers = |h| pairs.iter().copied().filter(move |&pair| error(h, pair) <= cutoff);
+        let mut selected = Vec::with_capacity(count);
+        if count == pairs.len() {
+            selected.extend(0..count);
+        } else {
+            selected.extend(pairs.iter().enumerate().filter_map(|(i, &pair)| (error(matrix, pair) <= cutoff).then_some(i)));
+        }
         // The four-point sample already used every inlier in input order.
         if pairs.len() > 4
-            && let Some(refined) = fit(inliers(matrix), count)
+            && let Some(refined) = fit(selected.iter().map(|&i| pairs[i]), count)
         {
             let (new_count, new_sum) = score(refined, &blocks, tail, cutoff);
             if new_count > count || new_count == count && new_sum <= sum {
                 matrix = refined;
             }
         }
-        let mut selected = Vec::with_capacity(count);
+        selected.clear();
         let mut squared = 0.0;
         for (i, &pair) in pairs.iter().enumerate() {
             let residual = error(matrix, pair);
