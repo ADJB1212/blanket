@@ -46,16 +46,18 @@ impl Transform {
 
 fn transpose(input: &[Complex<f64>], output: &mut [Complex<f64>], width: usize, height: usize) {
     const TILE: usize = 16;
-    for y in (0..height).step_by(TILE) {
-        let bottom = (y + TILE).min(height);
-        for x in (0..width).step_by(TILE) {
-            for i in x..(x + TILE).min(width) {
-                for (j, value) in output[i * height + y..i * height + bottom].iter_mut().enumerate() {
-                    *value = input[(y + j) * width + i];
+    let band = CHUNK_PIXELS.div_ceil(height).next_multiple_of(TILE);
+    chunks_mut_above(output, band * height, MIN_PARALLEL_BYTES, |group, rows| {
+        for y in (0..height).step_by(TILE) {
+            let bottom = (y + TILE).min(height);
+            for (i, row) in rows.chunks_exact_mut(height).enumerate() {
+                let x = group * band + i;
+                for (j, value) in row[y..bottom].iter_mut().enumerate() {
+                    *value = input[(y + j) * width + x];
                 }
             }
         }
-    }
+    });
 }
 
 fn rows(data: &mut [Complex<f64>], width: usize, direction: FftDirection, planner: &mut FftPlannerScalar<f64>) -> PyResult<()> {
@@ -131,15 +133,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn transpose_handles_partial_bands_and_tiles() {
+        for (width, height) in [(17, 31), (257, 139), (129, 1025)] {
+            let input: Vec<_> = (0..width * height).map(|i| Complex::new(i as f64, 1.0)).collect();
+            let mut output = vec![Complex::default(); input.len()];
+            transpose(&input, &mut output, width, height);
+            for (i, &value) in output.iter().enumerate() {
+                assert_eq!(value, input[(i % height) * width + i / height]);
+            }
+        }
+    }
+
+    #[test]
     fn vector_transforms_match_the_scalar_planner_on_unaligned_inputs() {
         for width in [8, 16, 32, 64, 128, 512, 1024] {
             for direction in [FftDirection::Forward, FftDirection::Inverse] {
-                let mut data: Vec<_> = (0..width * 3 + 2).map(|i| Complex::new((i * 43 % 109) as f64 / 109.0, (i * 39 % 97) as f64 / 97.0)).collect();
+                let len = width * if width == 512 { 65 } else { 3 };
+                let mut data: Vec<_> = (0..len + 2).map(|i| Complex::new((i * 43 % 109) as f64 / 109.0, (i * 39 % 97) as f64 / 97.0)).collect();
                 let guards = (data[0], data[data.len() - 1]);
-                let mut expected = data[1..1 + width * 3].to_vec();
+                let mut expected = data[1..1 + len].to_vec();
                 FftPlannerScalar::new().plan_fft(width, direction).process(&mut expected);
-                radix_two(&mut data[1..1 + width * 3], width, direction).unwrap();
-                for (actual, expected) in data[1..1 + width * 3].iter().zip(expected) {
+                radix_two(&mut data[1..1 + len], width, direction).unwrap();
+                for (actual, expected) in data[1..1 + len].iter().zip(expected) {
                     assert!((*actual - expected).norm() <= width as f64 * 2e-15);
                 }
                 assert_eq!((data[0], data[data.len() - 1]), guards);
