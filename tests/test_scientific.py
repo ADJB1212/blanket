@@ -309,6 +309,16 @@ def test_hough_edge_counts_and_vote_limit(count: int) -> None:
         assert ImageFilter.hough_circles(mask, [1, 2], min_votes=count + 1) == []
 
 
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+def test_sparse_hough_votes_across_empty_blocks_and_tail(depth: int) -> None:
+    width, height = 129, 19
+    sample = bytes([1]) if depth == 8 else bytes([0, 1])
+    row = bytes((width - 1) * len(sample)) + sample
+    mask = Image.frombytes("L", (width, height), row * height, bit_depth=depth)
+    assert ImageFilter.hough_lines(mask, angles=[0], min_votes=height) == [ImageFilter.HoughLine(64, 0, height, 1)]
+    assert ImageFilter.hough_lines(mask, angles=[0], min_votes=height + 1) == []
+
+
 def test_hough_lines_parallel_angle_groups_match_single_angles() -> None:
     mask = Image.new("L", (151, 139), 255)
     angles = list(range(0, 175, 7))
