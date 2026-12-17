@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
-use std::simd::{Simd, StdFloat};
+use std::simd::{Simd, StdFloat, ToBytes};
 
 use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
@@ -147,7 +147,15 @@ fn edge_mask(image: &Image) -> PyResult<SampleReader<'_>> {
 
 fn edge_count(mask: &SampleReader<'_>) -> usize {
     if mask.bytes().len() != mask.sample_count() {
-        return edges(mask).count();
+        let (blocks, tail) = mask.bytes().as_chunks::<64>();
+        let count = blocks
+            .iter()
+            .map(|&block| {
+                let samples = Simd::<u16, 32>::from_ne_bytes(Simd::from_array(block));
+                samples.simd_ne(Simd::splat(0)).to_bitmask().count_ones() as usize
+            })
+            .sum::<usize>();
+        return count + tail.as_chunks::<2>().0.iter().filter(|&&sample| sample != [0; 2]).count();
     }
     let (blocks, tail) = mask.bytes().as_chunks::<64>();
     let count = blocks.iter().map(|&block| Simd::from_array(block).simd_ne(Simd::splat(0)).to_bitmask().count_ones() as usize).sum::<usize>();
