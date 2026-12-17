@@ -72,15 +72,17 @@ fn palette_remap<'py>(py: Python<'py>, entries: &[u8], channels: usize, position
 
 #[pyfunction]
 fn palette_web(py: Python<'_>) -> Bound<'_, PyBytes> {
-    let mut entries = vec![0; 30];
-    for blue in (0..=255).step_by(51) {
-        for green in (0..=255).step_by(51) {
-            for red in (0..=255).step_by(51) {
-                entries.extend_from_slice(&[red, green, blue]);
-            }
+    // Ten reserved colors precede the 6x6x6 cube, red varying fastest.
+    const ENTRIES: [[u8; 3]; 226] = {
+        let mut entries = [[0; 3]; 226];
+        let mut i = 0;
+        while i < 216 {
+            entries[10 + i] = [(i % 6) as u8 * 51, (i / 6 % 6) as u8 * 51, (i / 36) as u8 * 51];
+            i += 1;
         }
-    }
-    PyBytes::new(py, &entries)
+        entries
+    };
+    PyBytes::new(py, ENTRIES.as_flattened())
 }
 
 #[pyfunction]
