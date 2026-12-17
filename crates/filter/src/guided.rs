@@ -113,9 +113,10 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             let covariance = partial_bands(block);
             block.copy_from_slice(&pixels(std::array::from_fn(|c| covariance[c] - product[c]))[..block.len()]);
         }
-        let mut factors = if self_guided { copy(&covariance)? } else { std::mem::take(&mut covariance) };
-        for block in factors.chunks_mut(LANES) {
-            block.copy_from_slice(&pixels(factor(partial_bands(block), F64::splat(epsilon)))[..block.len()]);
+        if !self_guided {
+            for block in covariance.chunks_mut(LANES) {
+                block.copy_from_slice(&pixels(factor(partial_bands(block), F64::splat(epsilon)))[..block.len()]);
+            }
         }
         let mut output: Vec<Color> = zeros(target.len())?;
         let mut coefficients: Vec<[f64; 4]> = zeros(grid.len())?;
@@ -129,21 +130,19 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
                 }
                 box_mean(grid, &mut coefficients, &mut scratch, radius);
             }
-            for (i, ((block, guide), factors)) in coefficients.chunks_mut(LANES).zip(mean_guide.chunks(LANES)).zip(factors.chunks(LANES)).enumerate()
-            {
+            for ((block, guide), matrix) in coefficients.chunks_mut(LANES).zip(mean_guide.chunks(LANES)).zip(covariance.chunks(LANES)) {
                 let guide = partial_bands(guide);
                 let [x, y, z] = guide;
-                let (p, rhs) = if self_guided {
+                let packed = partial_bands(matrix);
+                let (p, rhs, factors) = if self_guided {
                     // Cov(guide, source band) is a column of the guide covariance.
-                    let start = i * LANES;
-                    let packed = partial_bands(&covariance[start..start + block.len()]);
                     let column = [[0, 1, 2], [1, 3, 4], [2, 4, 5]][channel];
-                    (guide[channel], column.map(|c| packed[c]))
+                    (guide[channel], column.map(|c| packed[c]), factor(packed, F64::splat(epsilon)))
                 } else {
                     let [r, g, b, p] = partial_bands(block);
-                    (p, [r - x * p, g - y * p, b - z * p])
+                    (p, [r - x * p, g - y * p, b - z * p], packed)
                 };
-                let [a, b, c] = solve(partial_bands(factors), rhs);
+                let [a, b, c] = solve(factors, rhs);
                 let intercept = p - (a * x + b * y + c * z);
                 block.copy_from_slice(&pixels([a, b, c, intercept])[..block.len()]);
             }
