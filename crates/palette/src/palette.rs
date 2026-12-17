@@ -308,7 +308,7 @@ fn render_gradient(segments: &[(Vec<f64>, usize)]) -> PyResult<Vec<u8>> {
             if value.is_nan() {
                 return Err(PyValueError::new_err("cannot convert float NaN to integer"));
             }
-            result.push(value.rem_euclid(256.0) as u8);
+            result.push(if (0.0..256.0).contains(&value) { value as u8 } else { value.rem_euclid(256.0) as u8 });
         }
     }
     Ok(result)
