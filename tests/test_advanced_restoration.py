@@ -251,6 +251,20 @@ def test_calibration_fits_and_corrects_chromatic_scale_and_vignetting_together()
         ImageFilter.estimate_vignetting(Image.new("L", (2, 2), 200))
 
 
+def test_focus_alignment_uses_the_same_snapshots_as_blending(monkeypatch):
+    frames = [Image.frombuffer("L", (16, 16), bytearray(range(256))) for _ in range(3)]
+    snapshot = type(frames[0])._native
+    calls = []
+
+    def read(source):
+        calls.append(id(source))
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(frames[0]), "_native", property(read))
+    assert ImageFilter.focus_stack(frames).size == (16, 16)
+    assert calls == [id(frame) for frame in frames]
+
+
 def test_focus_stack_blends_complementary_sharp_regions():
     y, x = np.indices((39, 61))
     sharp = (0.25 + 0.5 * ((x // 2 + y // 2) % 2)).astype(np.float32)

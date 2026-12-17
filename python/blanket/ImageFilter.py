@@ -56,6 +56,7 @@ from ._blanket import (
     filter_rank,
     filter_richardson_lucy,
     filter_unsharp,
+    ops_phase_correlate,
 )
 
 if TYPE_CHECKING:
@@ -819,9 +820,7 @@ def _bracket(images: Iterable[Image.Image], levels: int | None) -> tuple[Image.I
     return frames
 
 
-def _focus_offsets(frames: tuple[Image.Image, ...]) -> list[tuple[float, float]]:
-    from . import ImageOps
-
+def _focus_offsets(frames: tuple[Image.Image, ...], native: list[_Image]) -> list[tuple[float, float]]:
     first = frames[0]
     width, height = first.size
     if min(width, height) < 3 or len(frames) == 1:
@@ -833,12 +832,16 @@ def _focus_offsets(frames: tuple[Image.Image, ...]) -> list[tuple[float, float]]
         integer = round(value)
         return float(integer) if abs(value - integer) < 0.001 else value
 
-    reference = first if size == first.size else first.resize(size, Image.Resampling.BILINEAR)
+    def analysis(index: int) -> _Image:
+        if size == first.size:
+            return native[index]
+        return frames[index].resize(size, Image.Resampling.BILINEAR)._native
+
+    reference = analysis(0)
     offsets = [(0.0, 0.0)]
-    for frame in frames[1:]:
-        moving = frame if size == frame.size else frame.resize(size, Image.Resampling.BILINEAR)
-        alignment = ImageOps.phase_correlate(reference, moving)
-        offsets.append((shift(alignment.dx * width / size[0]), shift(alignment.dy * height / size[1])))
+    for i in range(1, len(frames)):
+        dx, dy, _, _ = ops_phase_correlate(reference, analysis(i), 0.0, 1.0, "hann")
+        offsets.append((shift(dx * width / size[0]), shift(dy * height / size[1])))
     return offsets
 
 
@@ -883,7 +886,7 @@ def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radi
     """
     frames = _bracket(images, levels)
     native = [frame._native for frame in frames]
-    offsets = _focus_offsets(frames) if align else [(0.0, 0.0)] * len(frames)
+    offsets = _focus_offsets(frames, native) if align else [(0.0, 0.0)] * len(frames)
     return _restored(frames[0], filter_focus_stack(native, offsets, focus_radius, levels))
 
 
