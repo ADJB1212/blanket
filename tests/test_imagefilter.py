@@ -372,6 +372,21 @@ def test_lut_reads_mutable_strided_array(dtype) -> None:
         assert source.filter(lut).tobytes() == source.filter(expected).tobytes()
 
 
+def test_lut_axis_reuse_preserves_callback_order_and_mutability():
+    calls = []
+
+    def track(r, g, b):
+        calls.append((r, g, b))
+        return r, g, b
+
+    first = ImageFilter.Color3DLUT.generate((2, 3, 4), track)
+    first.table[0] = 1.0
+    second = ImageFilter.Color3DLUT.generate((2, 3, 4), track)
+    assert second.table[0] == 0.0
+    second.transform(lambda r, g, b, *_: track(r, g, b), with_normals=True)
+    assert calls == [(x, y / 2, z / 3) for z in range(4) for y in range(3) for x in range(2)] * 3
+
+
 def test_lut_transform_copy_and_mutation() -> None:
     actual = ImageFilter.Color3DLUT.generate((2, 3, 4), lambda r, g, b: (r, g, b))
     expected = PillowFilter.Color3DLUT.generate((2, 3, 4), lambda r, g, b: (r, g, b))

@@ -1959,6 +1959,13 @@ def _lut_dimensions(x: int, y: int, z: int) -> tuple[int, int, int]:
     return x, y, z
 
 
+@lru_cache(maxsize=64)
+def _lut_axis(length: int) -> tuple[float, ...]:
+    if not 2 <= length <= 65:
+        raise ValueError("Size should be in [2, 65] range.")
+    return tuple(value / (length - 1) for value in range(length))
+
+
 def _lut_entry(values: tuple[float, ...], channels: int) -> tuple[float, ...]:
     if len(values) != channels:
         raise ValueError(f"invalid LUT callback result, expected {channels} channels, got {len(values)}")
@@ -2073,8 +2080,8 @@ class Color3DLUT(MultibandFilter):
         if channels not in (3, 4):
             raise ValueError("Only 3 or 4 output channels are supported")
         table: list[float] = []
-        axes = [[value / (length - 1) for value in range(length)] for length in dimensions]
-        for b, g, r in product(axes[2], axes[1], axes[0]):
+        red, green, blue = map(_lut_axis, dimensions)
+        for b, g, r in product(blue, green, red):
             table.extend(_lut_entry(callback(r, g, b), channels))
         return cls(dimensions, table, channels, target_mode, _copy_table=False)
 
@@ -2110,8 +2117,8 @@ class Color3DLUT(MultibandFilter):
         channels = channels or self.channels
         table: list[float] = []
         if with_normals:
-            axes = [[value / (length - 1) for value in range(length)] for length in self.size]
-            for index, (b, g, r) in enumerate(product(axes[2], axes[1], axes[0])):
+            red, green, blue = map(_lut_axis, self.size)
+            for index, (b, g, r) in enumerate(product(blue, green, red)):
                 source = index * self.channels
                 values = self.table[source : source + self.channels]
                 table.extend(_lut_entry(callback(r, g, b, *values), channels))
