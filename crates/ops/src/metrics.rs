@@ -351,26 +351,31 @@ fn statistics<const STRUCTURE: bool>(a: &[f64], b: &[f64], width: usize, weights
     ((ssim / count).clamp(-1.0, 1.0), (cs / count).clamp(-1.0, 1.0))
 }
 
-fn downsample(pixels: &[f64], width: usize) -> Vec<f64> {
+fn downsample(pixels: &mut Vec<f64>, width: usize) {
     let height = pixels.len() / width;
-    let mut output = Vec::with_capacity(width.div_ceil(2) * height.div_ceil(2));
+    let mut written = 0;
     let pairs = width / 2;
     for y in (0..height).step_by(2) {
-        let upper = &pixels[y * width..(y + 1) * width];
-        let lower = &pixels[(y + 1).min(height - 1) * width..][..width];
+        let upper = y * width;
+        let lower = (y + 1).min(height - 1) * width;
         let mut x = 0;
+        // Load both rows before overwriting the consumed prefix.
         while x + 16 <= 2 * pairs {
-            let (top_even, top_odd) = Simd::<f64, 8>::from_slice(&upper[x..]).deinterleave(Simd::<f64, 8>::from_slice(&upper[x + 8..]));
-            let (low_even, low_odd) = Simd::<f64, 8>::from_slice(&lower[x..]).deinterleave(Simd::<f64, 8>::from_slice(&lower[x + 8..]));
-            output.extend_from_slice(&((((top_even + top_odd) + low_even) + low_odd) * Simd::splat(0.25)).to_array());
+            let load = |i: usize| Simd::<f64, 8>::from_slice(&pixels[i..]).deinterleave(Simd::<f64, 8>::from_slice(&pixels[i + 8..]));
+            let (top_even, top_odd) = load(upper + x);
+            let (low_even, low_odd) = load(lower + x);
+            let values = (((top_even + top_odd) + low_even) + low_odd) * Simd::splat(0.25);
+            values.copy_to_slice(&mut pixels[written..written + 8]);
+            written += 8;
             x += 16;
         }
         for x in (x..width).step_by(2) {
             let x1 = (x + 1).min(width - 1);
-            output.push((upper[x] + upper[x1] + lower[x] + lower[x1]) * 0.25);
+            pixels[written] = (pixels[upper + x] + pixels[upper + x1] + pixels[lower + x] + pixels[lower + x1]) * 0.25;
+            written += 1;
         }
     }
-    output
+    pixels.truncate(written);
 }
 
 fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algorithm: &str) -> f64 {
@@ -402,7 +407,7 @@ fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algo
         }
         if level + 1 < levels {
             for plane in a[..=a_last].iter_mut().chain(&mut b[..=b_last]) {
-                *plane = downsample(plane, width);
+                downsample(plane, width);
             }
             width = width.div_ceil(2);
         }
@@ -527,7 +532,9 @@ mod tests {
                     expected.push((pixels[y * width + x] + pixels[y * width + x1] + pixels[y1 * width + x] + pixels[y1 * width + x1]) * 0.25);
                 }
             }
-            assert_eq!(downsample(&pixels, width), expected, "{width}x{height}");
+            let mut actual = pixels;
+            downsample(&mut actual, width);
+            assert_eq!(actual, expected, "{width}x{height}");
         }
     }
 }
