@@ -243,7 +243,7 @@ class ImageDraw:
         """
         if not isinstance(im, Image.Image):
             raise TypeError("image must be a Blanket Image")
-        im.load()
+        im._ensure_loaded()
         im._ensure_mutable()
         if mode is None:
             mode = im.mode
