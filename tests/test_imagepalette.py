@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_gamma_tables_are_independent() -> None:
+    first = ImagePalette.make_gamma_lut(2.2)
+    first[0] = 255
+    assert ImagePalette.make_gamma_lut(2.2)[0] == 0
+
+
 def test_native_remap_destination_limit() -> None:
     for count in (255, 256):
         mapping, entries = palette_remap(bytes(6), 3, [0] * (count - 1) + [1])

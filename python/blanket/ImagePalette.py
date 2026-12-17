@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"collections.abc", "array", "os", "pathlib", "blanket._palette", "math"}
+__lazy_modules__ = {"collections.abc", "array", "os", "pathlib", "blanket._palette"}
 
-import math
 import os
 from array import array
+from functools import lru_cache
 from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -373,6 +373,11 @@ def make_linear_lut(black: int, white: float) -> list[int]:
     return [int(white * value // 255) for value in range(256)]
 
 
+@lru_cache(maxsize=64)
+def _gamma_table(exp: float) -> tuple[int, ...]:
+    return tuple(palette_gamma(exp))
+
+
 def make_gamma_lut(exp: float) -> list[int]:
     """
     Return a 256-entry gamma correction lookup table.
@@ -391,7 +396,9 @@ def make_gamma_lut(exp: float) -> list[int]:
         256 gamma-corrected integer samples.
 
     """
-    if isinstance(exp, (int, float)) and 0 <= exp <= 1e300 and math.isfinite(exp):
+    if isinstance(exp, (int, float)) and 0 <= exp <= 1e300:
+        if type(exp) in (int, float):
+            return list(_gamma_table(exp))
         return palette_gamma(exp)
     return [int((value / 255.0) ** exp * 255.0 + 0.5) for value in range(256)]
 
