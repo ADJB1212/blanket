@@ -355,6 +355,10 @@ fn mutual_matches(left: &[(Point, Descriptor)], right: &[(Point, Descriptor)]) -
 #[pyfunction]
 fn ops_match_patches(py: Python<'_>, source: &Image, target: &Image, points: (Vec<Point>, Vec<Point>)) -> PyResult<Vec<Pair>> {
     py.detach(|| {
+        if std::ptr::eq(source, target) && points.0 == points.1 {
+            let patches = descriptors(source, points.0)?;
+            return Ok(mutual_matches(&patches, &patches));
+        }
         let source = descriptors(source, points.0)?;
         let target = descriptors(target, points.1)?;
         Ok(mutual_matches(&source, &target))
