@@ -47,8 +47,13 @@ impl Graph {
     }
 
     fn connect(&mut self, a: usize, b: usize) {
-        self.vertices[a].links.push(Link { target: b, segment: self.segments });
-        self.vertices[b].links.push(Link { target: a, segment: self.segments });
+        for (index, target) in [(a, b), (b, a)] {
+            let links = &mut self.vertices[index].links;
+            if links.is_empty() {
+                links.reserve_exact(2);
+            }
+            links.push(Link { target, segment: self.segments });
+        }
         self.segments += 1;
     }
 
