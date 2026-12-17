@@ -89,8 +89,8 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             }
             return blanket_core::buffers::output(image, image.size(), copy(image.raw_data()?)?);
         }
-        let input = source.read()?;
         if radius == 0 {
+            let input = source.read()?;
             guide_raster.validate()?;
             let mut output = reserved(target.len())?;
             output.extend((0..target.len()).map(|i| {
@@ -99,15 +99,11 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             }));
             return source.write(guide.size(), &output);
         }
-        let guidance = if self_guided {
-            None
-        } else if grid == target {
-            Some(guide_raster.read()?)
-        } else {
-            Some(reduce_guide(&guide_raster, grid)?)
-        };
-        let guidance = guidance.as_deref().unwrap_or(&input);
-        let mut mean_guide = copy(guidance)?;
+        if !self_guided {
+            source.validate()?;
+        }
+        let guidance = if grid == target { guide_raster.read()? } else { reduce_guide(&guide_raster, grid)? };
+        let mut mean_guide = copy(&guidance)?;
         mean(grid, &mut mean_guide, radius)?;
         let mut covariance: Vec<[f64; 6]> = zeros(grid.len())?;
         for (block, guide) in covariance.chunks_mut(LANES).zip(guidance.chunks(LANES)) {
@@ -129,9 +125,10 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
         let mut scratch = crate::working::mean_scratch(grid, radius)?;
         for channel in 0..source.colors {
             if !self_guided {
-                for ((block, guide), input) in coefficients.chunks_mut(LANES).zip(guidance.chunks(LANES)).zip(input.chunks(LANES)) {
+                for (i, (block, guide)) in coefficients.chunks_mut(LANES).zip(guidance.chunks(LANES)).enumerate() {
                     let [r, g, b] = partial_bands(guide);
-                    let p = partial_bands(input)[channel];
+                    let p =
+                        F64::from_array(std::array::from_fn(|lane| if lane < block.len() { source.sample(i * LANES + lane, channel) } else { 0.0 }));
                     block.copy_from_slice(&pixels([r * p, g * p, b * p, p])[..block.len()]);
                 }
                 box_mean(grid, &mut coefficients, &mut scratch, radius);

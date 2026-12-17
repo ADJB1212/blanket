@@ -122,11 +122,15 @@ impl<'a> Raster<'a> {
         Ok(result)
     }
 
+    pub(super) fn sample(&self, i: usize, channel: usize) -> f64 {
+        self.reader.get_f64(i * self.channels + channel) / self.maximum
+    }
+
     // Call validate before random access so invalid pixels outside a crop are rejected too.
     pub(super) fn color(&self, i: usize) -> Color {
         let mut result = [0.0; 3];
         for (channel, sample) in result[..self.colors].iter_mut().enumerate() {
-            *sample = self.reader.get_f64(i * self.channels + channel) / self.maximum;
+            *sample = self.sample(i, channel);
         }
         result
     }
