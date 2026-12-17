@@ -172,7 +172,8 @@ fn filter_non_local_means(
                 }
             }
         }
-        for (color, average) in colors.iter_mut().zip(&sums) {
+        drop((distances, scratch, columns));
+        for (color, average) in colors.iter_mut().zip(sums) {
             *color = average.color(raster.colors);
         }
         raster.write(image.size(), &colors)
