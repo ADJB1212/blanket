@@ -118,6 +118,18 @@ impl<'a> Raster<'a> {
 
     pub(super) fn read(&self) -> PyResult<Vec<Color>> {
         let mut result = reserved(self.grid.len())?;
+        self.visit(|pixels| result.extend_from_slice(pixels))?;
+        Ok(result)
+    }
+
+    pub(super) fn validate(&self) -> PyResult<()> {
+        if self.image.pixel_mode().is_float() {
+            self.visit(|_| {})?;
+        }
+        Ok(())
+    }
+
+    fn visit(&self, mut consume: impl FnMut(&[Color])) -> PyResult<()> {
         let end = self.grid.len() / 16 * 16;
         let scale = Simd::<f64, 16>::splat(self.maximum);
         let minimum = Simd::splat(0.0);
@@ -138,7 +150,7 @@ impl<'a> Raster<'a> {
                 }
             }
             let pixels: [Color; 16] = std::array::from_fn(|j| std::array::from_fn(|c| bands[c][j]));
-            result.extend_from_slice(&pixels);
+            consume(&pixels);
         }
         for i in end..self.grid.len() {
             let mut color = [0.0; 3];
@@ -148,9 +160,9 @@ impl<'a> Raster<'a> {
                     return Err(invalid());
                 }
             }
-            result.push(color);
+            consume(&[color]);
         }
-        Ok(result)
+        Ok(())
     }
 
     pub(super) fn write(&self, size: (u32, u32), colors: &[Color]) -> PyResult<Image> {

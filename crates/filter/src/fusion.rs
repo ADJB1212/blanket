@@ -281,7 +281,7 @@ fn fuse(images: &[&Image], offsets: &[(f64, f64)], levels: Option<usize>, blend:
     }
     let reference = Raster::new(first)?;
     if images.len() == 1 {
-        reference.read()?;
+        reference.validate()?;
         return output(first, first.size(), copy(first.raw_data()?)?);
     }
     let overlap = Overlap::new(reference.grid, offsets)?;
