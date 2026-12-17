@@ -52,6 +52,7 @@ impl Detector {
         let bins = row.len();
         let x_lanes = Simd::<f64, 16>::from_array(std::array::from_fn(|i| i as f64));
         let end = self.width / 16 * 16;
+        let byte_mask = source.bytes().len() == source.sample_count();
 
         row.fill(0.);
         let direction = angle.rem_euclid(360.).to_radians().sin_cos();
@@ -59,6 +60,9 @@ impl Detector {
             let start = y * self.width;
             let projected_y = (y as f64 - self.cy) * direction.0;
             for x in (0..end).step_by(16) {
+                if byte_mask && source.bytes()[start + x..][..16] == [0; 16] {
+                    continue;
+                }
                 let values = source.band_f64(start + x, 0);
                 let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
                 if !active.any() {
