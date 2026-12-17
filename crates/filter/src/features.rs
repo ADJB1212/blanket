@@ -94,7 +94,7 @@ fn peak_offset(before: f64, center: f64, after: f64) -> f64 {
     if curvature < 0.0 { (0.5 * (before - after) / curvature).clamp(-0.5, 0.5) } else { 0.0 }
 }
 
-fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
+fn edge_paths(response: CannyResponse, width: usize) -> Polylines {
     let mut graph = Graph::default();
     if !response.mask.contains(&255) {
         return Vec::new();
@@ -126,6 +126,7 @@ fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
             }
         }
     }
+    drop((response, vertices));
     graph.paths()
 }
 
@@ -136,7 +137,7 @@ fn filter_edge_paths(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: 
         let width = image.width() as usize;
         let source = edges::luminance(image)?;
         let response = edges::canny(source, width, image.height() as usize, low, high, sigma as f32)?;
-        Ok(edge_paths(&response, width))
+        Ok(edge_paths(response, width))
     })
 }
 
