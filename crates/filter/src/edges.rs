@@ -172,7 +172,6 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
         *value /= sum;
     }
     let mut temporary = zeros::<f32>(source.len())?;
-    let mut output = zeros::<f32>(source.len())?;
     // Taps are applied in kernel order for every pixel, so sums match a per-pixel loop.
     let band = width * 16;
     let last = width as isize - 1;
@@ -198,7 +197,9 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
             }
         }
     });
+    let mut output = source;
     chunks_mut_above(&mut output, band, MIN_PARALLEL_BYTES, |index, rows| {
+        rows.fill(0.0);
         for (row, dst) in rows.chunks_exact_mut(width).enumerate() {
             let y = (index * 16 + row) as isize;
             for (k, &weight) in kernel.iter().enumerate() {
