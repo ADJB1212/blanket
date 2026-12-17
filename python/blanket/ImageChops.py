@@ -135,10 +135,9 @@ def logical_xor(image1: Image.Image, image2: Image.Image) -> Image.Image:
 def _binary(image1: Image.Image, image2: Image.Image, operation: str, scale: float = 1.0, offset: int = 0) -> Image.Image:
     """Apply native channel arithmetic and copy metadata from the first image."""
     image1._ensure_loaded()
-    image2._ensure_loaded()
-    first = image1._native
-    second = first if image1 is image2 else image2._native
-    result = Image.Image(chops_binary(first, second, operation, scale, offset))
+    if image2 is not image1:
+        image2._ensure_loaded()
+    result = Image.Image(chops_binary(*Image._native_pair(image1, image2), operation, scale, offset))
     result._info = image1._metadata_info()
     return result
 
