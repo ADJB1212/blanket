@@ -94,6 +94,22 @@ def test_antialiased_shapes_normalize_each_ink_once(monkeypatch):
     assert calls == ["red", "white"]
 
 
+def test_histogram_masks_skip_pixel_accessors(monkeypatch):
+    image = Image.new("L", (7, 3), 17)
+    mask = Image.new("L", image.size, 255)
+
+    def no_access(*args):
+        pytest.fail("allocated unused mask accessor")
+
+    monkeypatch.setattr(Image, "PixelAccess", no_access)
+    for coverage in (mask, image):
+        assert image.histogram(coverage)[17] == 21
+        assert image.entropy(coverage) == 0
+    mask.close()
+    with pytest.raises(ValueError, match="closed"):
+        image.histogram(mask)
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 

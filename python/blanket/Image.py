@@ -2748,13 +2748,15 @@ class Image:
 
         """
         self._ensure_loaded()
+        wide = self.mode in ("I", "F")
         if mask is not None:
-            mask.load()
-            if self.mode in ("I", "F"):
+            if mask is not self:
+                mask._ensure_loaded()
+            if wide:
                 raise ValueError("image has wrong mode")
             if mask.mode not in ("1", "L"):
                 raise ValueError("bad transparency mask")
-        if self.mode in ("I", "F"):
+        if wide:
             return wide_histogram(self._native, None, extrema)
         return ops_histogram(*_native_with_mask(self, mask))
 
@@ -2978,8 +2980,8 @@ class Image:
 
         """
         self._ensure_loaded()
-        if mask is not None:
-            mask.load()
+        if mask is not None and mask is not self:
+            mask._ensure_loaded()
         return ops_entropy(*_native_with_mask(self, mask), extrema)
 
     def transpose(self, method: int) -> Image:
