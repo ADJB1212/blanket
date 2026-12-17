@@ -284,10 +284,21 @@ fn stat_extrema<'py>(histogram: &Bound<'py, PyAny>, bins: usize) -> PyResult<Bou
     Ok(result)
 }
 
+fn occupied_blocks(histogram: &[u64]) -> std::ops::Range<usize> {
+    if histogram.len() <= 256 {
+        return 0..histogram.len() / 8 * 8;
+    }
+    match blanket_core::pixels::histogram_bounds(histogram) {
+        Some((first, last)) => first / 8 * 8..(last + 1).next_multiple_of(8).min(histogram.len() / 8 * 8),
+        None => 0..0,
+    }
+}
+
 fn weighted_sum(histogram: &[u64], squared: bool) -> f64 {
     let mut result = 0.0;
     let end = if histogram.len() > 256 { histogram.len() / 8 * 8 } else { 0 };
-    for i in (0..end).step_by(8) {
+    let blocks = if end == 0 { 0..0 } else { occupied_blocks(histogram) };
+    for i in blocks.step_by(8) {
         let counts = Simd::<u64, 8>::from_slice(&histogram[i..]);
         let indices = Simd::<u64, 8>::from_array(std::array::from_fn(|lane| (i + lane) as u64));
         if !squared && counts.simd_gt(Simd::splat(u64::MAX / 65535)).any() {
@@ -380,7 +391,7 @@ fn stat_variance(py: Python<'_>, histogram: Histogram<'_>, counts: Vec<u128>, su
 fn centered_sum(histogram: &[u64], mean: f64) -> f64 {
     let end = histogram.len() / 8 * 8;
     let mut sum = 0.0;
-    for i in (0..end).step_by(8) {
+    for i in occupied_blocks(histogram).step_by(8) {
         let counts = Simd::<u64, 8>::from_slice(&histogram[i..]);
         let positions = Simd::<f64, 8>::from_array(std::array::from_fn(|lane| (i + lane) as f64));
         let difference = positions - Simd::splat(mean);
