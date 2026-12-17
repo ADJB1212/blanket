@@ -96,6 +96,16 @@ fn stat_histogram2d<'py>(py: Python<'py>, x: &Image, y: &Image, bins: (usize, us
             }
             return Ok(output);
         }
+        if count >= 4096 && x.pixel_mode() == PixelMode::L && y.pixel_mode() == PixelMode::L && x.bit_depth() == 8 && y.bit_depth() == 8 {
+            let cols = std::array::from_fn::<_, 256, _>(|i| bin(i as f64, x_range, bins.0));
+            let rows = std::array::from_fn::<_, 256, _>(|i| bin(i as f64, y_range, bins.1).map(|row| row * bins.0));
+            for (&a, &b) in xs.bytes().iter().zip(ys.bytes()) {
+                if let (Some(col), Some(row)) = (cols[usize::from(a)], rows[usize::from(b)]) {
+                    output[row + col] += 1;
+                }
+            }
+            return Ok(output);
+        }
         let end = count / 16 * 16;
         for start in (0..end).step_by(16) {
             let (x_mask, cols) = range_bins(xs.band_f64(start, 0), x_range, bins.0, x_direct);
