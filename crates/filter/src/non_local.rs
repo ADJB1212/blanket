@@ -122,7 +122,7 @@ fn filter_non_local_means(
         let mut sums = reserved(grid.len())?;
         sums.extend(colors.iter().map(|&color| Average { color, luma_weight: 1.0, chroma_weight: 1.0 }));
         let mut distances = zeros(padded.len())?;
-        let mut scratch = zeros(padded.len())?;
+        let mut scratch = crate::working::mean_scratch(padded, radius)?;
         let mut columns = reserved(padded.width)?;
         let horizontal = horizontal as isize;
         for dy in 0..=vertical {
