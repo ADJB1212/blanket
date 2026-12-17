@@ -259,7 +259,7 @@ fn normalized_planes(image: &Image, data: &[u8]) -> PyResult<[Vec<f64>; 3]> {
     Ok([red, green, blue])
 }
 
-fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f64, f64) {
+fn statistics<const STRUCTURE: bool>(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f64, f64) {
     let height = a.len() / width;
     let output_width = width - WINDOW + 1;
     let output_height = height - WINDOW + 1;
@@ -317,11 +317,15 @@ fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f
             let vb = (bb - mb * mb).simd_max(zero);
             let covariance = ab - ma * mb;
             let contrast = (two * covariance + c2) / (va + vb + c2);
-            let structure = (two * ma * mb + c1) / (ma * ma + mb * mb + c1) * contrast;
-            // Lanes are summed in pixel order to match the scalar accumulation.
-            for (contrast, structure) in contrast.to_array().into_iter().zip(structure.to_array()) {
-                cs += contrast;
-                ssim += structure;
+            // Sum lanes in pixel order to match the scalar accumulation.
+            for value in contrast.to_array() {
+                cs += value;
+            }
+            if STRUCTURE {
+                let structure = (two * ma * mb + c1) / (ma * ma + mb * mb + c1) * contrast;
+                for value in structure.to_array() {
+                    ssim += value;
+                }
             }
             x += LANES;
         }
@@ -338,7 +342,9 @@ fn statistics(a: &[f64], b: &[f64], width: usize, weights: &[f64; WINDOW]) -> (f
             let covariance = ab - ma * mb;
             let contrast = (2.0 * covariance + C2) / (va + vb + C2);
             cs += contrast;
-            ssim += (2.0 * ma * mb + C1) / (ma * ma + mb * mb + C1) * contrast;
+            if STRUCTURE {
+                ssim += (2.0 * ma * mb + C1) / (ma * ma + mb * mb + C1) * contrast;
+            }
         }
     }
     let count = (output_width * output_height) as f64;
@@ -376,11 +382,16 @@ fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algo
     let levels = if algorithm == "ssim" { 1 } else { WEIGHTS.len() };
     for (level, &weight) in WEIGHTS.iter().enumerate().take(levels) {
         let update = |(channel, score): (usize, &mut f64)| {
-            let (ssim, cs) = statistics(&a[channel.min(a_last)], &b[channel.min(b_last)], width, &weights);
-            if levels == 1 {
-                *score = ssim;
+            let (left, right) = (&a[channel.min(a_last)], &b[channel.min(b_last)]);
+            let value = if level + 1 == levels {
+                statistics::<true>(left, right, width, &weights).0
             } else {
-                *score *= (if level + 1 == levels { ssim } else { cs }).max(0.0).powf(weight);
+                statistics::<false>(left, right, width, &weights).1
+            };
+            if levels == 1 {
+                *score = value;
+            } else {
+                *score *= value.max(0.0).powf(weight);
             }
         };
         let bands = &mut scores[..=last_channel];
@@ -498,7 +509,7 @@ mod tests {
             let (a, b) = (make(1), make(5));
             for channel in 0..3 {
                 assert_eq!(
-                    statistics(&plane(&a, channel), &plane(&b, channel), width, &weights),
+                    statistics::<true>(&plane(&a, channel), &plane(&b, channel), width, &weights),
                     scalar_statistics(&a, &b, width, channel, &weights)
                 );
             }
