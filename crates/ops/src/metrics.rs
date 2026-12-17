@@ -138,6 +138,24 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
                 const CHUNK_BYTES: usize = CHUNK_PIXELS * 12;
                 let mut map = blanket_core::buffers::buffer((w, h), 12)?;
                 let write = |(i, chunk): (usize, &mut [u8])| {
+                    if packed && matches!(reference.pixel_mode(), PixelMode::L | PixelMode::Rgb) {
+                        let gray = reference.pixel_mode() == PixelMode::L;
+                        let start = i * CHUNK_PIXELS * if gray { 1 } else { 3 };
+                        let errors = a[start..].iter().zip(&b[start..]).map(|(&x, &y)| {
+                            let diff = NORMALIZED_BYTES[usize::from(x)] - NORMALIZED_BYTES[usize::from(y)];
+                            (diff.abs() as f32).to_le_bytes()
+                        });
+                        if gray {
+                            for (pixel, error) in chunk.as_chunks_mut::<12>().0.iter_mut().zip(errors) {
+                                pixel.copy_from_slice([error; 3].as_flattened());
+                            }
+                        } else {
+                            for (dst, error) in chunk.as_chunks_mut::<4>().0.iter_mut().zip(errors) {
+                                *dst = error;
+                            }
+                        }
+                        return Ok(());
+                    }
                     for (dst, pixel) in chunk.as_chunks_mut::<12>().0.iter_mut().zip(errors(i * CHUNK_PIXELS)) {
                         let bytes = pixel?.map(|error| (error as f32).to_le_bytes());
                         dst.copy_from_slice(bytes.as_flattened());
