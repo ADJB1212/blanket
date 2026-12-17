@@ -11,11 +11,12 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
 _GIMP_COMMENT = re.compile(rb"\w+:|#")
+_GRAY_ENTRIES = tuple(bytes([value]) * 3 for value in range(256))
 
 
 def _text_palette(stream: BinaryIO) -> tuple[bytes, str]:
     """Read indexed grayscale or RGB text entries into a 256-color palette."""
-    entries = [bytes([value]) * 3 for value in range(256)]
+    entries = list(_GRAY_ENTRIES)
     for line in stream:
         if line.startswith(b"#"):
             continue
