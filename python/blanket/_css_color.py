@@ -52,6 +52,9 @@ def _number(component: str, scale: float = 1, *, hue: bool = False) -> float:
     """Parse a CSS component, scaling percentages or normalizing hue to degrees."""
     if component == "none":
         return 0.0
+    if len(component) <= 3 and component.isascii() and component.isdecimal():
+        value = float(component)
+        return (value % 360) / 360 * 360 if hue else value
     match = _NUMBER.fullmatch(component)
     if match is None:
         raise ValueError("invalid color component")
