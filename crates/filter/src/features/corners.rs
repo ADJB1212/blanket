@@ -20,6 +20,17 @@ const RESPONSE_LANES: usize = 4;
 type Responses = Simd<f64, RESPONSE_LANES>;
 
 fn harris<const VECTOR: bool>(source: &[f32], width: usize, height: usize, response: &mut [f64]) -> PyResult<()> {
+    // The tensor and gradient each read one neighboring row in either direction.
+    let rows = (65536 / width).max(16);
+    for start in (2..height - 2).step_by(rows) {
+        let end = (start + rows).min(height - 2);
+        let region = (start - 2) * width..(end + 2) * width;
+        harris_strip::<VECTOR>(&source[region.clone()], width, end - start + 4, &mut response[region])?;
+    }
+    Ok(())
+}
+
+fn harris_strip<const VECTOR: bool>(source: &[f32], width: usize, height: usize, response: &mut [f64]) -> PyResult<()> {
     let (gx, gy) = edges::gradients::<true>(source, width, height, (1.0, 2.0))?;
     for y in 2..height - 2 {
         let mut x = 2;
@@ -227,7 +238,7 @@ mod tests {
     #[test]
     fn vector_corner_responses_match_scalar_with_unaligned_rows_and_tails() {
         for width in [7, 8, 9, 10, 13, 14, 15, 21, 22, 23, 37] {
-            for height in [7, 11, 18] {
+            for height in [7, 11, 18, 37] {
                 let count = width * height;
                 let input: Vec<_> = (0..count + 2).map(|i| ((i * 719 + i / 31 * 331) % 4093) as f32 / 4093.0).collect();
                 let input = &input[1..=count];
