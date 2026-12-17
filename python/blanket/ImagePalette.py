@@ -410,6 +410,17 @@ def make_gamma_lut(exp: float) -> list[int]:
     return [int((value / 255.0) ** exp * 255.0 + 0.5) for value in range(256)]
 
 
+@lru_cache(maxsize=4)
+def _ramp(channels: int, reverse: bool) -> tuple[int, ...]:
+    return tuple(palette_ramp(channels, reverse))
+
+
+def _ramp_palette(mode: str, reverse: bool) -> ImagePalette:
+    palette = ImagePalette(mode)
+    palette.palette = list(_ramp(len(mode), reverse))
+    return palette
+
+
 def negative(mode: str = "RGB") -> ImagePalette:
     """
     Create a descending grayscale palette.
@@ -428,7 +439,7 @@ def negative(mode: str = "RGB") -> ImagePalette:
         A palette running from white to black.
 
     """
-    return ImagePalette(mode, palette_ramp(len(mode), True))
+    return _ramp_palette(mode, True)
 
 
 def random(mode: str = "RGB") -> ImagePalette:
@@ -501,7 +512,7 @@ def wedge(mode: str = "RGB") -> ImagePalette:
         A palette running from black to white.
 
     """
-    return ImagePalette(mode, palette_ramp(len(mode), False))
+    return _ramp_palette(mode, False)
 
 
 def load(filename: str | bytes | os.PathLike[str] | os.PathLike[bytes]) -> tuple[bytes, str]:

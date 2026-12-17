@@ -17,6 +17,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
+def test_grayscale_ramps_are_independent(factory):
+    palette = factory("RGBA")
+    expected = palette.tobytes()
+    palette.palette[0] ^= 255
+    assert factory("RGBA").tobytes() == expected
+
+
 def test_linear_tables_are_independent() -> None:
     first = ImagePalette.make_linear_lut(0, 123)
     first[-1] = 0
