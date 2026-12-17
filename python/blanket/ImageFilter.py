@@ -967,9 +967,7 @@ def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: f
     if not isinstance(mask, Image.Image):
         raise TypeError("mask must be a Blanket Image")
     mask._ensure_loaded()
-    result = Image.Image(filter_distance_field(mask._native, threshold, max_distance))
-    result.info.update(mask._metadata_info())
-    return result
+    return _restored(mask, filter_distance_field(mask._native, threshold, max_distance))
 
 
 def _gradients(image: Image.Image, operator: str) -> tuple[Image.Image, Image.Image]:
