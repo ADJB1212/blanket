@@ -128,14 +128,22 @@ pub(super) fn fft2(values: &mut [Complex<f64>], width: usize, direction: FftDire
     let columns = planner.plan_fft(height, direction);
     let mut scratch = zeros(rows.get_inplace_scratch_len().max(columns.get_inplace_scratch_len()))?;
     rows.process_with_scratch(values, &mut scratch);
-    let mut column = zeros(height)?;
-    for x in 0..width {
-        for (y, value) in column.iter_mut().enumerate() {
-            *value = values[y * width + x];
+    // Keep very tall, narrow transforms within one column of extra storage.
+    let batch = width.min((CHUNK_PIXELS / height).clamp(1, 8));
+    let mut block = zeros(height * batch)?;
+    for x in (0..width).step_by(batch) {
+        let count = batch.min(width - x);
+        let block = &mut block[..height * count];
+        for (y, row) in values.chunks_exact(width).enumerate() {
+            for (k, &value) in row[x..x + count].iter().enumerate() {
+                block[k * height + y] = value;
+            }
         }
-        columns.process_with_scratch(&mut column, &mut scratch);
-        for (y, &value) in column.iter().enumerate() {
-            values[y * width + x] = value;
+        columns.process_with_scratch(block, &mut scratch);
+        for (y, row) in values.chunks_exact_mut(width).enumerate() {
+            for (k, value) in row[x..x + count].iter_mut().enumerate() {
+                *value = block[k * height + y];
+            }
         }
     }
     Ok(())
@@ -332,7 +340,7 @@ mod tests {
 
     #[test]
     fn fft_round_trip_on_rectangular_and_prime_sizes() {
-        for (width, height) in [(3, 5), (16, 17), (31, 19), (64, 32)] {
+        for (width, height) in [(3, 5), (16, 17), (31, 19), (64, 32), (9, 2051), (17, 257)] {
             let original: Vec<_> = (0..width * height).map(|i| Complex::new((i * 17 % 251) as f64, 0.0)).collect();
             let mut values = original.clone();
             let mut planner = FftPlannerScalar::new();
