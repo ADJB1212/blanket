@@ -40,6 +40,25 @@ def test_identity_resize_skips_canvas(mode, monkeypatch):
     assert image.info["items"] == [1]
 
 
+def test_tone_tables_reuse_only_immutable_inputs():
+    image = Image.frombytes("L", (2, 1), b"\x7f\x80")
+
+    class Threshold:
+        __hash__ = None
+        value = 128.0
+
+        def __float__(self):
+            return self.value
+
+    threshold = Threshold()
+    assert ImageOps.solarize(image, threshold).tobytes() == b"\x7f\x7f"
+    threshold.value = 127.0
+    assert ImageOps.solarize(image, threshold).tobytes() == b"\x80\x7f"
+    for bits in (0, 9, 2**2048):
+        with pytest.raises(ValueError, match="bits must"):
+            ImageOps.posterize(image, bits)
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 

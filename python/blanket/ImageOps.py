@@ -14,6 +14,7 @@ from __future__ import annotations
 __lazy_modules__ = {"collections.abc", "operator"}
 
 from dataclasses import dataclass
+from functools import lru_cache
 from operator import index
 from typing import TYPE_CHECKING, Protocol, cast, overload
 
@@ -839,6 +840,11 @@ def _tone_result(image: Image.Image, native: _Image, key: bytes | None) -> Image
     return result
 
 
+@lru_cache(maxsize=265)
+def _tone_table(operation: str, value: int = 0) -> bytes:
+    return ops_tone_lut(operation, value)
+
+
 def _lut(image: Image.Image, table: bytes, *, palette: bool = False) -> Image.Image:
     """Apply a clamped 8-bit lookup table to an L or RGB image."""
     if image.mode == "P":
@@ -1415,7 +1421,7 @@ def invert(image: Image.Image) -> Image.Image:
     _require_image(image)
     if image.mode in ("1", "L", "RGB"):
         return ImageChops.invert(image)
-    return _lut(image, ops_tone_lut("invert"), palette=True)
+    return _lut(image, _tone_table("invert"), palette=True)
 
 
 def mirror(image: Image.Image) -> Image.Image:
@@ -1466,9 +1472,11 @@ def posterize(image: Image.Image, bits: int) -> Image.Image:
     """
     _require_image(image)
     bits = index(bits)
-    if not 1 <= bits <= 8:
-        raise ValueError(f"bits must be between or equal to 1 and 8, got {bits}")
-    return _lut(image, ops_tone_lut("posterize", bits), palette=True)
+    try:
+        table = _tone_table("posterize", bits)
+    except (ValueError, OverflowError):
+        raise ValueError(f"bits must be between or equal to 1 and 8, got {bits}") from None
+    return _lut(image, table, palette=True)
 
 
 def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
@@ -1492,7 +1500,8 @@ def solarize(image: Image.Image, threshold: int = 128) -> Image.Image:
 
     """
     _require_image(image)
-    return _lut(image, ops_tone_lut("solarize", threshold), palette=True)
+    table = _tone_table("solarize", threshold) if type(threshold) is int and 0 <= threshold <= 255 else ops_tone_lut("solarize", threshold)
+    return _lut(image, table, palette=True)
 
 
 @overload
