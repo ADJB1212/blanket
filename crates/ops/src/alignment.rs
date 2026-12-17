@@ -6,6 +6,7 @@ use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
 use blanket_core::buffers::{copy, reserved};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
 use blanket_core::pixels::{load, load_sample_bytes};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -231,22 +232,26 @@ fn rotate(source: &[f64], width: usize, angle: f64, window: Option<&(Vec<f64>, V
     let sample = |x: isize, y: isize| {
         if x >= 0 && y >= 0 && x < width as isize && y < height as isize { source[y as usize * width + x as usize] } else { 0.0 }
     };
-    for (j, row) in result.chunks_exact_mut(width).enumerate() {
-        let y = j as f64 - cy;
-        for (i, out) in row.iter_mut().enumerate() {
-            let x = i as f64 - cx;
-            let sx = cx + cos * x - sin * y;
-            let sy = cy + sin * x + cos * y;
-            let ix = sx.floor() as isize;
-            let iy = sy.floor() as isize;
-            let fx = sx - ix as f64;
-            let fy = sy - iy as f64;
-            let value = (sample(ix, iy) * (1.0 - fx) + sample(ix + 1, iy) * fx) * (1.0 - fy)
-                + (sample(ix, iy + 1) * (1.0 - fx) + sample(ix + 1, iy + 1) * fx) * fy;
-            let weight = window.map_or(1.0, |(xs, ys)| xs[i] * ys[j]);
-            *out = Complex::new(value * weight, 0.0);
+    let rows = CHUNK_PIXELS.div_ceil(width);
+    chunks_mut_above(result, rows * width, MIN_PARALLEL_BYTES, |group, chunk| {
+        for (offset, row) in chunk.chunks_exact_mut(width).enumerate() {
+            let j = group * rows + offset;
+            let y = j as f64 - cy;
+            for (i, out) in row.iter_mut().enumerate() {
+                let x = i as f64 - cx;
+                let sx = cx + cos * x - sin * y;
+                let sy = cy + sin * x + cos * y;
+                let ix = sx.floor() as isize;
+                let iy = sy.floor() as isize;
+                let fx = sx - ix as f64;
+                let fy = sy - iy as f64;
+                let value = (sample(ix, iy) * (1.0 - fx) + sample(ix + 1, iy) * fx) * (1.0 - fy)
+                    + (sample(ix, iy + 1) * (1.0 - fx) + sample(ix + 1, iy + 1) * fx) * fy;
+                let weight = window.map_or(1.0, |(xs, ys)| xs[i] * ys[j]);
+                *out = Complex::new(value * weight, 0.0);
+            }
         }
-    }
+    });
 }
 
 #[pyfunction]
