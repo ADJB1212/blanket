@@ -80,6 +80,20 @@ def test_bitmap_reads_one_mapped_snapshot_and_handles_self_mask(monkeypatch):
     assert image == expected
 
 
+def test_antialiased_shapes_normalize_each_ink_once(monkeypatch):
+    draw = ImageDraw.Draw(Image.new("RGB", (8, 8)), antialias=True)
+    calls = []
+    ink = draw._ink
+
+    def tracked(value):
+        calls.append(value)
+        return ink(value)
+
+    monkeypatch.setattr(draw, "_ink", tracked)
+    draw.rectangle((1, 1, 6, 6), fill="red", outline="white")
+    assert calls == ["red", "white"]
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 

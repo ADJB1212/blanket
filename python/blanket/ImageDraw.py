@@ -438,7 +438,9 @@ class ImageDraw:
         if not self.antialias:
             draw_curve(self.im._native, self._bounds(xy), start, end, index(width), "arc", False, self._ink(fill), bool(self.blend))
             return
-        self._path(self._curve(xy, start, end), fill, width=index(width))
+        points = self._curve(xy, start, end)
+        width = index(width)
+        self._path(points, self._ink(fill), width=width)
 
     def chord(self, xy: Coords, start: float, end: float, fill: Fill = None, outline: Color = None, width: int = 1) -> None:
         """
@@ -637,7 +639,7 @@ class ImageDraw:
             self._ink(fill)
             self.im._native.load()
             return
-        self._path(points, fill, width=max(1, width))
+        self._path(points, self._ink(fill), width=max(1, width))
 
     def bezier(self, xy: Coords, fill: Color = None, width: int = 1) -> None:
         """
@@ -768,10 +770,10 @@ class ImageDraw:
         """Sample a clockwise elliptical arc, returning no points for zero sweep."""
         return draw_arc_points(self._bounds(xy), start, end)
 
-    def _path(self, points: Sequence[tuple[float, float]], fill: Color, *, width: int = 1, closed: bool = False, filled: bool = False) -> None:
+    def _path(self, points: Sequence[tuple[float, float]], ink: float | tuple[float, ...], *, width: int = 1, closed: bool = False, filled: bool = False) -> None:
         """Rasterize a path using the context's ink, blend, and coverage settings."""
         style = "fill" if filled else ("outline" if closed else "line")
-        draw_path(self.im._native, list(points), self._ink(fill), width, style, bool(self.blend), truth(self.antialias))
+        draw_path(self.im._native, list(points), ink, width, style, bool(self.blend), truth(self.antialias))
 
     def _shape(self, points: Sequence[tuple[float, float]], fill: Fill, outline: Color, width: int) -> None:
         """Fill a closed path, then draw its distinct positive-width outline."""
