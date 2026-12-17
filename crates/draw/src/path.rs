@@ -50,7 +50,14 @@ pub(crate) fn parse_points(xy: &Bound<'_, PyAny>) -> PyResult<Vec<(f64, f64)>> {
     let mut pending = None;
     for value in xy.try_iter()? {
         let value = value?;
-        if value.is_instance_of::<PyTuple>() || value.is_instance_of::<PyList>() {
+        if pending.is_none()
+            && let Ok(pair) = value.cast_exact::<PyTuple>()
+        {
+            if pair.len() != 2 {
+                return Err(PyValueError::new_err("coordinate list must contain exactly 2 coordinates"));
+            }
+            points.push((coordinate(&pair.get_item(0)?)?, coordinate(&pair.get_item(1)?)?));
+        } else if value.is_instance_of::<PyTuple>() || value.is_instance_of::<PyList>() {
             if value.len()? != 2 {
                 return Err(PyValueError::new_err("coordinate list must contain exactly 2 coordinates"));
             }
