@@ -225,9 +225,9 @@ def functional_rgb(value: str) -> tuple[int, ...]:
     if len(tokens) != 3:
         raise ValueError("expected three color components")
     if model in ("rgb", "rgba"):
-        if legacy and len({v.endswith("%") for v in tokens}) != 1:
+        if legacy and not (tokens[0].endswith("%") == tokens[1].endswith("%") == tokens[2].endswith("%")):
             raise ValueError("legacy RGB components must use the same units")
-        rgb = tuple(_clamp(_number(v, 255) / 255) for v in tokens)
+        rgb = tuple(_number(v, 255) / 255 for v in tokens)
     elif model in ("hsl", "hsla", "hwb", "hsv", "hsb"):
         if legacy and any(not v.endswith("%") for v in tokens[1:]):
             raise ValueError("expected percentage components")
