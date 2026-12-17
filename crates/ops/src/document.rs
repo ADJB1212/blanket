@@ -279,17 +279,25 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
         }
         let mut foreground = foreground_mask(&samples, level, contrast);
         let mut queue = VecDeque::new();
-        let mut largest = Vec::new();
-        let mut component = Vec::new();
+        let mut largest = 0;
+        let mut rows = vec![(width, 0); height];
+        let mut current = rows.clone();
+        let mut dirty = 0..0;
         for seed in 0..foreground.len() {
             if !foreground[seed] {
                 continue;
             }
             queue.push_back(seed);
             foreground[seed] = false;
+            current[dirty].fill((width, 0));
+            let mut count = 0;
+            let mut bottom = seed / width;
             while let Some(i) = queue.pop_front() {
-                component.push(i);
+                count += 1;
                 let (x, y) = (i % width, i / width);
+                bottom = bottom.max(y);
+                current[y].0 = current[y].0.min(x);
+                current[y].1 = current[y].1.max(x);
                 let neighbors =
                     [(x > 0).then(|| i - 1), (x + 1 < width).then(|| i + 1), (y > 0).then(|| i - width), (y + 1 < height).then(|| i + width)];
                 for next in neighbors.into_iter().flatten() {
@@ -299,19 +307,16 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
                     }
                 }
             }
-            if component.len() > largest.len() {
-                std::mem::swap(&mut component, &mut largest);
+            // Raster order guarantees the seed is on the first occupied row.
+            dirty = seed / width..bottom + 1;
+            if count > largest {
+                largest = count;
+                std::mem::swap(&mut current, &mut rows);
+                dirty = 0..height;
             }
-            component.clear();
         }
-        if largest.len() < (width * height / 20).max(9) {
+        if largest < (width * height / 20).max(9) {
             return Ok(None);
-        }
-        let mut rows = vec![(width, 0); height];
-        for &i in &largest {
-            let (x, y) = (i % width, i / width);
-            rows[y].0 = rows[y].0.min(x);
-            rows[y].1 = rows[y].1.max(x);
         }
         let mut extremes = Vec::new();
         for (y, (min, max)) in rows.into_iter().enumerate() {
@@ -324,7 +329,7 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
         let mut hull = hull_chain(extremes.iter().copied());
         hull.extend(hull_chain(extremes.iter().rev().copied()));
         let hull_area = area(&hull);
-        if hull.len() < 4 || (largest.len() as f64) < hull_area * 0.45 {
+        if hull.len() < 4 || (largest as f64) < hull_area * 0.45 {
             return Ok(None);
         }
         while hull.len() > 4 {

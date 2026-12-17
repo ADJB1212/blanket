@@ -132,6 +132,15 @@ def test_deskew_estimates_correction_for_text_rows(angle):
     assert ImageOps.deskew(Image.new("L", (32, 24), 7))[0] == 0
 
 
+def test_page_detection_uses_first_largest_component_and_ignores_islands():
+    image = Image.new("L", (80, 70))
+    image.paste(255, (1, 1, 8, 5))
+    image.paste(255, (9, 6, 39, 36))
+    image.paste(255, (39, 36, 69, 66))
+    image.putpixel((9, 60), 255)
+    assert ImageOps.document_corners(image) == ((9.5, 6.5), (38.5, 6.5), (38.5, 35.5), (9.5, 35.5))
+
+
 def test_detect_and_rectify_page():
     image = Image.new("L", (160, 120), 24)
     polygon = [(26, 16), (135, 9), (144, 101), (19, 107)]
