@@ -38,6 +38,10 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
             return Image::from_float_bytes(image.width(), image.height(), output);
         }
         let rows = output.as_chunks_mut::<4>().0;
+        if width == 1 || height == 1 {
+            line_distances(&inside, rows, limit);
+            return Image::from_float_bytes(image.width(), image.height(), output);
+        }
         vertical_distances(&inside, width, rows);
         // Keep at least 16 rows per envelope to bound scratch space on wide masks.
         let chunk = CHUNK_PIXELS.div_ceil(width).max(16).min(height) * width;
@@ -58,6 +62,20 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
         }
         Image::from_float_bytes(image.width(), image.height(), output)
     })
+}
+
+fn line_distances(inside: &[bool], output: &mut [[u8; 4]], limit: f32) {
+    let mut start = 0;
+    for run in inside.chunk_by(|a, b| a == b) {
+        let end = start + run.len();
+        for (i, dst) in output[start..end].iter_mut().enumerate() {
+            let left = if start == 0 { usize::MAX } else { i + 1 };
+            let right = if end == inside.len() { usize::MAX } else { run.len() - i };
+            let magnitude = ((left.min(right) as f64 - 0.5) as f32).min(limit);
+            *dst = if run[0] { magnitude } else { -magnitude }.to_le_bytes();
+        }
+        start = end;
+    }
 }
 
 fn classify(image: &Image, threshold: f64) -> PyResult<Vec<bool>> {
