@@ -2,6 +2,7 @@ use std::f64::consts::TAU;
 use std::simd::Simd;
 
 use blanket_core::buffers::reserved;
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
 use pyo3::PyResult;
 use rustfft::num_complex::Complex;
 use rustfft::{FftDirection, FftPlannerScalar};
@@ -85,40 +86,43 @@ fn radix_two(data: &mut [Complex<f64>], width: usize, direction: FftDirection) -
             roots.push(parts(&roots_block));
         }
     }
-    for row in data.chunks_exact_mut(width) {
-        for i in 0..width {
-            let other = i.reverse_bits() >> shift;
-            if i < other {
-                row.swap(i, other);
-            }
-        }
-        for block in row.as_chunks_mut::<4>().0 {
-            let [a, b, c, d] = *block;
-            let even = a + b;
-            let odd = c + d;
-            let difference = c - d;
-            let twiddled = Complex::new(-sign * difference.im, sign * difference.re);
-            *block = [even + odd, (a - b) + twiddled, even - odd, (a - b) - twiddled];
-        }
-        let mut root_offset = 0;
-        for stage in 3..=stages {
-            let half = 1 << (stage - 1);
-            let count = half / LANES;
-            for block in row.chunks_exact_mut(2 * half) {
-                let (left, right) = block.split_at_mut(half);
-                let left = left.as_chunks_mut::<LANES>().0;
-                let right = right.as_chunks_mut::<LANES>().0;
-                for ((a, b), &(wr, wi)) in left.iter_mut().zip(right).zip(&roots[root_offset..root_offset + count]) {
-                    let (ar, ai) = parts(a);
-                    let (br, bi) = parts(b);
-                    let (re, im) = (br * wr - bi * wi, br * wi + bi * wr);
-                    *a = complex(ar + re, ai + im);
-                    *b = complex(ar - re, ai - im);
+    let group = CHUNK_PIXELS.div_ceil(width) * width;
+    chunks_mut_above(data, group, MIN_PARALLEL_BYTES, |_, rows| {
+        for row in rows.chunks_exact_mut(width) {
+            for i in 0..width {
+                let other = i.reverse_bits() >> shift;
+                if i < other {
+                    row.swap(i, other);
                 }
             }
-            root_offset += count;
+            for block in row.as_chunks_mut::<4>().0 {
+                let [a, b, c, d] = *block;
+                let even = a + b;
+                let odd = c + d;
+                let difference = c - d;
+                let twiddled = Complex::new(-sign * difference.im, sign * difference.re);
+                *block = [even + odd, (a - b) + twiddled, even - odd, (a - b) - twiddled];
+            }
+            let mut root_offset = 0;
+            for stage in 3..=stages {
+                let half = 1 << (stage - 1);
+                let count = half / LANES;
+                for block in row.chunks_exact_mut(2 * half) {
+                    let (left, right) = block.split_at_mut(half);
+                    let left = left.as_chunks_mut::<LANES>().0;
+                    let right = right.as_chunks_mut::<LANES>().0;
+                    for ((a, b), &(wr, wi)) in left.iter_mut().zip(right).zip(&roots[root_offset..root_offset + count]) {
+                        let (ar, ai) = parts(a);
+                        let (br, bi) = parts(b);
+                        let (re, im) = (br * wr - bi * wi, br * wi + bi * wr);
+                        *a = complex(ar + re, ai + im);
+                        *b = complex(ar - re, ai - im);
+                    }
+                }
+                root_offset += count;
+            }
         }
-    }
+    });
     Ok(())
 }
 
