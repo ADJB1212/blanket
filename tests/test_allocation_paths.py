@@ -9,6 +9,20 @@ from blanket import Image, ImageChops, ImageDraw, ImageHash, ImageOps, ImageStat
 from blanket._sequence import _png_regions
 
 
+def test_document_operations_skip_pixel_access(monkeypatch):
+    image = Image.new("L", (17, 17))
+    image.paste(255, (2, 2, 15, 15))
+
+    def no_access(*args, **kwargs):
+        pytest.fail("document operation constructed a pixel accessor")
+
+    monkeypatch.setattr(Image, "PixelAccess", no_access)
+    assert ImageOps.trim_border(image)[0] == (2, 2, 15, 15)
+    assert ImageOps.trim_alpha(image)[0] == (0, 0, 17, 17)
+    assert ImageOps.rectify_document(image).size == (12, 12)
+    assert ImageOps.stitch(image, image, homography=(1, 0, 0, 0, 1, 0, 0, 0, 1)).size == image.size
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 

@@ -64,7 +64,7 @@ def trim_border(image: Image.Image, color: _Fill | None = None, *, tolerance: fl
         ```
 
     """
-    image.load()
+    image._ensure_loaded()
     values = None if color is None else [color] if isinstance(color, (int, float)) else list(color)
     return _crop_result(image, ops_trim_bounds(image._native, values, tolerance, False))
 
@@ -92,7 +92,7 @@ def trim_alpha(image: Image.Image, *, threshold: float = 0.0) -> tuple[_Box | No
     """
     if not isfinite(threshold) or threshold < 0:
         raise ValueError("threshold must be finite and nonnegative")
-    image.load()
+    image._ensure_loaded()
     if not all(image.size):
         return _crop_result(image, None)
     if not image.has_transparency_data:
@@ -189,7 +189,7 @@ def estimate_homography(source: Iterable[_Point], destination: Iterable[_Point],
 
 
 def _analysis_image(image: Image.Image, scale: float = 1.0) -> Image.Image:
-    image.load()
+    image._ensure_loaded()
     if not all(image.size):
         raise ValueError("analysis requires a nonempty image")
     source = image if image.mode in _SAMPLE_MODES else image.convert("F" if image.mode == "I" else "L")
@@ -286,8 +286,8 @@ def stitch(reference: Image.Image, image: Image.Image, *, homography: Homography
     if homography is None:
         homography = match_homography(reference, image)
     matrix = homography.matrix if isinstance(homography, Homography) else tuple(homography)
-    reference.load()
-    image.load()
+    reference._ensure_loaded()
+    image._ensure_loaded()
     if reference.mode == image.mode and reference.mode in ("L", "RGB") and (reference.has_transparency_data or image.has_transparency_data):
         same = reference is image
         reference = reference.convert("RGBA")
@@ -433,5 +433,5 @@ def rectify_document(image: Image.Image, corners: Sequence[_Point] | None = None
         raise ValueError("rectified canvas must be positive and at most 67108864 pixels")
     rectangle = [(0.0, 0.0), (float(width), 0.0), (float(width), float(height)), (0.0, float(height))]
     inverse = estimate_homography(rectangle, quad)
-    image.load()
+    image._ensure_loaded()
     return _warp(image, (width, height), inverse.matrix, resample, fill)
