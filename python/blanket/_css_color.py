@@ -234,10 +234,11 @@ def functional_rgb(value: str) -> tuple[int, ...]:
             raise ValueError("legacy RGB components must use the same units")
         rgb = tuple(_number(v, 255) / 255 for v in tokens)
     elif model in ("hsl", "hsla", "hwb", "hsv", "hsb"):
-        if legacy and any(not v.endswith("%") for v in tokens[1:]):
+        if legacy and not (tokens[1].endswith("%") and tokens[2].endswith("%")):
             raise ValueError("expected percentage components")
         hue = _number(tokens[0], hue=True) / 360
-        x, y = (max(0, _number(v, 100) / 100) for v in tokens[1:])
+        x = max(0, _number(tokens[1], 100) / 100)
+        y = max(0, _number(tokens[2], 100) / 100)
         if model in ("hsl", "hsla"):
             rgb = _gamut_map(colorsys.hls_to_rgb(hue, _clamp(y), x))
         elif model == "hwb":
