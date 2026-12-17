@@ -3195,11 +3195,12 @@ class Image:
             method = Resampling.NEAREST
         if reducing_gap is not None and reducing_gap < 1.0:
             raise ValueError("reducing_gap must be 1.0 or greater")
-        dimensions = tuple(index(value) for value in size)
-        if len(dimensions) != 2:
-            raise TypeError("size must contain two integers")
-        size = (dimensions[0], dimensions[1])
-        if min(size) <= 0:
+        if type(size) is not tuple or len(size) != 2 or type(size[0]) is not int or type(size[1]) is not int:
+            dimensions = tuple(index(value) for value in size)
+            if len(dimensions) != 2:
+                raise TypeError("size must contain two integers")
+            size = (dimensions[0], dimensions[1])
+        if size[0] <= 0 or size[1] <= 0:
             raise ValueError("height and width must be > 0")
         box = (0, 0, self.width, self.height) if box is None else tuple(box)
         if len(box) != 4:
