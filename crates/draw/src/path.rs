@@ -110,8 +110,14 @@ impl Path {
         Self { points, objects: None }
     }
 
-    fn copy(&self) -> Self {
-        Self { points: self.points.clone(), objects: None }
+    fn copy(&self, py: Python<'_>) -> PyResult<Self> {
+        let source = &self.points;
+        let points = if source.len() >= blanket_core::parallel::CHUNK_PIXELS {
+            py.detach(|| blanket_core::buffers::copy(source))?
+        } else {
+            blanket_core::buffers::copy(source)?
+        };
+        Ok(Self { points, objects: None })
     }
 
     fn slice(&self, py: Python<'_>, start: usize, stop: usize) -> PyResult<Self> {
