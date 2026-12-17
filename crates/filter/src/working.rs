@@ -279,24 +279,37 @@ pub(super) fn update_sum<const SUBTRACT: bool>(sum: &mut [f64], row: &[f64]) {
     }
 }
 
-fn vertical_mean<const N: usize>(grid: Grid, source: &[[f64; N]], target: &mut [[f64; N]], radius: usize) {
-    const TILE_WIDTH: usize = 128;
+const TILE_WIDTH: usize = 64;
+
+pub(super) fn mean_scratch<const N: usize>(grid: Grid, radius: usize) -> PyResult<Vec<[f64; N]>>
+where [f64; N]: Default {
+    if radius == 0 {
+        return Ok(Vec::new());
+    }
+    zeros(grid.width.max(grid.height * grid.width.min(TILE_WIDTH)))
+}
+
+fn vertical_mean<const N: usize>(grid: Grid, scratch: &mut [[f64; N]], target: &mut [[f64; N]], radius: usize) {
     for x in (0..grid.width).step_by(TILE_WIDTH) {
         let count = (grid.width - x).min(TILE_WIDTH);
+        // Retain only these columns until their outgoing rows leave the rolling sum.
+        for (row, tile) in target.chunks_exact(grid.width).zip(scratch.chunks_exact_mut(count)) {
+            tile.copy_from_slice(&row[x..x + count]);
+        }
         let mut sum = [[0.0; N]; TILE_WIDTH];
         let sum = sum[..count].as_flattened_mut();
         let (mut begin, mut end) = (0, 0);
         for y in 0..grid.height {
             let limit = y.saturating_add(radius).saturating_add(1).min(grid.height);
             while end < limit {
-                let start = grid.index(x, end);
-                update_sum::<false>(sum, source[start..start + count].as_flattened());
+                let start = end * count;
+                update_sum::<false>(sum, scratch[start..start + count].as_flattened());
                 end += 1;
             }
             let top = y.saturating_sub(radius);
             while begin < top {
-                let start = grid.index(x, begin);
-                update_sum::<true>(sum, source[start..start + count].as_flattened());
+                let start = begin * count;
+                update_sum::<true>(sum, scratch[start..start + count].as_flattened());
                 begin += 1;
             }
             let start = grid.index(x, y);
@@ -318,15 +331,17 @@ pub(super) fn box_mean<const N: usize>(grid: Grid, values: &mut [[f64; N]], scra
     if radius == 0 {
         return;
     }
-    for (source, target) in values.chunks_exact(grid.width).zip(scratch.chunks_exact_mut(grid.width)) {
-        horizontal_mean(source, target, radius);
+    for row in values.chunks_exact_mut(grid.width) {
+        let temporary = &mut scratch[..grid.width];
+        horizontal_mean(row, temporary, radius);
+        row.copy_from_slice(temporary);
     }
     vertical_mean(grid, scratch, values, radius);
 }
 
 pub(super) fn mean<const N: usize>(grid: Grid, values: &mut [[f64; N]], radius: usize) -> PyResult<()>
 where [f64; N]: Default {
-    let mut scratch = zeros(grid.len())?;
+    let mut scratch = mean_scratch(grid, radius)?;
     box_mean(grid, values, &mut scratch, radius);
     Ok(())
 }
@@ -338,7 +353,7 @@ mod tests {
     fn compare_box<const N: usize>(width: usize, radius: usize) {
         let grid = Grid { width, height: 9 };
         let source: Vec<[f64; N]> = (0..grid.len()).map(|i| std::array::from_fn(|c| ((i * 677 + c * 83) % 997) as f64 / 997.0)).collect();
-        let mut scratch = vec![[0.0; N]; grid.len()];
+        let mut scratch = mean_scratch(grid, radius).unwrap();
         let mut horizontal = vec![[0.0; N]; grid.len()];
         for (input, output) in source.chunks_exact(width).zip(horizontal.chunks_exact_mut(width)) {
             horizontal_mean(input, output, radius);
