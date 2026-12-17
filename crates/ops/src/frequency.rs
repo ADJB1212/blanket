@@ -271,7 +271,8 @@ fn filter_frequency(py: Python<'_>, image: &Image, mask: &Image) -> PyResult<Ima
         let mut values = complex_plane(image, None)?;
         let (width, height) = (size.0 as usize, size.1 as usize);
         let invalid = || PyValueError::new_err("frequency mask gains must be in [0, 1] and symmetric across conjugate bins");
-        for y in 0..height {
+        // Equality with a valid gain also checks the opposite row's range.
+        for y in 0..=height / 2 {
             let (start, other) = (y * width, opposite(y, height) * width);
             let mut x = 1;
             let gain = mask.get(start);
