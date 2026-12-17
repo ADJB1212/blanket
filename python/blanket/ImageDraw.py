@@ -394,7 +394,10 @@ class ImageDraw:
     @staticmethod
     def _coords(xy: Coords) -> list[tuple[int, int]]:
         """Normalize flat or paired coordinates, truncating toward zero."""
-        values = list(xy)
+        if type(xy) is tuple and len(xy) == 4 and not isinstance(xy[0], (tuple, list)):
+            x0, y0, x1, y1 = cast("tuple[float, float, float, float]", xy)
+            return [(int(x0), int(y0)), (int(x1), int(y1))]
+        values = xy if type(xy) is tuple else list(xy)
         if not values:
             return []
         if isinstance(values[0], (tuple, list)):
