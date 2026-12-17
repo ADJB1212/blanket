@@ -263,13 +263,15 @@ fn filter_domain_transform(py: Python<'_>, image: &Image, guide: &Image, spatial
             return Err(PyValueError::new_err("the domain transform requires an equal-sized guide"));
         }
         let guidance = guide_raster.read()?;
-        let mut horizontal = zeros(grid.len())?;
-        let mut vertical = zeros(grid.len())?;
+        let mut horizontal = if grid.width > 1 { zeros(grid.len())? } else { Vec::new() };
+        let mut vertical = if grid.height > 1 { zeros(grid.len())? } else { Vec::new() };
         let spatial = spatial_sigma.recip();
         for (row, output) in guidance.chunks_exact(grid.width).zip(horizontal.chunks_exact_mut(grid.width)) {
             domain_differences(&row[1..], &row[..grid.width - 1], &mut output[1..], range_sigma, spatial);
         }
-        domain_differences(&guidance[grid.width..], &guidance[..grid.len() - grid.width], &mut vertical[grid.width..], range_sigma, spatial);
+        if grid.height > 1 {
+            domain_differences(&guidance[grid.width..], &guidance[..grid.len() - grid.width], &mut vertical[grid.width..], range_sigma, spatial);
+        }
         let mut colors = if std::ptr::eq(image, guide) {
             guidance
         } else {
