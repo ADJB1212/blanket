@@ -121,14 +121,28 @@ fn classify(image: &Image, threshold: f64) -> PyResult<Vec<bool>> {
 // the horizontal pass replaces it with a signed float. MAX means no seed.
 fn vertical_distances(inside: &[bool], width: usize, distances: &mut [[u8; 4]]) {
     distances[..width].fill(u32::MAX.to_ne_bytes());
-    for i in width..inside.len() {
-        let above = u32::from_ne_bytes(distances[i - width]);
-        distances[i] = if inside[i] == inside[i - width] { above.saturating_add(1) } else { 1 }.to_ne_bytes();
+    for start in (width..inside.len()).step_by(width) {
+        let (before, after) = distances.split_at_mut(start);
+        let above = &before[start - width..];
+        let row = &mut after[..width];
+        let previous = &inside[start - width..start];
+        let mask = &inside[start..start + width];
+        for x in 0..width {
+            let distance = u32::from_ne_bytes(above[x]);
+            row[x] = if mask[x] == previous[x] { distance.saturating_add(1) } else { 1 }.to_ne_bytes();
+        }
     }
-    for i in (0..inside.len() - width).rev() {
-        let above = u32::from_ne_bytes(distances[i]);
-        let below = u32::from_ne_bytes(distances[i + width]);
-        distances[i] = if inside[i] == inside[i + width] { above.min(below.saturating_add(1)) } else { 1 }.to_ne_bytes();
+    for start in (width..inside.len()).step_by(width).rev() {
+        let (before, after) = distances.split_at_mut(start);
+        let row = &mut before[start - width..];
+        let below = &after[..width];
+        let mask = &inside[start - width..start];
+        let next = &inside[start..start + width];
+        for x in 0..width {
+            let up = u32::from_ne_bytes(row[x]);
+            let down = u32::from_ne_bytes(below[x]);
+            row[x] = if mask[x] == next[x] { up.min(down.saturating_add(1)) } else { 1 }.to_ne_bytes();
+        }
     }
 }
 
