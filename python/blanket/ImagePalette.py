@@ -469,6 +469,11 @@ def random(mode: str = "RGB") -> ImagePalette:
     return ImagePalette(mode, [sample(0, 255) for _ in range(256 * len(mode))])
 
 
+@lru_cache(maxsize=32)
+def _sepia_table(white: tuple[int, ...]) -> tuple[int, ...]:
+    return tuple(palette_sepia(white))
+
+
 def sepia(white: str = "#fff0c0") -> ImagePalette:
     """
     Create a black-to-sepia RGB palette.
@@ -491,7 +496,7 @@ def sepia(white: str = "#fff0c0") -> ImagePalette:
 
     """
     channels = _rgb(white)
-    return ImagePalette("RGB", palette_sepia(channels[:3]))
+    return ImagePalette("RGB", list(_sepia_table(channels[:3])))
 
 
 def wedge(mode: str = "RGB") -> ImagePalette:

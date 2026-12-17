@@ -25,6 +25,12 @@ def test_grayscale_ramps_are_independent(factory):
     assert factory("RGBA").tobytes() == expected
 
 
+def test_sepia_palettes_are_independent_across_equivalent_colors() -> None:
+    palette = ImagePalette.sepia("red")
+    palette.palette[-3] = 0
+    assert ImagePalette.sepia("#ff0000").palette[-3] == 255
+
+
 def test_linear_tables_are_independent() -> None:
     first = ImagePalette.make_linear_lut(0, 123)
     first[-1] = 0
