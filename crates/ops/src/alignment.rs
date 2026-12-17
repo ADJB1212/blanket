@@ -6,11 +6,12 @@ use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
 use blanket_core::buffers::{copy, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above, should_parallel};
 use blanket_core::pixels::{load, load_sample_bytes};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use rustfft::num_complex::Complex;
 use rustfft::{FftDirection, FftPlannerScalar};
 
@@ -173,7 +174,17 @@ fn spectrum(values: &[f64], width: usize, window: Option<&(Vec<f64>, Vec<f64>)>,
 }
 
 fn cross_power(reference: &[Complex<f64>], moving: &mut [Complex<f64>]) {
-    let threshold = reference.iter().zip(moving.iter()).map(|(a, b)| a.norm() * b.norm()).fold(0.0, f64::max) * 1e-12;
+    let maximum = |a: &[Complex<f64>], b: &[Complex<f64>]| a.iter().zip(b).map(|(a, b)| a.norm() * b.norm()).fold(0.0, f64::max);
+    if !should_parallel(moving.len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<Complex<f64>>()) {
+        let threshold = maximum(reference, moving) * 1e-12;
+        return normalize_power(reference, moving, threshold);
+    }
+    let threshold =
+        reference.par_chunks(CHUNK_PIXELS).zip(moving.par_chunks(CHUNK_PIXELS)).map(|(a, b)| maximum(a, b)).reduce(|| 0.0, f64::max) * 1e-12;
+    reference.par_chunks(CHUNK_PIXELS).zip(moving.par_chunks_mut(CHUNK_PIXELS)).for_each(|(a, b)| normalize_power(a, b, threshold));
+}
+
+fn normalize_power(reference: &[Complex<f64>], moving: &mut [Complex<f64>], threshold: f64) {
     let end = moving.len() / 8 * 8;
     for i in (0..end).step_by(8) {
         let ar = Simd::<f64, 8>::from_array(std::array::from_fn(|c| reference[i + c].re));
@@ -319,7 +330,7 @@ mod tests {
 
     #[test]
     fn cross_power_matches_scalar_with_unaligned_tails_and_guards() {
-        for count in [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+        for count in [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, CHUNK_PIXELS * 3 + 7] {
             let reference: Vec<_> = (0..count + 2).map(|i| Complex::new((i * 17 % 31) as f64, (i * 7 % 13) as f64)).collect();
             let moving: Vec<_> = (0..count + 2)
                 .map(|i| if i % 3 == 0 { Complex::default() } else { Complex::new((i * 3 % 19) as f64, -((i * 5 % 23) as f64)) })
