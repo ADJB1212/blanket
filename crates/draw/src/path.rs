@@ -42,7 +42,11 @@ impl Path {
 }
 
 pub(crate) fn parse_points(xy: &Bound<'_, PyAny>) -> PyResult<Vec<(f64, f64)>> {
-    let mut points = blanket_core::buffers::reserved(xy.len().unwrap_or(0))?;
+    let length = xy.len().unwrap_or(0);
+    let flat = length > 0
+        && (xy.is_exact_instance_of::<PyList>() || xy.is_exact_instance_of::<PyTuple>())
+        && xy.get_item(0).is_ok_and(|first| !first.is_instance_of::<PyTuple>() && !first.is_instance_of::<PyList>());
+    let mut points = blanket_core::buffers::reserved(if flat { length.div_ceil(2) } else { length })?;
     let mut pending = None;
     for value in xy.try_iter()? {
         let value = value?;
