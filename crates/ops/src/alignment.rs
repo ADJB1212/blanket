@@ -140,10 +140,24 @@ pub(super) fn fft2(values: &mut [Complex<f64>], width: usize, direction: FftDire
     Ok(())
 }
 
-fn spectrum(values: &[f64], width: usize, window: &[f64], planner: &mut FftPlannerScalar<f64>) -> PyResult<Vec<Complex<f64>>> {
+fn hann(length: usize) -> PyResult<Vec<f64>> {
+    let mut weights = reserved(length)?;
+    weights.extend((0..length).map(|i| if length == 3 { 1.0 } else { 0.5 * (1.0 - (TAU * i as f64 / (length - 1) as f64).cos()) }));
+    Ok(weights)
+}
+
+fn spectrum(values: &[f64], width: usize, window: Option<&(Vec<f64>, Vec<f64>)>, planner: &mut FftPlannerScalar<f64>) -> PyResult<Vec<Complex<f64>>> {
     let mut result = zeros(values.len())?;
-    for ((out, &value), &weight) in result.iter_mut().zip(values).zip(window) {
-        *out = Complex::new(value * weight, 0.0);
+    if let Some((xs, ys)) = window {
+        for ((row, source), &y) in result.chunks_exact_mut(width).zip(values.chunks_exact(width)).zip(ys) {
+            for ((out, &value), &x) in row.iter_mut().zip(source).zip(xs) {
+                *out = Complex::new(value * (x * y), 0.0);
+            }
+        }
+    } else {
+        for (out, &value) in result.iter_mut().zip(values) {
+            *out = Complex::new(value, 0.0);
+        }
     }
     fft2(&mut result, width, FftDirection::Forward, planner)?;
     Ok(result)
@@ -263,20 +277,10 @@ fn ops_phase_correlate(
         if reference.iter().all(|&v| v == 0.0) || image.iter().all(|&v| v == 0.0) {
             return Ok((0.0, 0.0, 0.0, 0.0));
         }
-        let mut weights = zeros(width * height)?;
-        if window.is_some() {
-            let hann = |index, length| {
-                if length == 3 { 1.0 } else { 0.5 * (1.0 - (TAU * index as f64 / (length - 1) as f64).cos()) }
-            };
-            for (i, value) in weights.iter_mut().enumerate() {
-                *value = hann(i % width, width) * hann(i / width, height);
-            }
-        } else {
-            weights.fill(1.0);
-        }
+        let weights = if window.is_some() { Some((hann(width)?, hann(height)?)) } else { None };
         let mut planner = FftPlannerScalar::new();
-        let reference = spectrum(&reference, width, &weights, &mut planner)?;
-        let mut moving = spectrum(&image, width, &weights, &mut planner)?;
+        let reference = spectrum(&reference, width, weights.as_ref(), &mut planner)?;
+        let mut moving = spectrum(&image, width, weights.as_ref(), &mut planner)?;
         let (dx, dy, confidence) = correlate(&reference, &mut moving, width, &mut planner)?;
         let mut best = (dx, dy, 0.0, confidence);
         let steps = (max_rotation / rotation_step).ceil() as usize;
@@ -284,7 +288,7 @@ fn ops_phase_correlate(
             for sign in [-1.0, 1.0] {
                 let angle = sign * (step as f64 * rotation_step).min(max_rotation);
                 let rotated = rotate(&image, width, angle)?;
-                let mut moving = spectrum(&rotated, width, &weights, &mut planner)?;
+                let mut moving = spectrum(&rotated, width, weights.as_ref(), &mut planner)?;
                 let (dx, dy, confidence) = correlate(&reference, &mut moving, width, &mut planner)?;
                 if confidence > best.3 {
                     best = (dx, dy, angle, confidence);
