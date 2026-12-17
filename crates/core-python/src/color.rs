@@ -128,11 +128,11 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
         let premultiply = |value| premultiply(value, alpha);
         let components = if mode == "La" {
             let gray = rgb_luminance(&rgb);
-            vec![premultiply(gray), i128::from(alpha)]
+            (premultiply(gray), alpha).into_pyobject(py)?
         } else {
-            vec![premultiply(i128::from(rgb[0])), premultiply(i128::from(rgb[1])), premultiply(i128::from(rgb[2])), i128::from(alpha)]
+            (premultiply(i128::from(rgb[0])), premultiply(i128::from(rgb[1])), premultiply(i128::from(rgb[2])), alpha).into_pyobject(py)?
         };
-        return Ok(PyTuple::new(py, components)?.into_any().unbind());
+        return Ok(components.into_any().unbind());
     }
     let components = match mode {
         "1" | "L" | "I" | "F" | "LA" | "I;16" | "I;16L" | "I;16B" | "I;16N" => {
@@ -142,8 +142,8 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
             }
             return Ok(luminance.into_pyobject(py)?.into_any().unbind());
         }
-        "RGB" | "RGBX" | "P" | "CMYK" | "YCbCr" | "LAB" => rgb[..3].to_vec(),
-        "RGBA" | "PA" => vec![rgb[0], rgb[1], rgb[2], alpha],
+        "RGB" | "RGBX" | "P" | "CMYK" | "YCbCr" | "LAB" => (rgb[0], rgb[1], rgb[2]).into_pyobject(py)?,
+        "RGBA" | "PA" => (rgb[0], rgb[1], rgb[2], alpha).into_pyobject(py)?,
         "HSV" => {
             let [r, g, b] = [rgb[0] as f64 / 255.0, rgb[1] as f64 / 255.0, rgb[2] as f64 / 255.0];
             let maximum = r.max(g).max(b);
@@ -164,13 +164,13 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
                 };
                 ((hue / 6.0).rem_euclid(1.0), difference / maximum)
             };
-            vec![(hue * 255.0) as i64, (saturation * 255.0) as i64, (maximum * 255.0) as i64]
+            ((hue * 255.0) as i64, (saturation * 255.0) as i64, (maximum * 255.0) as i64).into_pyobject(py)?
         }
         _ => {
             return Err(PyValueError::new_err(format!("unsupported image mode: {}", mode.into_pyobject(py)?.repr()?)));
         }
     };
-    Ok(PyTuple::new(py, components)?.into_any().unbind())
+    Ok(components.into_any().unbind())
 }
 
 #[test]
