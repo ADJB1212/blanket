@@ -156,6 +156,8 @@ def test_nonfinite_color_is_rejected(value):
     with pytest.raises(ValueError, match="finite color"):
         ImageOps.phase_correlate(good, bad)
     with pytest.raises(ValueError, match="finite color"):
+        ImageOps.phase_correlate(Image.new("L", good.size), bad, max_rotation=3)
+    with pytest.raises(ValueError, match="finite color"):
         ImageOps.phase_correlate(bad, good)
 
 

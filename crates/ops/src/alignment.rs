@@ -260,6 +260,9 @@ fn ops_phase_correlate(
     py.detach(|| {
         let reference = grayscale(reference)?;
         let image = grayscale(image)?;
+        if reference.iter().all(|&v| v == 0.0) || image.iter().all(|&v| v == 0.0) {
+            return Ok((0.0, 0.0, 0.0, 0.0));
+        }
         let mut weights = zeros(width * height)?;
         if window.is_some() {
             let hann = |index, length| {
