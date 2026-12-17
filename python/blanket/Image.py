@@ -1067,9 +1067,9 @@ class Image:
             typestr = "<u2"
         else:
             typestr = "|u1"
-        shape = (self.height, self.width)
-        if len(self._bands) > 1:
-            shape += (len(self._bands),)
+        width, height = self.size
+        channels = len(self._bands)
+        shape = (height, width, channels) if channels > 1 else (height, width)
         return shape, typestr
 
     def buffer_view(self) -> memoryview:
@@ -2320,12 +2320,13 @@ class Image:
         return torch.frombuffer(data, dtype=torch.float32).reshape(shape)
 
     def _tensor_shape(self, layout: str) -> tuple[int, ...]:
+        width, height = self.size
         channels = len(self._bands)
         if layout == "HW":
-            return self.height, self.width
+            return height, width
         if layout == "CHW":
-            return channels, self.height, self.width
-        return self.height, self.width, channels
+            return channels, height, width
+        return height, width, channels
 
     def frombytes(self, data: object, decoder_name: str = "raw", *args: object) -> None:
         """
