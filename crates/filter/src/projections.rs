@@ -48,11 +48,10 @@ impl Detector {
         Ok(Self { width: image.width() as usize, cx, cy, radius: cx.hypot(cy).ceil() as usize })
     }
 
-    fn project(&self, source: &SampleReader<'_>, height: usize, angle: f64, row: &mut [f64]) {
+    fn project<const BYTE: bool>(&self, source: &SampleReader<'_>, height: usize, angle: f64, row: &mut [f64]) {
         let bins = row.len();
         let x_lanes = Simd::<f64, 16>::from_array(std::array::from_fn(|i| i as f64));
         let end = self.width / 16 * 16;
-        let byte_mask = source.bytes().len() == source.sample_count();
 
         row.fill(0.);
         let direction = angle.rem_euclid(360.).to_radians().sin_cos();
@@ -60,14 +59,20 @@ impl Detector {
             let start = y * self.width;
             let projected_y = (y as f64 - self.cy) * direction.0;
             for x in (0..end).step_by(16) {
-                if byte_mask && source.bytes()[start + x..][..16] == [0; 16] {
-                    continue;
-                }
-                let values = source.band_f64(start + x, 0);
-                let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
-                if !active.any() {
-                    continue;
-                }
+                let (values, mut active) = if BYTE {
+                    let bytes = Simd::<u8, 16>::from_slice(&source.bytes()[start + x..]);
+                    if bytes == Simd::splat(0) {
+                        continue;
+                    }
+                    (bytes.cast::<f64>(), u64::from(u16::MAX))
+                } else {
+                    let values = source.band_f64(start + x, 0);
+                    let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
+                    if !active.any() {
+                        continue;
+                    }
+                    (values, active.to_bitmask())
+                };
                 let cols = (Simd::splat(x as f64) + x_lanes - Simd::splat(self.cx)) * Simd::splat(direction.1);
                 let positions =
                     (cols + Simd::splat(projected_y) + Simd::splat(self.radius as f64)).simd_clamp(Simd::splat(0.), Simd::splat((bins - 1) as f64));
@@ -77,7 +82,6 @@ impl Detector {
                 let right = (values * fractions).to_array();
                 let indices = indices.to_array();
                 // Update in raster order even when multiple lanes share a bin.
-                let mut active = active.to_bitmask();
                 while active != 0 {
                     let lane = active.trailing_zeros() as usize;
                     active &= active - 1;
@@ -127,7 +131,11 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
         let project = |(i, dst): (usize, &mut [u8])| {
             let mut row = vec![0.; bins];
             for (angle, output) in angles[i * group..].iter().zip(dst.chunks_exact_mut(bins * 4)) {
-                detector.project(&source, image.height() as usize, *angle, &mut row);
+                if image.pixel_mode() == PixelMode::L && image.bit_depth() == 8 {
+                    detector.project::<true>(&source, image.height() as usize, *angle, &mut row);
+                } else {
+                    detector.project::<false>(&source, image.height() as usize, *angle, &mut row);
+                }
                 for (target, &value) in output.as_chunks_mut::<4>().0.iter_mut().zip(&row) {
                     *target = (value as f32).to_le_bytes();
                 }
