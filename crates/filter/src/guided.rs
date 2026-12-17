@@ -79,13 +79,17 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
         if target.width < grid.width || target.height < grid.height {
             return Err(PyValueError::new_err("the guide must be at least as large as the source on both axes"));
         }
-        let input = source.read()?;
         let self_guided = std::ptr::eq(image, guide);
-        let full_guide = if self_guided { None } else { Some(guide_raster.read()?) };
-        if radius == 0 {
-            if grid == target {
-                return source.write(image.size(), &input);
+        if radius == 0 && grid == target {
+            source.validate()?;
+            if !self_guided {
+                guide_raster.validate()?;
             }
+            return blanket_core::buffers::output(image, image.size(), copy(image.raw_data()?)?);
+        }
+        let input = source.read()?;
+        if radius == 0 {
+            guide_raster.validate()?;
             let mut output = reserved(target.len())?;
             output.extend((0..target.len()).map(|i| {
                 let (x, y) = grid.source_coords(target, i);
@@ -93,6 +97,7 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
             }));
             return source.write(guide.size(), &output);
         }
+        let full_guide = if self_guided { None } else { Some(guide_raster.read()?) };
         let full_guide = full_guide.as_deref().unwrap_or(&input);
         let reduced = if grid == target { None } else { Some(reduce_guide(full_guide, target, grid)?) };
         let guidance = reduced.as_deref().unwrap_or(full_guide);
