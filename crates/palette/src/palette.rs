@@ -349,14 +349,14 @@ fn format_palette(mode: &str, data: &[u8]) -> PyResult<String> {
     use std::fmt::Write;
     writeln!(buf, "# Palette").unwrap();
     writeln!(buf, "# Mode: {mode}").unwrap();
-    let limit = channels << 8;
-    for slot in 0..256u16 {
-        let offset = usize::from(slot) * channels;
-        write!(buf, "{slot}").unwrap();
-        for c in 0..channels {
-            let index = offset + c;
-            let value = if index < limit && index < data.len() { data[index] } else { 0 };
-            write!(buf, " {value}").unwrap();
+    static DECIMAL: std::sync::LazyLock<[String; 256]> = std::sync::LazyLock::new(|| std::array::from_fn(|i| i.to_string()));
+    let decimal = &*DECIMAL;
+    for (slot, label) in decimal.iter().enumerate() {
+        buf.push_str(label);
+        for channel in 0..channels {
+            let value = data.get(slot * channels + channel).copied().unwrap_or(0);
+            buf.push(' ');
+            buf.push_str(&decimal[usize::from(value)]);
         }
         buf.push('\n');
     }
