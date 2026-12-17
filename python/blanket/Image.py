@@ -614,15 +614,17 @@ class Image:
             ```
 
         """
-        self._header = native if isinstance(native, ImageHeader) else None
+        deferred = isinstance(native, ImageHeader)
+        self._header = native if deferred else None
         self._format = native.format
         self._decoded: _Image | None = None
         self._encoded: bytes | None = None
         self._draft_scale = 1
         self._draft_mode: str | None = None
-        if not isinstance(native, ImageHeader):
+        if not deferred:
             self._native = native
-        self._bands = _BANDS[native.mode]
+        mode = native.mode
+        self._bands = _BANDS[mode]
         self.filename: str | bytes = ""
         self.readonly = 0
         self.palette: ImagePalette | None = None
@@ -636,7 +638,7 @@ class Image:
         self._seek_error: BaseException | None = None
         self._truncated_jpeg = False
         self._declared_frames: int | None = None
-        palette_data = native.palette_data() if not isinstance(native, ImageHeader) else None
+        palette_data = native.palette_data() if not deferred and mode in ("P", "PA") else None
         if palette_data is not None:
             from .ImagePalette import ImagePalette
 
