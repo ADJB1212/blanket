@@ -101,6 +101,16 @@ impl SampleBit {
         }
     }
 
+    fn embed<const S: usize>(&self, pixels: &mut [u8], payload: &[u8]) {
+        let offset = self.offset;
+        assert!(offset < S);
+        for (group, &value) in pixels.as_chunks_mut::<S>().0.as_chunks_mut::<8>().0.iter_mut().zip(payload) {
+            for (bit, pixel) in group.iter_mut().enumerate() {
+                pixel[offset] = (pixel[offset] & !1) | ((value >> (7 - bit)) & 1);
+            }
+        }
+    }
+
     fn check_capacity(&self, source: &[u8], length: usize) -> PyResult<()> {
         if length > source.len() / self.payload_stride() {
             return Err(PyValueError::new_err("payload exceeds the selected band's capacity"));
@@ -202,11 +212,14 @@ fn ops_embed_lsb(py: Python<'_>, image: &Image, channel: usize, payload: &[u8]) 
         let prefix = &mut pixels[..payload.len() * stride];
         chunks_mut(prefix, CHUNK_PIXELS * sample.stride, |i, chunk| {
             let bytes = &payload[i * (CHUNK_PIXELS / 8)..];
-            for (group, &value) in chunk.chunks_exact_mut(stride).zip(bytes) {
-                for bit in 0..8 {
-                    let byte = &mut group[bit * sample.stride + sample.offset];
-                    *byte = (*byte & !1) | ((value >> (7 - bit)) & 1);
-                }
+            match sample.stride {
+                1 => sample.embed::<1>(chunk, bytes),
+                2 => sample.embed::<2>(chunk, bytes),
+                3 => sample.embed::<3>(chunk, bytes),
+                4 => sample.embed::<4>(chunk, bytes),
+                6 => sample.embed::<6>(chunk, bytes),
+                8 => sample.embed::<8>(chunk, bytes),
+                _ => unreachable!(),
             }
         });
         output(image, image.size(), pixels)
