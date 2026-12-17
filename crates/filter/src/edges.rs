@@ -137,7 +137,7 @@ pub(super) fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height
     Ok((gx, gy))
 }
 
-fn float_image(image: &Image, values: &[f32]) -> PyResult<Image> {
+fn float_image(image: &Image, values: Vec<f32>) -> PyResult<Image> {
     let mut pixels = reserved_buffer(image.size(), 4)?;
     pixels.resize(values.len() * 4, 0);
     for (value, dst) in values.iter().zip(pixels.as_chunks_mut::<4>().0) {
@@ -156,7 +156,8 @@ fn filter_gradients(py: Python<'_>, image: &Image, operator: &str) -> PyResult<(
     py.detach(|| {
         let source = luminance(image)?;
         let (gx, gy) = gradients::<true>(&source, image.width() as usize, image.height() as usize, weights)?;
-        Ok((float_image(image, &gx)?, float_image(image, &gy)?))
+        drop(source);
+        Ok((float_image(image, gx)?, float_image(image, gy)?))
     })
 }
 
