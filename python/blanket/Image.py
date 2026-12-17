@@ -1953,8 +1953,8 @@ class Image:
         self._ensure_loaded()
         if self.mode not in ("L", "P"):
             raise ValueError("illegal image mode")
-        positions = [index(value) for value in dest_map]
-        if len(positions) > 256 or len(set(positions)) != len(positions) or any(not 0 <= value < 256 for value in positions):
+        positions = list(map(index, dest_map))
+        if len(positions) > 256 or len(set(positions)) != len(positions) or min(positions, default=0) < 0 or max(positions, default=0) > 255:
             raise ValueError("dest_map must contain unique palette indices from 0 through 255")
         palette_mode = self.palette.mode if self.mode == "P" and self.palette is not None else "RGB"
         if source_palette is None:
@@ -1962,7 +1962,7 @@ class Image:
         else:
             entries = bytes(source_palette)
             palette_mode = "RGBA" if len(entries) > 768 else "RGB"
-        mapping, entries = palette_remap(entries, len(palette_mode), positions)
+        mapping, entries = palette_remap(entries, len(palette_mode), bytes(positions))
         result = Image(ops_remap_indices(self._native, mapping))
         result.putpalette(entries, palette_mode)
         result._info = self._metadata_info()
