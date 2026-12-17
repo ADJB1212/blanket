@@ -773,7 +773,7 @@ class ImageDraw:
     def _path(self, points: Sequence[tuple[float, float]], ink: float | tuple[float, ...], *, width: int = 1, closed: bool = False, filled: bool = False) -> None:
         """Rasterize a path using the context's ink, blend, and coverage settings."""
         style = "fill" if filled else ("outline" if closed else "line")
-        draw_path(self.im._native, list(points), ink, width, style, bool(self.blend), truth(self.antialias))
+        draw_path(self.im._native, points, ink, width, style, bool(self.blend), truth(self.antialias))
 
     def _shape(self, points: Sequence[tuple[float, float]], fill: Fill, outline: Color, width: int) -> None:
         """Fill a closed path, then draw its distinct positive-width outline."""
