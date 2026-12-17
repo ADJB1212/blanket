@@ -31,18 +31,20 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[pyfunction]
 fn palette_channels<'py>(py: Python<'py>, data: &[u8], source: &str, destination: &str) -> PyResult<Bound<'py, PyList>> {
-    let values: Vec<u8> = match (source, destination) {
-        _ if source == destination => data.to_vec(),
-        ("RGBA", "RGB") => data.chunks(4).flat_map(|pixel| pixel.iter().take(3).copied()).collect(),
+    match (source, destination) {
+        _ if source == destination => PyList::new(py, data.iter().copied()),
+        ("RGBA", "RGB") => {
+            let length = data.len() - data.len() / 4;
+            PyList::new(py, (0..length).map(|i| data[i + i / 3]))
+        }
         ("RGB", "RGBA") => {
             if data.len() % 3 != 0 {
                 return Err(PyValueError::new_err("invalid RGB palette length"));
             }
-            data.as_chunks::<3>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]).collect()
+            PyList::new(py, data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]))
         }
-        _ => return Err(PyValueError::new_err("unrecognized raw mode")),
-    };
-    PyList::new(py, values)
+        _ => Err(PyValueError::new_err("unrecognized raw mode")),
+    }
 }
 
 #[pyfunction]
