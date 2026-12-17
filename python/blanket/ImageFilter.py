@@ -19,6 +19,7 @@ __lazy_modules__ = {"collections.abc", "blanket._blanket", "itertools", "math"}
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import product
 from math import isfinite
 from typing import TYPE_CHECKING, cast
@@ -1951,6 +1952,13 @@ class SMOOTH_MORE(BuiltinFilter):
     filterargs = (5, 5), 100, 0, (1, 1, 1, 1, 1, 1, 5, 5, 5, 1, 1, 5, 44, 5, 1, 1, 5, 5, 5, 1, 1, 1, 1, 1, 1)
 
 
+@lru_cache(maxsize=128)
+def _lut_dimensions(x: int, y: int, z: int) -> tuple[int, int, int]:
+    if not (2 <= x <= 65 and 2 <= y <= 65 and 2 <= z <= 65):
+        raise ValueError("Size should be in [2, 65] range.")
+    return x, y, z
+
+
 def _lut_entry(values: tuple[float, ...], channels: int) -> tuple[float, ...]:
     if len(values) != channels:
         raise ValueError(f"invalid LUT callback result, expected {channels} channels, got {len(values)}")
@@ -2032,10 +2040,7 @@ class Color3DLUT(MultibandFilter):
                 raise ValueError("Size should be either an integer or a tuple of three integers.") from error
             except TypeError:
                 x = y = z = cast("SupportsInt", size)
-        dimensions = int(x), int(y), int(z)
-        if any(not 2 <= value <= 65 for value in dimensions):
-            raise ValueError("Size should be in [2, 65] range.")
-        return dimensions
+        return _lut_dimensions(int(x), int(y), int(z))
 
     @classmethod
     def generate(cls, size: int | tuple[int, int, int], callback: Callable[[float, float, float], tuple[float, ...]], channels: int = 3, target_mode: str | None = None) -> Color3DLUT:
