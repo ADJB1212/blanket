@@ -93,7 +93,7 @@ pub(super) fn luminance(image: &Image) -> PyResult<Vec<f64>> {
             _ => unreachable!(),
         }
     }
-    if values.iter().any(|v| !v.is_finite()) {
+    if mode.is_float() && values.iter().any(|v| !v.is_finite()) {
         return Err(PyValueError::new_err("analysis requires finite color samples"));
     }
     Ok(values)
