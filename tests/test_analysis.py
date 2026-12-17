@@ -136,6 +136,16 @@ def test_repeated_metric_operand_validates_float_color(metric):
         metric(image, image)
 
 
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_packed_byte_errors_match_alpha_path_exactly(mode):
+    rng = np.random.default_rng(37)
+    pixels = [Image.frombytes(mode, (37, 41), rng.bytes(37 * 41 * len(mode))) for _ in range(2)]
+    alpha = [image.convert(mode + "A") for image in pixels]
+    for metric in (ImageMetrics.mae, ImageMetrics.mse):
+        assert metric(*pixels) == metric(*alpha)
+    assert ImageMetrics.difference_map(*pixels).tobytes() == ImageMetrics.difference_map(*alpha).tobytes()
+
+
 def test_difference_map_chunk_offsets_and_validation() -> None:
     size = (257, 193)
     data = np.random.default_rng(11).random((193, 257, 4), dtype=np.float32)

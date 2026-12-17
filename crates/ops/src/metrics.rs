@@ -114,7 +114,24 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
                 Ok::<[f64; 3], PyErr>(std::array::from_fn(|c| (left[c] - right[c]).abs()))
             })
         };
+        let packed = reference.bit_depth() == 8 && distorted.bit_depth() == 8 && reference.pixel_mode() == distorted.pixel_mode();
         let sum = match algorithm {
+            "mae" | "mse" if packed && matches!(reference.pixel_mode(), PixelMode::L | PixelMode::Rgb) => {
+                let gray = reference.pixel_mode() == PixelMode::L;
+                let absolute = algorithm == "mae";
+                let mut sum = 0.0;
+                for (&x, &y) in a.iter().zip(b) {
+                    let diff = NORMALIZED_BYTES[usize::from(x)] - NORMALIZED_BYTES[usize::from(y)];
+                    let term = if absolute { diff.abs() } else { diff * diff };
+                    sum += term;
+                    if gray {
+                        // Preserve the three sequential RGB additions.
+                        sum += term;
+                        sum += term;
+                    }
+                }
+                sum
+            }
             "mae" => sum_errors(errors(0), |error| error)?,
             "mse" => sum_errors(errors(0), |error| error * error)?,
             "map" => {
