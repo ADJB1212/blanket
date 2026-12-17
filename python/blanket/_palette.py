@@ -49,7 +49,9 @@ def _gimp_palette(stream: BinaryIO) -> tuple[bytes, str]:
         values = line.split(maxsplit=3)
         if len(values) < 3:
             raise ValueError("bad palette entry")
-        entries.extend(int(value) for value in values[:3])
+        entries.append(int(values[0]))
+        entries.append(int(values[1]))
+        entries.append(int(values[2]))
         if len(entries) == 768:
             break
     return bytes(entries), "RGB"
