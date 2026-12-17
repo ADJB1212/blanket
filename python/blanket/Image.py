@@ -1469,7 +1469,12 @@ class Image:
             source._sync_palette()
             table = None
             if self.mode == "P" and isinstance(transparency, (int, bytes)):
-                table = bytes(0 if slot == transparency else 255 for slot in range(256)) if isinstance(transparency, int) else transparency.ljust(256, b"\xff")
+                if type(transparency) is int:
+                    table = b"\xff" * transparency + b"\x00" + b"\xff" * (255 - transparency) if 0 <= transparency < 256 else b"\xff" * 256
+                elif isinstance(transparency, int):
+                    table = bytes(0 if slot == transparency else 255 for slot in range(256))
+                else:
+                    table = transparency.ljust(256, b"\xff")
             elif self.mode in ("1", "L", "RGB") and transparency is not None:
                 alpha = self.convert("RGBA", bit_depth=8)
             result = Image(palette_to_pa(source._native, alpha._native if alpha is not None else None, table))
