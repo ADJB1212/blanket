@@ -105,14 +105,16 @@ fn filter_non_local_means(
         let horizontal = (search_radius as usize).min(grid.width - 1);
         let vertical = (search_radius as usize).min(grid.height - 1);
         let offsets = horizontal + vertical * (2 * horizontal + 1);
-        let mut colors = raster.read()?;
         if offsets == 0 || strength == 0.0 && (raster.colors == 1 || chroma_strength == 0.0) {
+            raster.validate()?;
             return output(image, image.size(), copy(image.raw_data()?)?);
         }
         let padded = Grid { width: grid.width + 2 * radius, height: grid.height + 2 * radius };
         if padded.width.saturating_mul(padded.height).saturating_mul(offsets) > MAX_PATCH_WORK {
+            raster.validate()?;
             return Err(PyValueError::new_err("non-local means exceeds the patch search work limit"));
         }
+        let mut colors = raster.read()?;
         if raster.colors == 3 {
             for color in &mut colors {
                 let y = luma(*color, 3);
