@@ -86,10 +86,11 @@ impl Detector {
                     row[(bin + 1).min(bins - 1)] += right[lane];
                 }
             }
-            for index in start + end..start + self.width {
-                let value = source.get_f64(index);
+            for x in end..self.width {
+                let value = source.get_f64(start + x);
                 if value.is_finite() && value != 0. {
-                    let position = self.position(index, direction);
+                    let projected_x = (x as f64 - self.cx) * direction.1;
+                    let position = (projected_x + projected_y + self.radius as f64).clamp(0., (bins - 1) as f64);
                     let left = position as usize;
                     let fraction = position.fract();
                     row[left] += value * (1. - fraction);
