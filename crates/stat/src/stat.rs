@@ -169,7 +169,7 @@ fn list_count(histogram: &Bound<'_, PyList>, index: usize) -> PyResult<u64> {
     histogram.get_item(index)?.extract()
 }
 
-fn exact_extrema(histogram: &Bound<'_, PyList>) -> PyResult<Option<Vec<(u8, u8)>>> {
+fn exact_bands<T: Copy>(histogram: &Bound<'_, PyList>, initial: T, update: impl Fn(&mut T, u8, u64)) -> PyResult<Option<Vec<T>>> {
     pyo3::sync::critical_section::with_critical_section(histogram, || {
         let length = histogram.len();
         if !length.is_multiple_of(256) {
@@ -177,8 +177,7 @@ fn exact_extrema(histogram: &Bound<'_, PyList>) -> PyResult<Option<Vec<(u8, u8)>
         }
         let mut result = Vec::with_capacity(length / 256);
         for band in 0..length / 256 {
-            let mut minimum = 255;
-            let mut maximum = 0;
+            let mut value = initial;
             for bin in 0..256 {
                 // SAFETY: the list is locked and the index is in bounds. Exact
                 // integer conversion cannot invoke Python or release the lock
@@ -194,12 +193,9 @@ fn exact_extrema(histogram: &Bound<'_, PyList>) -> PyResult<Option<Vec<(u8, u8)>
                     }
                     count
                 };
-                if count != 0 {
-                    minimum = minimum.min(bin as u8);
-                    maximum = bin as u8;
-                }
+                update(&mut value, bin as u8, count);
             }
-            result.push((minimum, maximum));
+            result.push(value);
         }
         Ok(Some(result))
     })
@@ -219,6 +215,9 @@ fn stat_count(histogram: &Bound<'_, PyAny>, bins: usize) -> PyResult<Vec<u128>> 
     if !histogram.is_exact_instance_of::<PyList>() {
         let values = histogram.extract::<Vec<u64>>()?;
         return Ok(bands(&values)?.iter().map(|band| blanket_core::pixels::histogram_count(band)).collect());
+    }
+    if let Some(counts) = exact_bands(histogram, 0_u128, |total, _, count| *total += u128::from(count))? {
+        return Ok(counts);
     }
     if !histogram.len().is_multiple_of(256) {
         return Err(PyValueError::new_err("histogram must contain 256 bins per band"));
@@ -261,7 +260,12 @@ fn stat_extrema<'py>(histogram: &Bound<'py, PyAny>, bins: usize) -> PyResult<Bou
             }),
         );
     }
-    if let Some(result) = exact_extrema(histogram)? {
+    if let Some(result) = exact_bands(histogram, (255_u8, 0_u8), |(minimum, maximum), bin, count| {
+        if count != 0 {
+            *minimum = (*minimum).min(bin);
+            *maximum = bin;
+        }
+    })? {
         return PyList::new(histogram.py(), result);
     }
     if !histogram.len().is_multiple_of(256) {
