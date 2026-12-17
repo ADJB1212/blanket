@@ -120,16 +120,18 @@ def _rgb_oklab(rgb: tuple[float, ...]) -> tuple[float, ...]:
 
 def _gamut_map(rgb: tuple[float, ...]) -> tuple[float, ...]:
     """Reduce Oklab chroma using CSS local MINDE before quantizing to sRGB."""
-    if not all(isfinite(v) for v in rgb):
+    red, green, blue = rgb
+    if not (isfinite(red) and isfinite(green) and isfinite(blue)):
         raise ValueError("color conversion overflow")
-    if all(-_GAMUT_EDGE_EPSILON <= v <= 1 + _GAMUT_EDGE_EPSILON for v in rgb):
+    lower, upper = -_GAMUT_EDGE_EPSILON, 1 + _GAMUT_EDGE_EPSILON
+    if lower <= red <= upper and lower <= green <= upper and lower <= blue <= upper:
         return rgb
     light, a, b = _rgb_oklab(rgb)
     if light >= 1:
         return 1.0, 1.0, 1.0
     if light <= 0:
         return 0.0, 0.0, 0.0
-    clipped = tuple(_clamp(v) for v in rgb)
+    clipped = _clamp(red), _clamp(green), _clamp(blue)
     if dist(_rgb_oklab(clipped), (light, a, b)) < _GAMUT_JND:
         return clipped
     low, high = 0.0, 1.0
@@ -140,11 +142,11 @@ def _gamut_map(rgb: tuple[float, ...]) -> tuple[float, ...]:
             break
         fraction = (low + high) / 2
         lab = (light, a * fraction, b * fraction)
-        candidate = _oklab_rgb(lab)
-        if in_gamut and all(0 <= v <= 1 for v in candidate):
+        red, green, blue = _oklab_rgb(lab)
+        if in_gamut and 0 <= red <= 1 and 0 <= green <= 1 and 0 <= blue <= 1:
             low = fraction
             continue
-        clipped = tuple(_clamp(v) for v in candidate)
+        clipped = _clamp(red), _clamp(green), _clamp(blue)
         error = dist(_rgb_oklab(clipped), lab)
         if error < _GAMUT_JND:
             if _GAMUT_JND - error < _GAMUT_EPSILON:
