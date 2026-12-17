@@ -21,6 +21,11 @@ fn clipped(value: &Bound<'_, PyAny>, maximum: u32) -> PyResult<u32> {
     }
 }
 
+fn premultiply(value: i128, alpha: i64) -> i128 {
+    let product = value * i128::from(alpha) + 128;
+    (product + (product >> 8)) >> 8
+}
+
 #[pyfunction]
 #[pyo3(signature = (color, mode, bit_depth=8, rgb=None))]
 pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, bit_depth: u8, rgb: Option<Vec<i64>>) -> PyResult<Vec<u32>> {
@@ -30,13 +35,21 @@ pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, 
     let channels = if mode == "YCbCr" { 3 } else { mode.len() };
     let maximum = (1u32 << bit_depth) - 1;
     if let Some(rgb) = rgb {
-        if matches!(mode, "La" | "RGBa") {
-            return color_getcolor(py, rgb, mode)?.extract(py);
-        }
         if !matches!(rgb.len(), 3 | 4) {
             return Err(PyValueError::new_err("color must contain 3 or 4 components"));
         }
         let alpha = rgb.get(3).copied().unwrap_or(255);
+        if matches!(mode, "La" | "RGBa") {
+            if !rgb.iter().all(|v| (0..=255).contains(v)) {
+                return color_getcolor(py, rgb, mode)?.extract(py);
+            }
+            let multiply = |value| premultiply(value, alpha) as u32;
+            if mode == "La" {
+                return Ok(vec![multiply(rgb_luminance(&rgb)), alpha as u32]);
+            }
+            let [r, g, b] = std::array::from_fn(|i| multiply(i128::from(rgb[i])));
+            return Ok(vec![r, g, b, alpha as u32]);
+        }
         let scale = |value: i64| {
             let value = value.clamp(0, 255) as u32;
             if bit_depth == 8 { value } else { (value * maximum + 127) / 255 }
@@ -112,10 +125,7 @@ pub(crate) fn color_getcolor(py: Python<'_>, rgb: Vec<i64>, mode: &str) -> PyRes
     }
     let alpha = rgb.get(3).copied().unwrap_or(255);
     if matches!(mode, "La" | "RGBa") {
-        let premultiply = |value: i128| {
-            let product = value * i128::from(alpha) + 128;
-            (product + (product >> 8)) >> 8
-        };
+        let premultiply = |value| premultiply(value, alpha);
         let components = if mode == "La" {
             let gray = rgb_luminance(&rgb);
             vec![premultiply(gray), i128::from(alpha)]
