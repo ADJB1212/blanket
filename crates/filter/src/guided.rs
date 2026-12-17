@@ -262,9 +262,7 @@ fn filter_domain_transform(py: Python<'_>, image: &Image, guide: &Image, spatial
         if grid != guide_raster.grid {
             return Err(PyValueError::new_err("the domain transform requires an equal-sized guide"));
         }
-        let mut colors = source.read()?;
-        let guidance = if std::ptr::eq(image, guide) { None } else { Some(guide_raster.read()?) };
-        let guidance = guidance.as_deref().unwrap_or(&colors);
+        let guidance = guide_raster.read()?;
         let mut horizontal = zeros(grid.len())?;
         let mut vertical = zeros(grid.len())?;
         let spatial = spatial_sigma.recip();
@@ -272,12 +270,19 @@ fn filter_domain_transform(py: Python<'_>, image: &Image, guide: &Image, spatial
             domain_differences(&row[1..], &row[..grid.width - 1], &mut output[1..], range_sigma, spatial);
         }
         domain_differences(&guidance[grid.width..], &guidance[..grid.len() - grid.width], &mut vertical[grid.width..], range_sigma, spatial);
+        let mut colors = if std::ptr::eq(image, guide) {
+            guidance
+        } else {
+            drop(guidance);
+            source.read()?
+        };
         let mut weights = zeros(grid.len())?;
         let normalization = ((4.0_f64.powi(iterations) - 1.0) * 2.0 / 3.0).sqrt();
         for pass in 0..iterations {
             let scale = normalization / 2.0_f64.powi(iterations - pass - 1);
             recursive_filter(&mut colors, &horizontal, &vertical, &mut weights, grid, scale);
         }
+        drop((horizontal, vertical, weights));
         source.write(image.size(), &colors)
     })
 }
