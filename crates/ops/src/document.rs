@@ -1,6 +1,5 @@
 //! Native trim bounds, text skew estimation, and page boundary detection.
 
-use std::collections::VecDeque;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
 use std::simd::{Mask, Simd, StdFloat};
@@ -265,6 +264,19 @@ fn area(polygon: &[Point]) -> f64 {
     polygon.iter().zip(polygon.iter().cycle().skip(1)).map(|(&(x, y), &(u, v))| x * v - y * u).sum::<f64>().abs() / 2.0
 }
 
+fn take_run(row: &mut [bool], x: usize) -> std::ops::Range<usize> {
+    let mut start = x;
+    let mut end = x + 1;
+    while start > 0 && row[start - 1] {
+        start -= 1;
+    }
+    while end < row.len() && row[end] {
+        end += 1;
+    }
+    row[start..end].fill(false);
+    start..end
+}
+
 #[pyfunction]
 fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> {
     py.detach(|| {
@@ -278,7 +290,7 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
             return Ok(None);
         }
         let mut foreground = foreground_mask(&samples, level, contrast);
-        let mut queue = VecDeque::new();
+        let mut pending = Vec::new();
         let mut largest = 0;
         let mut rows = vec![(width, 0); height];
         let mut current = rows.clone();
@@ -287,28 +299,35 @@ fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> 
             if !foreground[seed] {
                 continue;
             }
-            queue.push_back(seed);
-            foreground[seed] = false;
+            let top = seed / width;
+            pending.push((top, take_run(&mut foreground[top * width..][..width], seed % width)));
             current[dirty].fill((width, 0));
             let mut count = 0;
-            let mut bottom = seed / width;
-            while let Some(i) = queue.pop_front() {
-                count += 1;
-                let (x, y) = (i % width, i / width);
+            let mut bottom = top;
+            while let Some((y, run)) = pending.pop() {
+                count += run.len();
                 bottom = bottom.max(y);
-                current[y].0 = current[y].0.min(x);
-                current[y].1 = current[y].1.max(x);
-                let neighbors =
-                    [(x > 0).then(|| i - 1), (x + 1 < width).then(|| i + 1), (y > 0).then(|| i - width), (y + 1 < height).then(|| i + width)];
-                for next in neighbors.into_iter().flatten() {
-                    if foreground[next] {
-                        foreground[next] = false;
-                        queue.push_back(next);
+                current[y].0 = current[y].0.min(run.start);
+                current[y].1 = current[y].1.max(run.end - 1);
+                for next in [y.wrapping_sub(1), y + 1] {
+                    if next >= height {
+                        continue;
+                    }
+                    let row = &mut foreground[next * width..][..width];
+                    let mut x = run.start;
+                    while x < run.end {
+                        if row[x] {
+                            let neighbor = take_run(row, x);
+                            x = neighbor.end;
+                            pending.push((next, neighbor));
+                        } else {
+                            x += 1;
+                        }
                     }
                 }
             }
             // Raster order guarantees the seed is on the first occupied row.
-            dirty = seed / width..bottom + 1;
+            dirty = top..bottom + 1;
             if count > largest {
                 largest = count;
                 std::mem::swap(&mut current, &mut rows);
