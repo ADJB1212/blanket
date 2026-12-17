@@ -623,7 +623,8 @@ def guided(image: Image.Image, guide: Image.Image | None = None, *, radius: int 
 
     """
     source = _restore_image(image)
-    return _restored(image, filter_guided(source, source if guide is None else _restore_image(guide), radius, epsilon))
+    guidance = source if guide is None or guide is image else _restore_image(guide)
+    return _restored(image, filter_guided(source, guidance, radius, epsilon))
 
 
 def domain_transform(image: Image.Image, guide: Image.Image | None = None, *, spatial_sigma: float = 4.0, range_sigma: float = 0.1, iterations: int = 3) -> Image.Image:
@@ -664,7 +665,8 @@ def domain_transform(image: Image.Image, guide: Image.Image | None = None, *, sp
 
     """
     source = _restore_image(image)
-    return _restored(image, filter_domain_transform(source, source if guide is None else _restore_image(guide), spatial_sigma, range_sigma, iterations))
+    guidance = source if guide is None or guide is image else _restore_image(guide)
+    return _restored(image, filter_domain_transform(source, guidance, spatial_sigma, range_sigma, iterations))
 
 
 def non_local_means(image: Image.Image, *, patch_radius: int = 1, search_radius: int = 3, strength: float = 0.08, chroma_strength: float | None = None) -> Image.Image:

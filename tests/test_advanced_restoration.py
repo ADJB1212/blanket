@@ -93,6 +93,22 @@ def test_frequency_mask_keeps_inclusive_boundaries_in_vectors_and_tails(size):
     assert list(mask.get_flattened_data()) == expected
 
 
+@pytest.mark.parametrize("operation", [ImageFilter.guided, ImageFilter.domain_transform])
+def test_explicit_self_guide_uses_one_snapshot(operation, monkeypatch):
+    image = Image.frombuffer("L", (16, 16), bytearray(range(256)))
+    expected = operation(image)
+    snapshot = type(image)._native
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(image), "_native", property(read))
+    assert operation(image, image) == expected
+    assert len(calls) == 1
+
+
 def test_guided_matches_clipped_local_linear_models():
     guide = np.array([[0.5, 0.1, 0.6], [0.9, 0.2, 0.23], [0.1, 0.7, 0.4], [0.25, 0.6, 1]], dtype=np.float64)
     noisy = np.array([[0.2, 0.6, 0.2], [0.6, 0.2, 0.11], [0.9, 0.8, 0.45], [1, 0.11, 0.0]], dtype=np.float64)
