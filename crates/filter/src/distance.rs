@@ -52,8 +52,9 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
             let mut envelope = Envelope::new(width)?;
             let masks = inside[i * chunk..].chunks_exact(width);
             for (mask, row) in masks.zip(band.chunks_exact_mut(width)) {
-                for seed in [false, true] {
-                    envelope.transform(mask, row, seed, limit);
+                envelope.transform(mask, row, !mask[0], limit);
+                if mask[1..] != mask[..width - 1] {
+                    envelope.transform(mask, row, mask[0], limit);
                 }
             }
             Ok::<_, PyErr>(())
