@@ -216,7 +216,10 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
             return Err(invalid("could not estimate a nondegenerate homography"));
         };
         let inliers = |h| pairs.iter().copied().filter(move |&pair| error(h, pair) <= cutoff);
-        if let Some(refined) = fit(inliers(matrix), count) {
+        // The four-point sample already used every inlier in input order.
+        if pairs.len() > 4
+            && let Some(refined) = fit(inliers(matrix), count)
+        {
             let (new_count, new_sum) = score(refined, &blocks, tail, cutoff);
             if new_count > count || new_count == count && new_sum <= sum {
                 matrix = refined;
