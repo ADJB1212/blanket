@@ -38,7 +38,9 @@ _TO_XYZ = {
 
 def _clamp(value: float, upper: float = 1) -> float:
     """Clamp a value to the inclusive range from zero to upper."""
-    return max(0.0, min(upper, value))
+    if value <= 0:
+        return 0.0
+    return min(upper, value)
 
 
 def _byte(value: float) -> int:
