@@ -120,6 +120,12 @@ def test_current_frame_and_source_state(hasher) -> None:
     assert_raises(ValueError, lambda: hasher(image), match="closed")
 
 
+@pytest.mark.parametrize("text", ["", "a_b", "+ff", "0x1", "ff\n", "\uff10ff"])
+def test_hex_hash_rejects_non_ascii_digits_and_integer_syntax(text):
+    with pytest.raises(ValueError, match="hexadecimal digits"):
+        ImageHash.hex_to_hash(text, 3)
+
+
 def test_hash_values_serialization_distance_and_keys() -> None:
     first = ImageHash.ImageHash(0x0102)
     second = ImageHash.hex_to_hash("000000000000010F")

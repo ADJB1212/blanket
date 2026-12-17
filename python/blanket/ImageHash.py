@@ -10,9 +10,9 @@ fingerprints, not cryptographic hashes or guarantees of identical pixels.
 
 from __future__ import annotations
 
-__lazy_modules__ = {"math", "string"}
+__lazy_modules__ = {"math"}
 
-import string
+import re
 import sys
 from array import array
 from contextlib import ExitStack
@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 __all__ = ["ImageHash", "average_hash", "cluster_images", "colorhash", "crop_resistant_hash", "dhash", "group_hashes", "hex_to_hash", "nearest_neighbors", "phash"]
+
+
+_HEX_DIGITS = re.compile(r"[0-9A-Fa-f]+")
 
 
 def _size(hash_size: int) -> int:
@@ -105,7 +108,7 @@ def hex_to_hash(hexstr: str, hash_size: int | None = None) -> ImageHash:
     """
     if not isinstance(hexstr, str):
         raise TypeError("hexstr must be a string")
-    if not hexstr or any(c not in string.hexdigits for c in hexstr):
+    if _HEX_DIGITS.fullmatch(hexstr) is None:
         raise ValueError("expected hexadecimal digits")
     size = _size(isqrt(len(hexstr) * 4) if hash_size is None else hash_size)
     if len(hexstr) != (size**2 + 3) // 4:
