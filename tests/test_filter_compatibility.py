@@ -115,6 +115,20 @@ def test_negative_gaussian_radius_matches_pillow() -> None:
     assert image.filter(ImageFilter.GaussianBlur(-1)).tobytes() == reference.filter(PILFilter.GaussianBlur(-1)).tobytes()
 
 
+def test_rank_application_uses_native_validation(monkeypatch):
+    image = Image.new("L", (5, 5))
+    operation = ImageFilter.RankFilter(3, 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(ImageFilter, "_validate_rank", lambda *args: pytest.fail("revalidated rank in Python"))
+        assert image.filter(operation) == image
+    operation.rank = 9
+    with pytest.raises(ValueError, match="between 0 and 8, got 9"):
+        image.filter(operation)
+    operation.rank = 0
+    with pytest.raises(ValueError, match="cannot filter palette images"):
+        Image.new("P", (3, 3)).filter(operation)
+
+
 @pytest.mark.parametrize("size", [23171, 2**31, 2**32 - 1, 2**100])
 def test_rank_filter_revalidates_mutated_size(size: int) -> None:
     operation = ImageFilter.RankFilter(3, 0)

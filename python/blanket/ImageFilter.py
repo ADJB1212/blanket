@@ -1405,10 +1405,17 @@ class RankFilter(Filter):
             ```
 
         """
-        _validate_rank(self.size, self.rank)
-        if image.mode == "P":
-            raise ValueError("cannot filter palette images")
-        return filter_rank(image, self.size, self.rank)
+        size, rank = self.size, self.rank
+        if type(size) is not int or type(rank) is not int:
+            _validate_rank(size, rank)
+        try:
+            return filter_rank(image, size, rank)
+        except (ValueError, OverflowError):
+            # Preserve detailed errors for mutated filters and oversized integers.
+            _validate_rank(size, rank)
+            if image.mode == "P":
+                raise ValueError("cannot filter palette images") from None
+            raise
 
 
 class MedianFilter(RankFilter):
