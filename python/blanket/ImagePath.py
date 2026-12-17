@@ -247,5 +247,5 @@ class Path:
             ```
 
         """
-        a, b, c, d, e, f = (self._number(value) for value in matrix)
+        a, b, c, d, e, f = map(self._number, matrix)
         self._points.transform((a, b, c, d, e, f), float(wrap))
