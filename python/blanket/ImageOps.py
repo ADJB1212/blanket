@@ -921,8 +921,13 @@ def autocontrast(image: Image.Image, cutoff: float | tuple[float, float] = 0, ig
     if image.mode == "P":
         raise NotImplementedError("mode P support coming soon")
     ignored = () if ignore is None else (ignore,) if isinstance(ignore, int) else ignore
-    tails = cutoff if isinstance(cutoff, tuple) else (cutoff, cutoff)
-    if len(tails) == 2 and all(isinstance(value, (int, float)) and 0 <= value <= 100 for value in tails) and isinstance(ignored, (tuple, list)) and all(isinstance(value, int) and -256 <= value < 256 for value in ignored):
+    if isinstance(cutoff, tuple):
+        tails = cutoff
+        native_cutoff = len(tails) == 2 and all(isinstance(value, (int, float)) and 0 <= value <= 100 for value in tails)
+    else:
+        tails = (cutoff, cutoff)
+        native_cutoff = isinstance(cutoff, (int, float)) and 0 <= cutoff <= 100
+    if native_cutoff and (ignore is None or (isinstance(ignored, (tuple, list)) and all(isinstance(value, int) and -256 <= value < 256 for value in ignored))):
         native_tone = preserve_tone and image.mode == "RGB" and image.bit_depth == 8
         source = image.convert("L") if preserve_tone and image.mode != "L" and not native_tone else image
         raster, coverage = Image._native_with_mask(image, mask)
