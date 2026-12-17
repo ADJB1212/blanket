@@ -39,7 +39,17 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
     }
     py.detach(|| {
         let read = |i| samples.get_f64(i);
-        let border = color.unwrap_or_else(|| (0..channels).map(read).collect());
+        let mut background = [0.0; 4];
+        let border = if let Some(values) = color.as_deref() {
+            values
+        } else {
+            if !alpha {
+                for (i, value) in background[..channels].iter_mut().enumerate() {
+                    *value = read(i);
+                }
+            }
+            &background[..channels]
+        };
         let bytes = image.bit_depth() == 8;
         let exact_bytes = bytes && tolerance == 0.0 && border.iter().all(|&v| v == f64::from(v as f32));
         let limit = Simd::splat(tolerance);
