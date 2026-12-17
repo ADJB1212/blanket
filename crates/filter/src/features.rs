@@ -7,6 +7,7 @@ use std::simd::cmp::SimdPartialOrd;
 
 use blanket_core::buffers::reserved;
 use blanket_core::{Image, PixelMode};
+pub use corners::filter_corners;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -136,7 +137,7 @@ fn edge_paths(response: CannyResponse, width: usize) -> Polylines {
 }
 
 #[pyfunction]
-fn filter_edge_paths(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Polylines> {
+pub fn filter_edge_paths(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Polylines> {
     edges::validate_canny(low, high, sigma)?;
     py.detach(|| {
         let width = image.width() as usize;
@@ -250,7 +251,7 @@ fn isolines<const VECTOR: bool>(field: &[f32], width: usize, height: usize, leve
 }
 
 #[pyfunction]
-fn filter_isolines(py: Python<'_>, image: &Image, level: f64) -> PyResult<Polylines> {
+pub fn filter_isolines(py: Python<'_>, image: &Image, level: f64) -> PyResult<Polylines> {
     if !level.is_finite() {
         return Err(PyValueError::new_err("level must be finite"));
     }

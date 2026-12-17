@@ -196,7 +196,7 @@ fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, marg
 }
 
 #[pyfunction(signature = (image, method, threshold, limit=None))]
-pub(super) fn filter_corners(py: Python<'_>, image: &Image, method: &str, threshold: f64, limit: Option<usize>) -> PyResult<Vec<Point>> {
+pub fn filter_corners(py: Python<'_>, image: &Image, method: &str, threshold: f64, limit: Option<usize>) -> PyResult<Vec<Point>> {
     let margin = match method {
         "harris" => 2,
         "fast" => FAST_RADIUS,

@@ -6,7 +6,23 @@ mod xmp_filter;
 
 use blanket_codecs::open_bytes;
 use blanket_core::{Image, UnidentifiedImageError};
+use blanket_draw::Path;
 use pyo3::prelude::*;
+
+#[pyfunction]
+fn _edge_paths(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) -> PyResult<Vec<Path>> {
+    Ok(blanket_filter::filter_edge_paths(py, image, low, high, sigma)?.into_iter().map(Path::from).collect())
+}
+
+#[pyfunction]
+fn _isoline_paths(py: Python<'_>, image: &Image, level: f64) -> PyResult<Vec<Path>> {
+    Ok(blanket_filter::filter_isolines(py, image, level)?.into_iter().map(Path::from).collect())
+}
+
+#[pyfunction]
+fn _corner_path(py: Python<'_>, image: &Image, method: &str, threshold: f64) -> PyResult<Path> {
+    blanket_filter::filter_corners(py, image, method, threshold, None).map(Path::from)
+}
 
 #[pyfunction]
 fn _deterministic_seed() -> Option<u64> {
@@ -112,6 +128,9 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     blanket_palette::quantize::register(module)?;
     blanket_stat::stat::register(module)?;
     blanket_draw::draw::register(module)?;
+    module.add_function(wrap_pyfunction!(_edge_paths, module)?)?;
+    module.add_function(wrap_pyfunction!(_isoline_paths, module)?)?;
+    module.add_function(wrap_pyfunction!(_corner_path, module)?)?;
     blanket_font::register(module)?;
     blanket_resample::register(module)?;
     module.add_class::<blanket_video::VideoDecoder>()?;

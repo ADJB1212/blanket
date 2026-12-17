@@ -18,9 +18,16 @@ fn coordinate(value: &Bound<'_, PyAny>) -> PyResult<f64> {
 
 #[pyclass(name = "_Path")]
 #[derive(Debug, Default)]
-struct Path {
+pub struct Path {
     points: Vec<(f64, f64)>,
     objects: Option<Py<PyList>>,
+}
+
+impl From<Vec<(f64, f64)>> for Path {
+    fn from(mut points: Vec<(f64, f64)>) -> Self {
+        points.shrink_to_fit();
+        Self { points, objects: None }
+    }
 }
 
 impl Path {

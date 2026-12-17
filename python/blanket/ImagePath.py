@@ -63,6 +63,13 @@ class Path:
             raise TypeError("argument must be a coordinate sequence")
         self._points = _Path(xy)
 
+    @classmethod
+    def _from_native(cls, points: _Path) -> Path:
+        result = cls.__new__(cls)
+        result._mapping = False
+        result._points = points
+        return result
+
     @staticmethod
     def _number(value: float) -> float:
         """Convert a coordinate value to a float, rejecting string and byte inputs."""
@@ -122,10 +129,7 @@ class Path:
                 if range(start, stop, step):
                     raise TypeError("slice steps not supported")
                 return Path(0)
-            result = Path.__new__(Path)
-            result._mapping = False
-            result._points = self._points.slice(start, max(start, stop))
-            return result
+            return Path._from_native(self._points.slice(start, max(start, stop)))
         return self._points[index(key)]
 
     def __setitem__(self, key: int, value: tuple[float, float]) -> None:

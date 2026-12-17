@@ -26,14 +26,15 @@ from typing import TYPE_CHECKING, cast
 
 from . import Image, ImagePath
 from ._blanket import (
+    _corner_path,
+    _edge_paths,
+    _isoline_paths,
     filter_bilateral,
     filter_blur,
     filter_canny,
     filter_clahe,
-    filter_corners,
     filter_distance_field,
     filter_domain_transform,
-    filter_edge_paths,
     filter_estimate_chromatic_aberration,
     filter_estimate_vignetting,
     filter_exposure_fusion,
@@ -47,7 +48,6 @@ from ._blanket import (
     filter_hough_lines,
     filter_ifft2,
     filter_inpaint,
-    filter_isolines,
     filter_kernel,
     filter_lut,
     filter_mode,
@@ -1121,7 +1121,7 @@ def edge_paths(image: Image.Image, low_threshold: float = 0.1, high_threshold: f
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    return [ImagePath.Path(points) for points in filter_edge_paths(image._native, low_threshold, high_threshold, sigma)]
+    return [ImagePath.Path._from_native(points) for points in _edge_paths(image._native, low_threshold, high_threshold, sigma)]
 
 
 def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
@@ -1156,7 +1156,7 @@ def isolines(image: Image.Image, level: float = 0.5) -> list[ImagePath.Path]:
     """
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    return [ImagePath.Path(points) for points in filter_isolines(image._native, level)]
+    return [ImagePath.Path._from_native(points) for points in _isoline_paths(image._native, level)]
 
 
 def corners(image: Image.Image, *, method: str = "harris", threshold: float | None = None) -> ImagePath.Path:
@@ -1199,7 +1199,7 @@ def corners(image: Image.Image, *, method: str = "harris", threshold: float | No
         raise ValueError("method must be 'harris' or 'fast'")
     if threshold is None:
         threshold = 0.01 if method == "harris" else 0.15
-    return ImagePath.Path(filter_corners(image._native, method, threshold))
+    return ImagePath.Path._from_native(_corner_path(image._native, method, threshold))
 
 
 class Filter(ABC):

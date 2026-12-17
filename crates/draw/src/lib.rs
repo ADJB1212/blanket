@@ -6,3 +6,5 @@ mod path;
 mod pillow;
 mod rounded;
 mod text_path;
+
+pub use path::Path;

@@ -12,3 +12,5 @@ mod repair;
 mod restoration;
 mod simd;
 mod working;
+
+pub use features::{filter_corners, filter_edge_paths, filter_isolines};
