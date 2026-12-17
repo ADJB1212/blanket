@@ -28,7 +28,7 @@ __all__ = ["difference_map", "focus_measure", "mae", "ms_ssim", "mse", "psnr", "
 def _error(reference: Image.Image, distorted: Image.Image, algorithm: str) -> tuple[float, _Image | None]:
     if not isinstance(reference, Image.Image) or not isinstance(distorted, Image.Image):
         raise TypeError("reference and distorted must be Blanket Images")
-    return image_error(reference._native, distorted._native, algorithm)
+    return image_error(*Image._native_pair(reference, distorted), algorithm)
 
 
 def mae(reference: Image.Image, distorted: Image.Image) -> float:
@@ -98,7 +98,7 @@ def focus_measure(image: Image.Image) -> float:
 def _score(reference: Image.Image, distorted: Image.Image, algorithm: str) -> float:
     if not isinstance(reference, Image.Image) or not isinstance(distorted, Image.Image):
         raise TypeError("reference and distorted must be Blanket Images")
-    return image_metric(reference._native, distorted._native, algorithm)
+    return image_metric(*Image._native_pair(reference, distorted), algorithm)
 
 
 def ssim(reference: Image.Image, distorted: Image.Image) -> float:

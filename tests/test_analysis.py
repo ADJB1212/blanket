@@ -95,6 +95,21 @@ def test_component_labels() -> None:
             operation(Image.new("RGB", (2, 1)))
 
 
+@pytest.mark.parametrize("metric", [ImageMetrics.mse, ImageMetrics.ssim, ImageMetrics.difference_map])
+def test_repeated_metric_operand_takes_one_snapshot(metric, monkeypatch):
+    image = Image.frombuffer("L", (16, 16), bytearray(256))
+    snapshot = type(image)._native
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(image), "_native", property(read))
+    metric(image, image)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
 def test_byte_error_rounding_and_order(mode: str) -> None:
     samples = bytes(range(256)) * len(mode)
