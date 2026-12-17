@@ -204,9 +204,14 @@ fn palette_decode<'py>(py: Python<'py>, mode: &str, rawmode: &str, data: &[u8]) 
 
 fn index_bytes(py: Python<'_>, colors: &Bound<'_, PyDict>, data: &[u8], channels: usize) -> PyResult<()> {
     let mut seen = FxHashSet::default();
+    seen.reserve(data.len().div_ceil(channels).min(256));
     for (index, entry) in data.chunks(channels).enumerate() {
         if seen.insert(entry) {
-            colors.set_item(PyTuple::new(py, entry.iter().copied())?, index)?;
+            match *entry {
+                [r, g, b] => colors.set_item((r, g, b), index)?,
+                [r, g, b, a] => colors.set_item((r, g, b, a), index)?,
+                _ => colors.set_item(PyTuple::new(py, entry.iter().copied())?, index)?,
+            }
         }
     }
     Ok(())
