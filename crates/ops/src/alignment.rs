@@ -272,22 +272,24 @@ fn ops_phase_correlate(
     let width = width as usize;
     let height = height as usize;
     py.detach(|| {
-        let reference = grayscale(reference)?;
-        let image = grayscale(image)?;
-        if reference.iter().all(|&v| v == 0.0) || image.iter().all(|&v| v == 0.0) {
+        let same = std::ptr::eq(reference, image);
+        let fixed = grayscale(reference)?;
+        let other = (!same).then(|| grayscale(image)).transpose()?;
+        let image = other.as_deref().unwrap_or(&fixed);
+        if fixed.iter().all(|&v| v == 0.0) || (!same && image.iter().all(|&v| v == 0.0)) {
             return Ok((0.0, 0.0, 0.0, 0.0));
         }
         let weights = if window.is_some() { Some((hann(width)?, hann(height)?)) } else { None };
         let mut planner = FftPlannerScalar::new();
-        let reference = spectrum(&reference, width, weights.as_ref(), &mut planner)?;
-        let mut moving = spectrum(&image, width, weights.as_ref(), &mut planner)?;
+        let reference = spectrum(&fixed, width, weights.as_ref(), &mut planner)?;
+        let mut moving = if same { copy(&reference)? } else { spectrum(image, width, weights.as_ref(), &mut planner)? };
         let (dx, dy, confidence) = correlate(&reference, &mut moving, width, &mut planner)?;
         let mut best = (dx, dy, 0.0, confidence);
         let steps = (max_rotation / rotation_step).ceil() as usize;
         for step in 1..=steps {
             for sign in [-1.0, 1.0] {
                 let angle = sign * (step as f64 * rotation_step).min(max_rotation);
-                let rotated = rotate(&image, width, angle)?;
+                let rotated = rotate(image, width, angle)?;
                 let mut moving = spectrum(&rotated, width, weights.as_ref(), &mut planner)?;
                 let (dx, dy, confidence) = correlate(&reference, &mut moving, width, &mut planner)?;
                 if confidence > best.3 {

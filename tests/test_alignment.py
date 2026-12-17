@@ -28,6 +28,13 @@ def test_cyclic_translation_direction_and_confidence(size, offset):
     assert result.confidence > 0.9
 
 
+@pytest.mark.parametrize("window", ["hann", None])
+def test_same_operand_matches_independent_alignment(window):
+    image = texture((131, 129))
+    kwargs = {"window": window, "max_rotation": 1}
+    assert ImageOps.phase_correlate(image, image, **kwargs) == ImageOps.phase_correlate(image, image.copy(), **kwargs)
+
+
 def test_half_size_displacement_is_negative():
     reference = texture((64, 48))
     result = ImageOps.phase_correlate(reference, ImageChops.offset(reference, 32, 24), window=None)
