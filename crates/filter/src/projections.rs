@@ -164,11 +164,17 @@ fn edge_count(mask: &SampleReader<'_>) -> usize {
 
 fn edges<'source>(source: &'source SampleReader<'_>) -> impl Iterator<Item = usize> + 'source {
     let count = source.sample_count();
-    let end = count / 16 * 16;
+    let bytes = source.bytes();
+    let byte_mask = bytes.len() == count;
+    let end = count / 32 * 32;
     (0..end)
-        .step_by(16)
-        .flat_map(|start| {
-            let mut nonzero = source.band(start, 0).simd_ne(Simd::splat(0.)).to_bitmask();
+        .step_by(32)
+        .flat_map(move |start| {
+            let mut nonzero = if byte_mask {
+                Simd::<u8, 32>::from_slice(&bytes[start..]).simd_ne(Simd::splat(0)).to_bitmask()
+            } else {
+                Simd::<u16, 32>::from_ne_bytes(Simd::from_slice(&bytes[start * 2..])).simd_ne(Simd::splat(0)).to_bitmask()
+            };
             std::iter::from_fn(move || {
                 if nonzero == 0 {
                     return None;
