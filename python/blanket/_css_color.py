@@ -251,7 +251,7 @@ def functional_rgb(value: str) -> tuple[int, ...]:
         rgb = _gamut_map(_predefined(space, tokens))
     else:
         raise ValueError("unknown color function")
-    result = tuple(_byte(v) for v in rgb)
+    result: tuple[int, ...] = _byte(rgb[0]), _byte(rgb[1]), _byte(rgb[2])
     if alpha is not None:
         # Preserve Pillow's integer alpha extension in comma-separated rgba().
         if model == "rgba" and legacy and alpha.isascii() and alpha.isdigit() and all(v.isascii() and v.isdigit() for v in tokens):
