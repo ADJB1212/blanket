@@ -215,23 +215,26 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
 
 fn hysteresis(thinned: &[f32], width: usize, height: usize, low: f64, high: f64) -> PyResult<Vec<u8>> {
     let mut output = zeros::<u8>(thinned.len())?;
-    let mut stack = reserved(thinned.len())?;
+    let mut stack = Vec::new();
     for (i, &value) in thinned.iter().enumerate() {
-        if value > 0.0 && f64::from(value) >= high {
-            output[i] = 255;
-            stack.push(i);
+        if output[i] != 0 || value <= 0.0 || f64::from(value) < high {
+            continue;
         }
-    }
-    while let Some(i) = stack.pop() {
-        let (x, y) = (i % width, i / width);
-        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
-            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                let neighbor = ny * width + nx;
-                if output[neighbor] == 0 && thinned[neighbor] > 0.0 && f64::from(thinned[neighbor]) >= low {
-                    output[neighbor] = 255;
-                    stack.push(neighbor);
+        output[i] = 255;
+        let mut next = Some(i);
+        while let Some(i) = next {
+            let (x, y) = (i % width, i / width);
+            for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    let neighbor = ny * width + nx;
+                    if output[neighbor] == 0 && thinned[neighbor] > 0.0 && f64::from(thinned[neighbor]) >= low {
+                        output[neighbor] = 255;
+                        stack.try_reserve(1).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate edge stack"))?;
+                        stack.push(neighbor);
+                    }
                 }
             }
+            next = stack.pop();
         }
     }
     Ok(output)
