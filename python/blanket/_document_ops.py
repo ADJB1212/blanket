@@ -134,7 +134,8 @@ class Homography:
             ValueError: A point projects to a nonfinite destination.
 
         """
-        points = list(points)
+        if type(points) is not tuple:
+            points = list(points)
         if len(points) >= 64:
             return _homography_points(points, self.matrix)
         a, b, c, d, e, f, g, h, i = self.matrix
