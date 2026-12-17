@@ -129,6 +129,13 @@ def test_byte_error_rounding_and_order(mode: str) -> None:
     assert ImageMetrics.difference_map(source, other).tobytes() == np.array(errors, dtype="<f4").tobytes()
 
 
+@pytest.mark.parametrize("metric", [ImageMetrics.mae, ImageMetrics.mse, ImageMetrics.difference_map])
+def test_repeated_metric_operand_validates_float_color(metric):
+    image = Image.new("F", (17, 3), float("nan"))
+    with pytest.raises(ValueError, match="finite"):
+        metric(image, image)
+
+
 def test_difference_map_chunk_offsets_and_validation() -> None:
     size = (257, 193)
     data = np.random.default_rng(11).random((193, 257, 4), dtype=np.float32)

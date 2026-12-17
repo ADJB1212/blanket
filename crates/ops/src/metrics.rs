@@ -103,6 +103,9 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
         }
         let a = reference.raw_data()?;
         let b = distorted.raw_data()?;
+        if std::ptr::eq(reference, distorted) && reference.bit_depth() == 8 && matches!(algorithm, "mae" | "mse") {
+            return Ok((0.0, None));
+        }
         let errors = |start: usize| {
             let left = normalized(reference, &a[start * reference.raw_bytes_per_pixel()..]);
             let right = normalized(distorted, &b[start * distorted.raw_bytes_per_pixel()..]);
