@@ -59,6 +59,27 @@ def test_tone_tables_reuse_only_immutable_inputs():
             ImageOps.posterize(image, bits)
 
 
+def test_bitmap_reads_one_mapped_snapshot_and_handles_self_mask(monkeypatch):
+    data = bytearray(range(128))
+    mask = Image.frombuffer("L", (16, 8), data)
+    image = Image.new("L", mask.size)
+    snapshot = type(mask)._native
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(mask), "_native", property(read))
+    draw = ImageDraw.Draw(image)
+    draw.bitmap((0, 0), mask, fill=255)
+    assert len(calls) == 1
+    expected = image.copy()
+    ImageDraw.Draw(expected).bitmap((2, 0), image.copy(), fill=255)
+    draw.bitmap((2, 0), image, fill=255)
+    assert image == expected
+
+
 def test_native_operations_do_not_construct_pixel_access(monkeypatch):
     image = Image.new("RGB", (3, 2), (17, 31, 89))
 

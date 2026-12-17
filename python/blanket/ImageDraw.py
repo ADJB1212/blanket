@@ -508,10 +508,12 @@ class ImageDraw:
         if mask.mode not in ("1", "L"):
             raise ValueError("bad transparency mask")
         if bitmap.mode != "RGBA" or self.blend:
-            mask.load()
-            if mask._native is self.im._native:
-                mask = mask.copy()
-            draw_image_mask(self.im._native, (int(x), int(y)), mask._native, self._ink(fill), bool(self.blend))
+            mask._ensure_loaded()
+            pixels = mask._native
+            destination = self.im._native
+            if pixels is destination:
+                pixels = pixels.copy()
+            draw_image_mask(destination, (int(x), int(y)), pixels, self._ink(fill), bool(self.blend))
             return
         position = (int(x), int(y), int(x) + mask.width, int(y) + mask.height)
         ink = Image.new(self.im.mode, mask.size, self._ink(fill))
