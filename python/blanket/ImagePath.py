@@ -247,5 +247,8 @@ class Path:
             ```
 
         """
-        a, b, c, d, e, f = map(self._number, matrix)
+        if type(matrix) is tuple and len(matrix) == 6 and all(type(value) is float for value in matrix):
+            self._points.transform(matrix, float(wrap))
+            return
+        a, b, c, d, e, f = (self._number(value) for value in matrix)
         self._points.transform((a, b, c, d, e, f), float(wrap))
