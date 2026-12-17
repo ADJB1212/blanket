@@ -248,7 +248,7 @@ def functional_rgb(value: str) -> tuple[int, ...]:
     result = tuple(_byte(v) for v in rgb)
     if alpha is not None:
         # Preserve Pillow's integer alpha extension in comma-separated rgba().
-        if model == "rgba" and legacy and all(re.fullmatch(r"[0-9]+", v) for v in [*tokens, alpha]):
+        if model == "rgba" and legacy and alpha.isascii() and alpha.isdigit() and all(v.isascii() and v.isdigit() for v in tokens):
             result += (int(_clamp(float(alpha), 255)),)
         else:
             result += (_byte(_number(alpha)),)
