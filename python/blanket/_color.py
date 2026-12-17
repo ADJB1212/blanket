@@ -40,9 +40,9 @@ def _parse_rgb(color: str) -> tuple[int, ...]:
     if _HEX.fullmatch(value):
         digits = value[1:]
         if len(digits) in (3, 4):
-            return tuple(int(c * 2, 16) for c in digits)
+            return tuple(int(c, 16) * 17 for c in digits)
         if len(digits) in (6, 8):
-            return tuple(int(digits[i : i + 2], 16) for i in range(0, len(digits), 2))
+            return tuple(bytes.fromhex(digits))
     try:
         return functional_rgb(value)
     except (ValueError, OverflowError):
