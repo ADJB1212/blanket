@@ -167,6 +167,9 @@ fn scalar_field(image: &Image) -> PyResult<Vec<f32>> {
 }
 
 fn isolines<const VECTOR: bool>(field: &[f32], width: usize, height: usize, level: f64) -> Polylines {
+    if width < 2 || height < 2 {
+        return Vec::new();
+    }
     const LANES: usize = 16;
     let rounded = level as f32;
     // Round up so f32 comparisons agree with a level between adjacent samples.
