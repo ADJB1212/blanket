@@ -148,16 +148,19 @@ impl Path {
         for index in 1..length {
             let point = self.points[index];
             if (point.0 - previous.0).abs() + (point.1 - previous.1).abs() >= distance {
-                self.points[kept] = point;
-                if index != kept
-                    && let Some(objects) = &self.objects
-                {
-                    let objects = objects.bind(py);
-                    objects.set_item(kept, objects.get_item(index)?)?;
+                if index != kept {
+                    self.points[kept] = point;
+                    if let Some(objects) = &self.objects {
+                        let objects = objects.bind(py);
+                        objects.set_item(kept, objects.get_item(index)?)?;
+                    }
                 }
                 previous = point;
                 kept += 1;
             }
+        }
+        if kept == length {
+            return Ok(0);
         }
         self.points.truncate(kept);
         if let Some(objects) = &self.objects {
