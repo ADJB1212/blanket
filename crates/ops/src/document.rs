@@ -178,9 +178,12 @@ fn ops_skew_angle(py: Python<'_>, image: &Image, max_angle: f64, step: f64) -> P
     }
     py.detach(|| {
         let (samples, width, height) = document_samples(image)?;
+        if max_angle == 0.0 || width.min(height) < 2 {
+            return Ok(0.0);
+        }
         let level = border_level(&samples, width, height);
         let contrast = contrast(&samples, level);
-        if contrast == 0.0 || max_angle == 0.0 || width.min(height) < 2 {
+        if contrast == 0.0 {
             return Ok(0.0);
         }
         let (mut xs, mut ys, mut weights) = (Vec::new(), Vec::new(), Vec::new());
@@ -266,9 +269,12 @@ fn area(polygon: &[Point]) -> f64 {
 fn ops_page_quad(py: Python<'_>, image: &Image) -> PyResult<Option<[Point; 4]>> {
     py.detach(|| {
         let (samples, width, height) = document_samples(image)?;
+        if width.min(height) < 3 {
+            return Ok(None);
+        }
         let level = border_level(&samples, width, height);
         let contrast = contrast(&samples, level);
-        if contrast == 0.0 || width.min(height) < 3 {
+        if contrast == 0.0 {
             return Ok(None);
         }
         let mut foreground = foreground_mask(&samples, level, contrast);
