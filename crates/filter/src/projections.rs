@@ -323,11 +323,12 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
             check_work(major, max_results.saturating_mul(4), cells)?;
             let mut support = 0usize;
             for m in 0..major {
-                let n = (((rho - (m as f64 - cm) * a) / b) + cn).floor() as i64;
+                let projected = (m as f64 - cm) * a;
+                let n = (((rho - projected) / b) + cn).floor() as i64;
                 for n in n - 1..=n + 2 {
                     if n >= 0 && n < minor as i64 {
-                        let index = if vertical_walk { m * width + n as usize } else { n as usize * width + m };
-                        support += usize::from(detector.position(index, direction).round() as usize == bin);
+                        let position = projected + (n as f64 - cn) * b + detector.radius as f64;
+                        support += usize::from(position.clamp(0., (bins - 1) as f64).round() as usize == bin);
                     }
                 }
             }
