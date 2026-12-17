@@ -330,8 +330,10 @@ fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width
 pub(super) fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, high: f64, sigma: f32) -> PyResult<CannyResponse> {
     let source = smooth(source, width, height, sigma)?;
     let (gx, gy) = gradients::<true>(&source, width, height, (1.0, 2.0))?;
-    let mut magnitude = reserved(gx.len())?;
-    magnitude.extend(gx.iter().zip(&gy).map(|(&x, &y)| x.hypot(y)));
+    let mut magnitude = source;
+    for ((value, &x), &y) in magnitude.iter_mut().zip(&gx).zip(&gy) {
+        *value = x.hypot(y);
+    }
     let thinned = suppress::<true>(&gx, &gy, &magnitude, width, height)?;
     let mask = hysteresis(&thinned, width, height, low, high)?;
     Ok(CannyResponse { mask, magnitude, gx, gy })
