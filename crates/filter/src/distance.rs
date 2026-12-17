@@ -56,18 +56,27 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
 fn classify(image: &Image, threshold: f64) -> PyResult<Vec<bool>> {
     let mode = image.pixel_mode();
     let channels = mode.channels();
-    let alpha = channels - 1;
     let pixels = image.raw_data()?;
     let mut inside = reserved(pixels.len() / image.raw_bytes_per_pixel())?;
     match (mode, image.bit_depth()) {
         (PixelMode::One, 8) => inside.extend(pixels.iter().map(|&sample| sample != 0)),
         (PixelMode::L | PixelMode::La | PixelMode::Rgba, 8) => {
-            inside.extend(pixels.chunks_exact(channels).map(|pixel| f64::from(pixel[alpha]) >= threshold * 255.0));
+            let cutoff = (threshold * 255.0).ceil() as u8;
+            match channels {
+                1 => inside.extend(pixels.iter().map(|&v| v >= cutoff)),
+                2 => inside.extend(pixels.as_chunks::<2>().0.iter().map(|p| p[1] >= cutoff)),
+                4 => inside.extend(pixels.as_chunks::<4>().0.iter().map(|p| p[3] >= cutoff)),
+                _ => unreachable!(),
+            }
         }
         (PixelMode::L | PixelMode::Rgba, 10 | 12 | 16) => {
-            let cutoff = threshold * f64::from(blanket_core::samples::maximum(image));
-            let samples = blanket_core::samples::view(image)?;
-            inside.extend(samples.chunks_exact(channels).map(|pixel| f64::from(pixel[alpha]) >= cutoff));
+            let cutoff = (threshold * f64::from(blanket_core::samples::maximum(image))).ceil() as u16;
+            let samples = pixels.as_chunks::<2>().0;
+            if channels == 1 {
+                inside.extend(samples.iter().map(|&v| u16::from_le_bytes(v) >= cutoff));
+            } else {
+                inside.extend(samples.as_chunks::<4>().0.iter().map(|p| u16::from_le_bytes(p[3]) >= cutoff));
+            }
         }
         (PixelMode::RgbaF, 32) => {
             for pixel in pixels.as_chunks::<16>().0 {
