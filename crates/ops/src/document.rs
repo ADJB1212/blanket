@@ -44,9 +44,12 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
         let exact_bytes = bytes && tolerance == 0.0 && border.iter().all(|&v| v == f64::from(v as f32));
         let limit = Simd::splat(tolerance);
         let end = width / 16 * 16;
-        let row_bounds = |y: u32| {
+        let row_bounds = |y: u32, known_left: u32, known_right: u32| {
             let (mut left, mut right) = (width, 0);
-            for x in (0..end).step_by(16) {
+            let first_end = known_left.div_ceil(16).min(width / 16);
+            let last_start = first_end.max(known_right / 16);
+            for block in (0..first_end).chain(last_start..width / 16) {
+                let x = block * 16;
                 let pixel = y as usize * width as usize + x as usize;
                 let content = if alpha && bytes {
                     samples.band(pixel, channels - 1).simd_gt(Simd::splat(tolerance.floor() as f32)).to_bitmask()
@@ -96,11 +99,12 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
             }
             (left < right).then_some((left, right))
         };
-        let Some((top, (mut left, mut right))) = (0..height).find_map(|y| row_bounds(y).map(|bounds| (y, bounds))) else {
+        let scan = |y| row_bounds(y, width, 0).map(|bounds| (y, bounds));
+        let Some((top, (mut left, mut right))) = (0..height).find_map(scan) else {
             return Ok(None);
         };
         let mut bottom = top;
-        if let Some((y, (lo, hi))) = (top + 1..height).rev().find_map(|y| row_bounds(y).map(|bounds| (y, bounds))) {
+        if let Some((y, (lo, hi))) = (top + 1..height).rev().find_map(scan) {
             bottom = y;
             left = left.min(lo);
             right = right.max(hi);
@@ -109,7 +113,7 @@ fn ops_trim_bounds(py: Python<'_>, image: &Image, color: Option<Vec<f64>>, toler
             if left == 0 && right == width {
                 break;
             }
-            if let Some((lo, hi)) = row_bounds(y) {
+            if let Some((lo, hi)) = row_bounds(y, left, right) {
                 left = left.min(lo);
                 right = right.max(hi);
             }

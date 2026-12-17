@@ -63,6 +63,15 @@ def test_richardson_lucy_rejects_bad_controls(psf, iterations):
         ImageFilter.richardson_lucy(Image.new("F", (3, 3)), psf, iterations=iterations)
 
 
+@pytest.mark.parametrize("width", [15, 16, 17, 64, 99, 129])
+def test_trim_extends_both_edges_of_known_bounds(width):
+    image = Image.new("L", (width, 5))
+    image.paste(1, (7, 1, width - 7, 4))
+    image.putpixel((2, 2), 1)
+    image.putpixel((width - 1, 2), 1)
+    assert ImageOps.trim_border(image)[0] == (2, 1, width, 4)
+
+
 def test_trim_border_exact_signed_and_float_samples():
     source = Image.new("I", (8, 8), 2**30)
     source.putpixel((3, 4), 2**30 + 1)
