@@ -151,6 +151,19 @@ fn rgb_block(source: &[u8], stride: usize) -> [Values; 3] {
     }
 }
 
+fn parade_bytes<const C: usize>(source: &[u8], cols: &[usize], rows: &[usize; 256], output: &mut [u64]) {
+    let panel = output.len() / 3;
+    let (red, rest) = output.split_at_mut(panel);
+    let (green, blue) = rest.split_at_mut(panel);
+    for line in source.as_chunks::<C>().0.chunks_exact(cols.len()) {
+        for (pixel, &col) in line.iter().zip(cols) {
+            red[rows[usize::from(pixel[0])] + col] += 1;
+            green[rows[usize::from(pixel[1])] + col] += 1;
+            blue[rows[usize::from(pixel[2])] + col] += 1;
+        }
+    }
+}
+
 #[pyfunction]
 fn stat_rgb_parade<'py>(py: Python<'py>, image: &Image, columns: usize, bins: usize) -> PyResult<[Bound<'py, PyList>; 3]> {
     let output = py.detach(|| -> PyResult<_> {
@@ -166,6 +179,15 @@ fn stat_rgb_parade<'py>(py: Python<'py>, image: &Image, columns: usize, bins: us
         let column_bins: Vec<_> = if width <= 16_384 { (0..width).map(column_bin).collect() } else { Vec::new() };
         let column_bin = |x| column_bins.get(x).copied().unwrap_or_else(|| column_bin(x));
         let direct = max + 1. == bins as f64;
+        if count >= 1024 && !column_bins.is_empty() && image.bit_depth() == 8 {
+            let rows = std::array::from_fn(|i| unit_bin(i as f64 / max, bins) * columns);
+            if channels == 3 {
+                parade_bytes::<3>(pixels.bytes(), &column_bins, &rows, &mut output);
+            } else {
+                parade_bytes::<4>(pixels.bytes(), &column_bins, &rows, &mut output);
+            }
+            return Ok(output);
+        }
         for start in (0..end).step_by(16) {
             let mut x = start % width;
             let cols = std::array::from_fn::<_, 16, _>(|_| {
