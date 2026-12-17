@@ -45,6 +45,9 @@ class Path:
         if isinstance(xy, Path):
             self._points = xy._points.copy()
             return
+        if type(xy) in (list, tuple, range):
+            self._points = _Path(xy)
+            return
         if isinstance(xy, bytes):
             self._points = _Path.from_buffer(xy)
             return
