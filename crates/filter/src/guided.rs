@@ -114,7 +114,7 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
         }
         let mut output: Vec<Color> = zeros(target.len())?;
         let mut coefficients: Vec<[f64; 4]> = zeros(grid.len())?;
-        let mut scratch = zeros(grid.len())?;
+        let mut scratch = crate::working::mean_scratch(grid, radius)?;
         for channel in 0..source.colors {
             if !self_guided {
                 for ((block, guide), input) in coefficients.chunks_mut(LANES).zip(guidance.chunks(LANES)).zip(input.chunks(LANES)) {
