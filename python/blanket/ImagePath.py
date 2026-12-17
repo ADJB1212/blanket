@@ -131,7 +131,8 @@ class Path:
     def __setitem__(self, key: int, value: tuple[float, float]) -> None:
         """Replace the vertex at an index with a numeric coordinate tuple."""
         key = index(key)
-        if not -len(self) <= key < len(self):
+        length = len(self)
+        if not -length <= key < length:
             raise IndexError("path assignment index out of range")
         if not isinstance(value, tuple):
             raise TypeError("coordinate must be a tuple")
