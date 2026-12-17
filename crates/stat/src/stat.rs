@@ -346,10 +346,19 @@ fn stat_sum(py: Python<'_>, histogram: Histogram<'_>, squared: bool, bins: usize
 
 fn median(histogram: &[u64], count: u128) -> u16 {
     let mut cumulative = 0_u128;
-    for (value, &frequency) in histogram.iter().enumerate() {
-        cumulative += u128::from(frequency);
-        if cumulative > count / 2 {
-            return value as u16;
+    for (index, block) in histogram.chunks(256).enumerate() {
+        if histogram.len() > 256 {
+            let next = cumulative + blanket_core::pixels::histogram_count(block);
+            if next <= count / 2 {
+                cumulative = next;
+                continue;
+            }
+        }
+        for (value, &frequency) in block.iter().enumerate() {
+            cumulative += u128::from(frequency);
+            if cumulative > count / 2 {
+                return (index * 256 + value) as u16;
+            }
         }
     }
     // Select the upper middle sample, or the sample maximum for empty bands.
@@ -481,6 +490,16 @@ mod tests {
         assert_eq!(median(&histogram, 4), 200);
         histogram[10] += 1;
         assert_eq!(median(&histogram, 5), 10);
+    }
+
+    #[test]
+    fn wide_median_crosses_blocks_without_wrapping() {
+        let mut values = vec![0; 65536];
+        for i in [0, 8, 255, 256, 257, 65535] {
+            values[i] = u64::MAX;
+        }
+        assert_eq!(median(&values, 6 * u128::from(u64::MAX)), 256);
+        assert_eq!(median(&values, 12 * u128::from(u64::MAX)), 65535);
     }
 
     #[test]
