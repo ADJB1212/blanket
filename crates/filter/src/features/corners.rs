@@ -136,6 +136,15 @@ fn fast<const VECTOR: bool>(source: &[f32], width: usize, height: usize, respons
 
 fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, margin: usize, cutoff: f64, inclusive: bool, limit: usize) -> Vec<Point> {
     let mut selected = Vec::new();
+    let rank = |&a: &usize, &b: &usize| response[b].total_cmp(&response[a]).then_with(|| a.cmp(&b));
+    let batch = limit.saturating_mul(2).max(512);
+    let mut select = |index| {
+        selected.push(index);
+        if selected.len() == batch {
+            selected.select_nth_unstable_by(limit, rank);
+            selected.truncate(limit);
+        }
+    };
     for y in margin..height - margin {
         let mut x = margin;
         while VECTOR && x + RESPONSE_LANES <= width - margin {
@@ -150,7 +159,7 @@ fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, marg
                 let later = load(index + width - 1).simd_max(load(index + width)).simd_max(load(index + width + 1)).simd_max(load(index + 1));
                 let mut active = (eligible & center.simd_gt(earlier) & center.simd_ge(later)).to_bitmask();
                 while active != 0 {
-                    selected.push(index + active.trailing_zeros() as usize);
+                    select(index + active.trailing_zeros() as usize);
                     active &= active - 1;
                 }
             }
@@ -165,11 +174,10 @@ fn peaks<const VECTOR: bool>(response: &[f64], width: usize, height: usize, marg
             let suppressed = (y - 1..=y + 1)
                 .any(|row| (row * width + x - 1..=row * width + x + 1).any(|i| response[i] > score || (i < index && response[i] == score)));
             if !suppressed {
-                selected.push(index);
+                select(index);
             }
         }
     }
-    let rank = |&a: &usize, &b: &usize| response[b].total_cmp(&response[a]).then_with(|| a.cmp(&b));
     if selected.len() > limit {
         selected.select_nth_unstable_by(limit, rank);
         selected.truncate(limit);
@@ -212,6 +220,7 @@ pub(super) fn filter_corners(py: Python<'_>, image: &Image, method: &str, thresh
             fast::<true>(&source, width, height, &mut response);
             threshold
         };
+        drop(source);
         Ok(peaks::<true>(&response, width, height, margin, cutoff, method == "harris", limit.unwrap_or(usize::MAX)))
     })
 }
