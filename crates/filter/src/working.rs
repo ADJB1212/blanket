@@ -362,7 +362,8 @@ where [f64; N]: Default {
 mod tests {
     use super::*;
 
-    fn compare_box<const N: usize>(width: usize, radius: usize) {
+    fn compare_box<const N: usize>(width: usize, radius: usize)
+    where [f64; N]: Default {
         let grid = Grid { width, height: 9 };
         let source: Vec<[f64; N]> = (0..grid.len()).map(|i| std::array::from_fn(|c| ((i * 677 + c * 83) % 997) as f64 / 997.0)).collect();
         let mut scratch = mean_scratch(grid, radius).unwrap();
@@ -388,7 +389,7 @@ mod tests {
 
     #[test]
     fn rolling_simd_windows_preserve_scalar_order_and_guards() {
-        for width in [1, 3, 4, 5, 19, 127, 128, 129, 133] {
+        for width in [1, 3, 4, 5, 19, 63, 64, 65, 127, 128, 129, 133] {
             for radius in [1, 5, 12, usize::MAX] {
                 compare_box::<1>(width, radius);
                 compare_box::<2>(width, radius);
