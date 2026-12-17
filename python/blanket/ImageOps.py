@@ -281,12 +281,17 @@ def extract_lsb(image: Image.Image, length: SupportsIndex, *, channel: SupportsI
     length = index(length)
     if length < 0:
         raise ValueError(f"payload length must be nonnegative, got {length}")
-    _check_capacity(image, length)
-    return ops_extract_lsb(native, image._channel_index(channel), length)
+    try:
+        return ops_extract_lsb(native, image._channel_index(channel), length)
+    except (TypeError, ValueError, OverflowError):
+        # Keep the public capacity diagnostic, including lengths beyond usize.
+        _check_capacity(image, length)
+        raise
 
 
 def _check_capacity(image: Image.Image, length: int) -> None:
-    capacity = image.width * image.height // 8
+    width, height = image.size
+    capacity = width * height // 8
     if length > capacity:
         raise ValueError(f"payload exceeds the selected band's capacity of {capacity} bytes, got {length}")
 
@@ -329,14 +334,17 @@ def embed_lsb(image: Image.Image, payload: Buffer, *, channel: SupportsIndex | s
     """
     _require_image(image)
     native = image._native
-    if isinstance(payload, bytes):
-        _check_capacity(image, len(payload))
-        data = payload
-    else:
+    if not isinstance(payload, bytes):
         with memoryview(payload) as view:
+            # Reject oversized views before materializing strided data.
             _check_capacity(image, view.nbytes)
-            data = view.tobytes()
-    return _result(image, ops_embed_lsb(native, image._channel_index(channel), data))
+            payload = view.tobytes()
+    try:
+        result = ops_embed_lsb(native, image._channel_index(channel), payload)
+    except (TypeError, ValueError, OverflowError):
+        _check_capacity(image, len(payload))
+        raise
+    return _result(image, result)
 
 
 @dataclass(frozen=True, slots=True)

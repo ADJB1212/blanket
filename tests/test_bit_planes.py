@@ -94,6 +94,18 @@ def test_bit_plane_operations_reject_unsupported_modes(mode: str) -> None:
         ImageOps.embed_lsb(image, b"x")
 
 
+def test_byte_payload_limits_use_native_capacity(monkeypatch):
+    image = Image.new("L", (8, 2))
+    with monkeypatch.context() as patch:
+        patch.setattr(ImageOps, "_check_capacity", lambda *args: pytest.fail("duplicated native payload validation"))
+        assert ImageOps.extract_lsb(ImageOps.embed_lsb(image, b"ab"), 2) == b"ab"
+    for length in (3, 2**128):
+        with pytest.raises(ValueError, match="capacity of 2 bytes"):
+            ImageOps.extract_lsb(image, length)
+    with pytest.raises(ValueError, match="capacity of 2 bytes"):
+        ImageOps.embed_lsb(image, b"abc")
+
+
 def test_bit_plane_operations_validate_bit_band_length_and_buffer() -> None:
     image = Image.new("RGB", (8, 1))
     with pytest.raises(ValueError, match="bit index"):
