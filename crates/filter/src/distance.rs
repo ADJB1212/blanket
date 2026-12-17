@@ -25,6 +25,13 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
         let inside = classify(image, threshold)?;
         let limit = max_distance.unwrap_or_else(|| (f64::from(image.width()).hypot(f64::from(image.height()))) as f32);
         let mut output = buffer(image.size(), 4)?;
+        if limit <= 0.5 {
+            // Distinct pixel centers are at least one pixel apart.
+            for (dst, &positive) in output.as_chunks_mut::<4>().0.iter_mut().zip(&inside) {
+                *dst = if positive { limit } else { -limit }.to_le_bytes();
+            }
+            return Image::from_float_bytes(image.width(), image.height(), output);
+        }
         if inside.iter().all(|&value| value == inside[0]) {
             let value = if inside[0] { limit } else { -limit };
             output.as_chunks_mut::<4>().0.fill(value.to_le_bytes());
