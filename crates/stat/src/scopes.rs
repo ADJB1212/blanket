@@ -7,8 +7,8 @@ use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyList;
 
-type Counts = Vec<Vec<u64>>;
 type Range = (f64, f64);
 type Ranges = (Range, Range);
 
@@ -18,11 +18,11 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(stat_vectorscope, module)?)
 }
 
-fn counts(columns: usize, rows: usize, panels: usize) -> PyResult<Counts> {
+fn counts(columns: usize, rows: usize, panels: usize) -> PyResult<Vec<u64>> {
     if columns == 0 || rows == 0 || columns.saturating_mul(rows).saturating_mul(panels) > 1_048_576 {
         return Err(PyValueError::new_err("scope dimensions must be positive and total at most 1048576 bins"));
     }
-    Ok(vec![vec![0; columns]; rows])
+    Ok(vec![0; columns * rows * panels])
 }
 
 fn sample_range(image: &Image, range: Option<Range>) -> PyResult<Range> {
@@ -76,11 +76,11 @@ fn range_bins(values: Values, (low, high): Range, bins: usize, direct: bool) -> 
 }
 
 #[pyfunction]
-fn stat_histogram2d(py: Python<'_>, x: &Image, y: &Image, bins: (usize, usize), ranges: Option<Ranges>) -> PyResult<Counts> {
+fn stat_histogram2d<'py>(py: Python<'py>, x: &Image, y: &Image, bins: (usize, usize), ranges: Option<Ranges>) -> PyResult<Bound<'py, PyList>> {
     if x.size() != y.size() {
         return Err(PyValueError::new_err("histogram bands must have equal sizes"));
     }
-    py.detach(|| {
+    let output = py.detach(|| -> PyResult<_> {
         let xs = SampleReader::scalar(x)?;
         let ys = SampleReader::scalar(y)?;
         let x_range = sample_range(x, ranges.map(|r| r.0))?;
@@ -98,16 +98,17 @@ fn stat_histogram2d(py: Python<'_>, x: &Image, y: &Image, bins: (usize, usize), 
             while valid != 0 {
                 let lane = valid.trailing_zeros() as usize;
                 valid &= valid - 1;
-                output[rows[lane] as usize][cols[lane] as usize] += 1;
+                output[rows[lane] as usize * bins.0 + cols[lane] as usize] += 1;
             }
         }
         for i in end..count {
             if let (Some(col), Some(row)) = (bin(xs.get_f64(i), x_range, bins.0), bin(ys.get_f64(i), y_range, bins.1)) {
-                output[row][col] += 1;
+                output[row * bins.0 + col] += 1;
             }
         }
         Ok(output)
-    })
+    })?;
+    PyList::new(py, output.chunks_exact(bins.0))
 }
 
 fn rgb_reader(image: &Image) -> PyResult<SampleReader<'_>> {
@@ -135,11 +136,10 @@ fn rgb_block(source: &[u8], stride: usize) -> [Values; 3] {
 }
 
 #[pyfunction]
-fn stat_rgb_parade(py: Python<'_>, image: &Image, columns: usize, bins: usize) -> PyResult<[Counts; 3]> {
-    py.detach(|| {
+fn stat_rgb_parade<'py>(py: Python<'py>, image: &Image, columns: usize, bins: usize) -> PyResult<[Bound<'py, PyList>; 3]> {
+    let output = py.detach(|| -> PyResult<_> {
         let pixels = rgb_reader(image)?;
-        let panel = counts(columns, bins, 3)?;
-        let mut output = [panel.clone(), panel.clone(), panel];
+        let mut output = counts(columns, bins, 3)?;
         let width = image.width() as usize;
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
@@ -160,27 +160,29 @@ fn stat_rgb_parade(py: Python<'_>, image: &Image, columns: usize, bins: usize) -
                 }
                 col
             });
-            for (panel, values) in output.iter_mut().zip(rgb_block(&pixels.bytes()[start * stride..], stride)) {
+            for (panel, values) in output.chunks_exact_mut(columns * bins).zip(rgb_block(&pixels.bytes()[start * stride..], stride)) {
                 let rows = if direct { values.cast::<u32>() } else { unit_bins(values / Values::splat(max), bins) };
                 for (row, col) in rows.to_array().into_iter().zip(cols) {
-                    panel[row as usize][col] += 1;
+                    panel[row as usize * columns + col] += 1;
                 }
             }
         }
         for i in end..count {
             let col = column_bin(i % width);
-            for (channel, panel) in output.iter_mut().enumerate() {
+            for (channel, panel) in output.chunks_exact_mut(columns * bins).enumerate() {
                 let value = pixels.get_f64(i * channels + channel) / max;
-                panel[unit_bin(value, bins)][col] += 1;
+                panel[unit_bin(value, bins) * columns + col] += 1;
             }
         }
         Ok(output)
-    })
+    })?;
+    let panel = |i: usize| PyList::new(py, output[i * columns * bins..][..columns * bins].chunks_exact(columns));
+    Ok([panel(0)?, panel(1)?, panel(2)?])
 }
 
 #[pyfunction]
-fn stat_vectorscope(py: Python<'_>, image: &Image, bins: usize) -> PyResult<Counts> {
-    py.detach(|| {
+fn stat_vectorscope<'py>(py: Python<'py>, image: &Image, bins: usize) -> PyResult<Bound<'py, PyList>> {
+    let output = py.detach(|| -> PyResult<_> {
         let pixels = rgb_reader(image)?;
         let mut output = counts(bins, bins, 1)?;
         let channels = image.pixel_mode().channels();
@@ -196,7 +198,7 @@ fn stat_vectorscope(py: Python<'_>, image: &Image, bins: usize) -> PyResult<Coun
             let rows = unit_bins(cr, bins).to_array();
             let cols = unit_bins(cb, bins).to_array();
             for (row, col) in rows.into_iter().zip(cols) {
-                output[row as usize][col as usize] += 1;
+                output[row as usize * bins + col as usize] += 1;
             }
         }
         for i in end..count {
@@ -204,8 +206,9 @@ fn stat_vectorscope(py: Python<'_>, image: &Image, bins: usize) -> PyResult<Coun
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let cb = 0.5 + (b - luma) / 1.772;
             let cr = 0.5 + (r - luma) / 1.402;
-            output[unit_bin(cr, bins)][unit_bin(cb, bins)] += 1;
+            output[unit_bin(cr, bins) * bins + unit_bin(cb, bins)] += 1;
         }
         Ok(output)
-    })
+    })?;
+    PyList::new(py, output.chunks_exact(bins))
 }
