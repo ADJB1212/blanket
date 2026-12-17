@@ -32,13 +32,16 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
             }
             return Image::from_float_bytes(image.width(), image.height(), output);
         }
-        if inside.iter().all(|&value| value == inside[0]) {
-            let value = if inside[0] { limit } else { -limit };
-            output.as_chunks_mut::<4>().0.fill(value.to_le_bytes());
+        let rows = output.as_chunks_mut::<4>().0;
+        if inside[width..] == inside[..inside.len() - width] {
+            let (first, remaining) = rows.split_at_mut(width);
+            line_distances(&inside[..width], first, limit);
+            for row in remaining.chunks_exact_mut(width) {
+                row.copy_from_slice(first);
+            }
             return Image::from_float_bytes(image.width(), image.height(), output);
         }
-        let rows = output.as_chunks_mut::<4>().0;
-        if width == 1 || height == 1 {
+        if width == 1 {
             line_distances(&inside, rows, limit);
             return Image::from_float_bytes(image.width(), image.height(), output);
         }
@@ -67,6 +70,10 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
 fn line_distances(inside: &[bool], output: &mut [[u8; 4]], limit: f32) {
     let mut start = 0;
     for run in inside.chunk_by(|a, b| a == b) {
+        if run.len() == inside.len() {
+            output.fill(if run[0] { limit } else { -limit }.to_le_bytes());
+            return;
+        }
         let end = start + run.len();
         for (i, dst) in output[start..end].iter_mut().enumerate() {
             let left = if start == 0 { usize::MAX } else { i + 1 };
