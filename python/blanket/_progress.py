@@ -4,12 +4,13 @@ from __future__ import annotations
 
 __lazy_modules__ = {"importlib", "collections.abc"}
 
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from contextlib import AbstractContextManager
     from typing import Protocol
 
     from ._typing import ProgressCallback
@@ -36,13 +37,18 @@ def _bar_format(indicator: str) -> str:
     return "{desc}: |" + indicator + "| {n_fmt} [{elapsed}, {rate_fmt}]"
 
 
-@contextmanager
-def progress_display(progress: ProgressCallback | None, *, show_progress: bool, description: str, total: int | None = None, unit: str = "checkpoint") -> Generator[ProgressCallback | None, None, None]:
+def progress_display(progress: ProgressCallback | None, *, show_progress: bool, description: str, total: int | None = None, unit: str = "checkpoint") -> AbstractContextManager[ProgressCallback | None]:
     """Yield a callback that reports checkpoints and close the display on exit."""
+    if not show_progress:
+        return nullcontext(progress)
+    return _display(progress, description, total, unit)
+
+
+@contextmanager
+def _display(progress: ProgressCallback | None, description: str, total: int | None, unit: str) -> Generator[ProgressCallback | None, None, None]:
     tqdm = None
-    if show_progress:
-        with suppress(ImportError):
-            tqdm = import_module("tqdm").tqdm
+    with suppress(ImportError):
+        tqdm = import_module("tqdm").tqdm
     if tqdm is None:
         yield progress
         return
