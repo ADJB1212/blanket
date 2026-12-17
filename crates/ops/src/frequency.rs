@@ -106,7 +106,8 @@ fn spatial_planes(size: (u32, u32), values: &[Complex<f64>], scale: f64, imagina
 fn transform(real: &Image, imaginary: Option<&Image>, direction: FftDirection) -> PyResult<(Image, Image)> {
     let size = real.size();
     let mut values = complex_plane(real, imaginary)?;
-    Transform::new(values.len())?.apply(&mut values, size.0 as usize, direction)?;
+    let width = size.0 as usize;
+    Transform::new(values.len(), width)?.apply(&mut values, width, direction)?;
     let scale = if direction == FftDirection::Inverse { 1.0 / values.len() as f64 } else { 1.0 };
     let (real, imaginary) = spatial_planes(size, &values, scale, true)?;
     Ok((real, imaginary.expect("imaginary plane requested")))
@@ -293,7 +294,7 @@ fn filter_frequency(py: Python<'_>, image: &Image, mask: &Image) -> PyResult<Ima
                 }
             }
         }
-        let mut transform = Transform::new(values.len())?;
+        let mut transform = Transform::new(values.len(), width)?;
         transform.apply(&mut values, width, FftDirection::Forward)?;
         let (blocks, tail) = values.as_chunks_mut::<LANES>();
         for (i, block) in blocks.iter_mut().enumerate() {

@@ -24,7 +24,8 @@ pub(super) struct Transform {
 }
 
 impl Transform {
-    pub(super) fn new(len: usize) -> PyResult<Self> {
+    pub(super) fn new(len: usize, width: usize) -> PyResult<Self> {
+        let len = if width == 1 || width == len { 0 } else { len };
         let mut transposed = reserved(len)?;
         transposed.resize(len, Complex::default());
         Ok(Self { transposed, planner: FftPlannerScalar::new() })
@@ -32,14 +33,13 @@ impl Transform {
 
     pub(super) fn apply(&mut self, data: &mut [Complex<f64>], width: usize, direction: FftDirection) -> PyResult<()> {
         let height = data.len() / width;
-        rows(data, width, direction, &mut self.planner)?;
-        if height > 1 && width > 1 {
-            transpose(data, &mut self.transposed, width, height);
-            rows(&mut self.transposed, height, direction, &mut self.planner)?;
-            transpose(&self.transposed, data, height, width);
-        } else if height > 1 {
-            rows(data, height, direction, &mut self.planner)?;
+        if width == 1 || height == 1 {
+            return rows(data, data.len(), direction, &mut self.planner);
         }
+        rows(data, width, direction, &mut self.planner)?;
+        transpose(data, &mut self.transposed, width, height);
+        rows(&mut self.transposed, height, direction, &mut self.planner)?;
+        transpose(&self.transposed, data, height, width);
         Ok(())
     }
 }
