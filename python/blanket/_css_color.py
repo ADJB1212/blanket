@@ -76,7 +76,8 @@ def _number(component: str, scale: float = 1, *, hue: bool = False) -> float:
 
 def _matrix(matrix: tuple[tuple[float, ...], ...], values: tuple[float, ...]) -> tuple[float, ...]:
     """Multiply a color conversion matrix by a component vector."""
-    return tuple(sum(a * b for a, b in zip(row, values, strict=True)) for row in matrix)
+    x, y, z = values
+    return tuple(sum((a * x, b * y, c * z)) for a, b, c in matrix)
 
 
 def _linear(value: float) -> float:
