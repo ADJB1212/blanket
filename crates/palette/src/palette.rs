@@ -59,13 +59,15 @@ fn palette_remap<'py>(py: Python<'py>, entries: &[u8], channels: usize, position
         return Err(PyValueError::new_err("source palette has too few entries"));
     }
     let mut mapping = [0; 256];
-    let mut palette = Vec::with_capacity(positions.len() * channels);
-    for (index, &value) in positions.iter().enumerate() {
-        mapping[usize::from(value)] = index as u8;
-        let start = usize::from(value) * channels;
-        palette.extend_from_slice(&entries[start..start + channels]);
-    }
-    Ok((PyBytes::new(py, &mapping), PyBytes::new(py, &palette)))
+    let palette = PyBytes::new_with(py, positions.len() * channels, |out| {
+        for (index, (pixel, &value)) in out.chunks_exact_mut(channels).zip(&positions).enumerate() {
+            mapping[usize::from(value)] = index as u8;
+            let start = usize::from(value) * channels;
+            pixel.copy_from_slice(&entries[start..start + channels]);
+        }
+        Ok(())
+    })?;
+    Ok((PyBytes::new(py, &mapping), palette))
 }
 
 #[pyfunction]
