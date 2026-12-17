@@ -56,11 +56,25 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
             let chunk = rows * w;
             let process = |(i, output): (usize, &mut [u8])| {
                 let start = i * rows;
-                if image.pixel_mode() == PixelMode::L && image.bit_depth() == 8 {
-                    let bytes = samples.bytes();
-                    threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(bytes[index]))
-                } else {
-                    threshold_rows(output, (w, h), start, radius, offset, |index| samples.get_f64(index))
+                let bytes = samples.bytes();
+                match image.pixel_mode() {
+                    PixelMode::One => threshold_rows(output, (w, h), start, radius, offset, |index| if bytes[index] == 0 { 0.0 } else { 255.0 }),
+                    PixelMode::L if image.bit_depth() == 8 => threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(bytes[index])),
+                    PixelMode::F => {
+                        let values = bytes.as_chunks::<4>().0;
+                        threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(f32::from_le_bytes(values[index])))
+                    }
+                    PixelMode::I => {
+                        let values = bytes.as_chunks::<4>().0;
+                        threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(i32::from_le_bytes(values[index])))
+                    }
+                    mode => {
+                        let values = bytes.as_chunks::<2>().0;
+                        let big = mode.is_big_endian();
+                        threshold_rows(output, (w, h), start, radius, offset, |index| {
+                            f64::from(if big { u16::from_be_bytes(values[index]) } else { u16::from_le_bytes(values[index]) })
+                        })
+                    }
                 }
             };
             if !matches!(image.pixel_mode(), PixelMode::I | PixelMode::F) && should_parallel(mask.len(), chunk, MIN_PARALLEL_BYTES) {
