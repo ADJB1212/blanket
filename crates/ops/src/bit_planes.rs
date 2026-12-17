@@ -88,6 +88,19 @@ impl SampleBit {
         });
     }
 
+    fn extract<const S: usize>(&self, source: &[u8], output: &mut [u8]) {
+        let (pairs, tail) = output.as_chunks_mut::<2>();
+        for (pair, block) in pairs.iter_mut().zip(source.chunks_exact(16 * S)) {
+            let values = load::<S>(block)[self.offset];
+            let bits = (values & Bytes::splat(1)).simd_ne(Bytes::splat(0)).to_bitmask() as u16;
+            *pair = bits.reverse_bits().to_be_bytes();
+        }
+        if let [last] = tail {
+            let group = &source[pairs.len() * 16 * S..];
+            *last = (0..8).fold(0, |value, bit| (value << 1) | (group[bit * S + self.offset] & 1));
+        }
+    }
+
     fn check_capacity(&self, source: &[u8], length: usize) -> PyResult<()> {
         if length > source.len() / self.payload_stride() {
             return Err(PyValueError::new_err("payload exceeds the selected band's capacity"));
@@ -136,17 +149,43 @@ fn ops_extract_lsb<'py>(py: Python<'py>, image: &Image, channel: usize, length: 
             let stride = sample.payload_stride();
             chunks_mut_above(payload, CHUNK, MIN_PARALLEL_BYTES / 8, |i, chunk| {
                 let src = &source[i * CHUNK * stride..];
-                for (target, group) in chunk.iter_mut().zip(src.chunks_exact(stride)) {
-                    let mut value = 0;
-                    for bit in 0..8 {
-                        value = (value << 1) | (group[bit * sample.stride + sample.offset] & 1);
-                    }
-                    *target = value;
+                match sample.stride {
+                    1 => sample.extract::<1>(src, chunk),
+                    2 => sample.extract::<2>(src, chunk),
+                    3 => sample.extract::<3>(src, chunk),
+                    4 => sample.extract::<4>(src, chunk),
+                    6 => sample.extract::<6>(src, chunk),
+                    8 => sample.extract::<8>(src, chunk),
+                    _ => unreachable!(),
                 }
             });
         });
         Ok(())
     })
+}
+
+#[test]
+fn extract_preserves_guard_bytes_and_bit_order() {
+    fn check<const S: usize>() {
+        for n in [0, 1, 2, 3, 15, 16, 17, 2049] {
+            let source: Vec<_> = (0..=n * 8 * S).map(|i| (i * 79 + i / 17) as u8).collect();
+            for offset in 0..S {
+                let sample = SampleBit { stride: S, offset, mask: 1 };
+                let mut output = vec![42; n + 2];
+                sample.extract::<S>(&source[1..], &mut output[1..=n]);
+                assert_eq!((output[0], output[n + 1]), (42, 42));
+                for i in 0..n * 8 {
+                    assert_eq!((output[1 + i / 8] >> (7 - i % 8)) & 1, source[1 + i * S + offset] & 1);
+                }
+            }
+        }
+    }
+    check::<1>();
+    check::<2>();
+    check::<3>();
+    check::<4>();
+    check::<6>();
+    check::<8>();
 }
 
 #[pyfunction]
