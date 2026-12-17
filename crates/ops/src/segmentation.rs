@@ -1,5 +1,7 @@
 //! Local mean thresholding and nonzero component labels for scalar images.
 
+use std::simd::num::SimdFloat;
+
 use blanket_core::buffers::{buffer, reserved};
 use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
 use blanket_core::samples::SampleReader;
@@ -15,10 +17,16 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 fn scalar(image: &Image) -> PyResult<SampleReader<'_>> {
     let samples = SampleReader::scalar(image)?;
-    if image.palette().is_some() || (image.pixel_mode().is_float() && (0..samples.sample_count()).any(|i| !samples.get(i).is_finite())) {
+    if image.palette().is_some() || (image.pixel_mode().is_float() && !finite(&samples)) {
         return Err(PyValueError::new_err("expected finite scalar samples without a palette"));
     }
     Ok(samples)
+}
+
+fn finite(samples: &SampleReader<'_>) -> bool {
+    let count = samples.sample_count();
+    let end = count / 16 * 16;
+    (0..end).step_by(16).all(|i| samples.band(i, 0).is_finite().all()) && (end..count).all(|i| samples.get(i).is_finite())
 }
 
 #[pyfunction]
