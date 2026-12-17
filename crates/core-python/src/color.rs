@@ -81,23 +81,28 @@ pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, 
             .collect();
     }
     let tuple = color.cast::<PyTuple>().map_err(|_| PyTypeError::new_err("color must be int or tuple"))?;
-    let mut values: Vec<_> = tuple.iter().collect();
-    if matches!(mode, "1" | "L") {
-        if values.len() != 1 {
-            return Err(PyTypeError::new_err("color must be int or single-element tuple"));
-        }
-    } else if (values.len() == 1 && matches!(mode, "LA" | "La")) || (values.len() == 3 && matches!(mode, "RGBA" | "RGBa" | "RGBX" | "CMYK")) {
-        values.push(maximum.into_pyobject(py)?.into_any());
-    } else if matches!(mode, "RGB" | "YCbCr") && values.len() == 4 {
-        values.truncate(3);
-    } else if values.len() != channels {
+    let length = tuple.len();
+    let pad = (length == 1 && matches!(mode, "LA" | "La")) || (length == 3 && matches!(mode, "RGBA" | "RGBa" | "RGBX" | "CMYK"));
+    let truncate = length == 4 && matches!(mode, "RGB" | "YCbCr");
+    if matches!(mode, "1" | "L") && length != 1 {
+        return Err(PyTypeError::new_err("color must be int or single-element tuple"));
+    }
+    if !pad && !truncate && length != channels {
         return Err(PyTypeError::new_err("color must be int, or tuple of the appropriate channel count"));
     }
-    if values.iter().any(|v| !v.is_instance_of::<PyInt>()) {
+    let used = length.min(channels);
+    if tuple.iter().take(used).any(|v| !v.is_instance_of::<PyInt>()) {
         return Err(PyTypeError::new_err("color components must be integers"));
     }
     let maximum = if mode == "1" { 255 } else { maximum };
-    values.iter().map(|value| clipped(value, maximum)).collect()
+    let mut values = Vec::with_capacity(channels);
+    for value in tuple.iter().take(used) {
+        values.push(clipped(&value, maximum)?);
+    }
+    if pad {
+        values.push(maximum);
+    }
+    Ok(values)
 }
 
 #[pyfunction]
