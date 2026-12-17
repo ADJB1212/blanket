@@ -223,10 +223,7 @@ fn correlate(
     Ok((displacement(x, width, dx), displacement(y, height, dy), confidence))
 }
 
-fn rotate(source: &[f64], width: usize, angle: f64) -> PyResult<Vec<f64>> {
-    if angle == 0.0 {
-        return copy(source);
-    }
+fn rotate(source: &[f64], width: usize, angle: f64, window: Option<&(Vec<f64>, Vec<f64>)>, result: &mut [Complex<f64>]) {
     let height = source.len() / width;
     let (sin, cos) = angle.to_radians().sin_cos();
     let cx = (width - 1) as f64 * 0.5;
@@ -234,20 +231,22 @@ fn rotate(source: &[f64], width: usize, angle: f64) -> PyResult<Vec<f64>> {
     let sample = |x: isize, y: isize| {
         if x >= 0 && y >= 0 && x < width as isize && y < height as isize { source[y as usize * width + x as usize] } else { 0.0 }
     };
-    let mut result = zeros(source.len())?;
-    for (i, value) in result.iter_mut().enumerate() {
-        let x = (i % width) as f64 - cx;
-        let y = (i / width) as f64 - cy;
-        let sx = cx + cos * x - sin * y;
-        let sy = cy + sin * x + cos * y;
-        let ix = sx.floor() as isize;
-        let iy = sy.floor() as isize;
-        let fx = sx - ix as f64;
-        let fy = sy - iy as f64;
-        *value = (sample(ix, iy) * (1.0 - fx) + sample(ix + 1, iy) * fx) * (1.0 - fy)
-            + (sample(ix, iy + 1) * (1.0 - fx) + sample(ix + 1, iy + 1) * fx) * fy;
+    for (j, row) in result.chunks_exact_mut(width).enumerate() {
+        let y = j as f64 - cy;
+        for (i, out) in row.iter_mut().enumerate() {
+            let x = i as f64 - cx;
+            let sx = cx + cos * x - sin * y;
+            let sy = cy + sin * x + cos * y;
+            let ix = sx.floor() as isize;
+            let iy = sy.floor() as isize;
+            let fx = sx - ix as f64;
+            let fy = sy - iy as f64;
+            let value = (sample(ix, iy) * (1.0 - fx) + sample(ix + 1, iy) * fx) * (1.0 - fy)
+                + (sample(ix, iy + 1) * (1.0 - fx) + sample(ix + 1, iy + 1) * fx) * fy;
+            let weight = window.map_or(1.0, |(xs, ys)| xs[i] * ys[j]);
+            *out = Complex::new(value * weight, 0.0);
+        }
     }
-    Ok(result)
 }
 
 #[pyfunction]
@@ -289,8 +288,8 @@ fn ops_phase_correlate(
         for step in 1..=steps {
             for sign in [-1.0, 1.0] {
                 let angle = sign * (step as f64 * rotation_step).min(max_rotation);
-                let rotated = rotate(image, width, angle)?;
-                let mut moving = spectrum(&rotated, width, weights.as_ref(), &mut planner)?;
+                rotate(image, width, angle, weights.as_ref(), &mut moving);
+                fft2(&mut moving, width, FftDirection::Forward, &mut planner)?;
                 let (dx, dy, confidence) = correlate(&reference, &mut moving, width, &mut planner)?;
                 if confidence > best.3 {
                     best = (dx, dy, angle, confidence);
