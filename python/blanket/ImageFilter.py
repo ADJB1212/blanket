@@ -1571,14 +1571,27 @@ class ModeFilter(Filter):
 def _radii(radius: float | Sequence[float]) -> tuple[float, float]:
     """Normalize a scalar radius or a two-element sequence to a horizontal and vertical pair."""
     if isinstance(radius, (int, float)):
-        values = radius, radius
-    else:
-        if len(radius) != 2:
-            raise TypeError(f"argument 1 must be sequence of length 2, not {len(radius)}")
-        values = radius[0], radius[1]
+        return radius, radius
+    if len(radius) != 2:
+        raise TypeError(f"argument 1 must be sequence of length 2, not {len(radius)}")
+    return radius[0], radius[1]
+
+
+def _validate_radii(values: tuple[float, float]) -> None:
     if any(abs(value) >= 2**31 or not isfinite(value) for value in values):
         raise ValueError("radius must be finite and less than 2**31")
-    return values
+
+
+def _blur(image: _Image, radius: float | Sequence[float], gaussian: bool) -> _Image:
+    values = _radii(radius)
+    if type(values[0]) not in (int, float) or type(values[1]) not in (int, float):
+        _validate_radii(values)
+    try:
+        return filter_blur(image, values, gaussian)
+    except (OverflowError, ValueError):
+        # Huge integers can overflow before the native radius check.
+        _validate_radii(values)
+        raise
 
 
 class GaussianBlur(MultibandFilter):
@@ -1623,7 +1636,7 @@ class GaussianBlur(MultibandFilter):
             ```
 
         """
-        return filter_blur(image, _radii(self.radius), True)
+        return _blur(image, self.radius, True)
 
 
 class BoxBlur(MultibandFilter):
@@ -1650,7 +1663,9 @@ class BoxBlur(MultibandFilter):
             ```
 
         """
-        if any(value < 0 for value in _radii(radius)):
+        values = _radii(radius)
+        _validate_radii(values)
+        if values[0] < 0 or values[1] < 0:
             raise ValueError("radius must be >= 0")
         self.radius = radius
 
@@ -1673,7 +1688,7 @@ class BoxBlur(MultibandFilter):
             ```
 
         """
-        return filter_blur(image, _radii(self.radius), False)
+        return _blur(image, self.radius, False)
 
 
 class UnsharpMask(MultibandFilter):

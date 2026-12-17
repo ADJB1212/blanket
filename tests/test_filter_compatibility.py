@@ -108,6 +108,19 @@ def test_gaussian_and_unsharp_reject_invalid_radii_on_empty_images(radius: float
         assert_raises(ValueError, lambda: image.filter(operation), match="radius")
 
 
+@pytest.mark.parametrize("factory", [ImageFilter.BoxBlur, ImageFilter.GaussianBlur])
+def test_blur_reads_mutated_radius_sequences(factory):
+    image = Image.frombytes("L", (5, 5), bytes(range(25)))
+    radii = [0, 0]
+    operation = factory(radii)
+    assert image.filter(operation) == image
+    radii[0] = 2
+    assert image.filter(operation) == image.filter(factory((2, 0)))
+    radii[1] = float("nan")
+    with pytest.raises(ValueError, match="radius"):
+        image.filter(operation)
+
+
 def test_negative_gaussian_radius_matches_pillow() -> None:
     raw = bytes(range(35))
     image = Image.frombytes("L", (7, 5), raw)
