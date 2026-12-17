@@ -295,9 +295,13 @@ def _hash(image: Image.Image, hash_size: int, side: int, algorithm: str) -> Imag
     """Compute an image hash with the given algorithm and dimensions."""
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    if image.width == 0 or image.height == 0:
+    size = image.size
+    if 0 in size:
         raise ValueError("cannot hash an empty image")
     width, height = (hash_size + 1, hash_size) if algorithm == "difference" else (side, side)
+    if size == (width, height) and image.mode == "L" and image.bit_depth == 8:
+        packed = image_hash_native(image._native, hash_size, side, algorithm)
+        return ImageHash(int.from_bytes(packed, "big"), hash_size)
     with ExitStack() as cleanup:
         thumbnail = _hash_raster(image, "L", cleanup)
         if thumbnail.size != (width, height):
@@ -354,9 +358,12 @@ def _histogram_hash(image: Image.Image, hash_size: int, algorithm: str, mode: st
     size = _size(hash_size)
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
-    image.load()
-    if not image.width or not image.height:
+    image._ensure_loaded()
+    if 0 in image.size:
         raise ValueError("cannot hash an empty image")
+    if image.mode == mode and image.bit_depth == 8:
+        packed = image_histogram_hash_native(image._native, size, algorithm)
+        return ImageHash(int.from_bytes(packed, "big"), size)
     with ExitStack() as cleanup:
         converted = _hash_raster(image, mode, cleanup)
         packed = image_histogram_hash_native(converted._native, size, algorithm)
