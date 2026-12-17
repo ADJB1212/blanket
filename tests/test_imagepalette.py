@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_linear_tables_are_independent() -> None:
+    first = ImagePalette.make_linear_lut(0, 123)
+    first[-1] = 0
+    assert ImagePalette.make_linear_lut(0, 123)[-1] == 123
+
+
 def test_gamma_tables_are_independent() -> None:
     first = ImagePalette.make_gamma_lut(2.2)
     first[0] = 255

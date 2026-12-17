@@ -344,6 +344,11 @@ def raw(rawmode: str, data: Sequence[int] | bytes | bytearray) -> ImagePalette:
     return result
 
 
+@lru_cache(maxsize=64)
+def _linear_table(white: int) -> tuple[int, ...]:
+    return tuple(palette_linear(white))
+
+
 def make_linear_lut(black: int, white: float) -> list[int]:
     """
     Return a 256-entry linear intensity lookup table.
@@ -369,6 +374,8 @@ def make_linear_lut(black: int, white: float) -> list[int]:
     if black != 0:
         raise NotImplementedError("unavailable when black is non-zero")
     if isinstance(white, int) and -(1 << 45) <= white <= 1 << 45:
+        if type(white) is int:
+            return list(_linear_table(white))
         return palette_linear(white)
     return [int(white * value // 255) for value in range(256)]
 
