@@ -62,7 +62,12 @@ def _number(component: str, scale: float = 1, *, hue: bool = False) -> float:
     if hue:
         if unit == "%":
             raise ValueError("hue cannot be a percentage")
-        period = {None: 360, "deg": 360, "grad": 400, "rad": 2 * pi, "turn": 1}[unit]
+        if unit in (None, "deg"):
+            period = 360
+        elif unit == "grad":
+            period = 400
+        else:
+            period = 2 * pi if unit == "rad" else 1
         return (value % period) / period * 360
     if unit not in (None, "%"):
         raise ValueError("unexpected angle unit")
