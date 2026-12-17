@@ -222,8 +222,16 @@ fn ops_homography(py: Python<'_>, pairs: Vec<Pair>, threshold: f64, trials: usiz
                 matrix = refined;
             }
         }
-        let selected: Vec<_> = pairs.iter().enumerate().filter_map(|(i, &pair)| (error(matrix, pair) <= cutoff).then_some(i)).collect();
-        let rms = (inliers(matrix).map(|p| error(matrix, p)).sum::<f64>() / selected.len() as f64).sqrt();
+        let mut selected = Vec::with_capacity(count);
+        let mut squared = 0.0;
+        for (i, &pair) in pairs.iter().enumerate() {
+            let residual = error(matrix, pair);
+            if residual <= cutoff {
+                selected.push(i);
+                squared += residual;
+            }
+        }
+        let rms = (squared / selected.len() as f64).sqrt();
         Ok((matrix, selected, rms))
     })
 }
