@@ -564,10 +564,9 @@ def auto_levels(image: Image.Image, *, cutoff: float | tuple[float, float] = 1, 
 
     """
     _require_image(image)
-    if image.mode == "L" and image.info.get("transparency") is not None:
-        image = image.convert("LA" if image.bit_depth == 8 else "RGBA")
-    else:
-        image = _grading_source(image)
+    source_mode = image.mode
+    if source_mode in ("L", "RGB") and image.info.get("transparency") is not None:
+        image = image.convert("LA" if source_mode == "L" and image.bit_depth == 8 else "RGBA")
     tails = cutoff if isinstance(cutoff, tuple) else (cutoff, cutoff)
     if len(tails) != 2:
         raise ValueError("cutoff must be a percentage or a pair of percentages")
@@ -786,8 +785,8 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
     _require_image(other, "other")
     if image.mode != other.mode:
         raise ValueError(f"blend images must have matching modes, got {image.mode} and {other.mode}")
-    left = _grading_source(image)
-    right = left if other is image else _grading_source(other)
+    left = _expand_rgb_key(image)
+    right = left if other is image else _expand_rgb_key(other)
     if left.mode != right.mode:
         if left.mode == "RGB":
             left = left.convert("RGBA")
@@ -799,6 +798,10 @@ def blend_oklab(image: Image.Image, other: Image.Image, fraction: float, *, tran
 def _grading_source(image: Image.Image) -> Image.Image:
     """Expand an RGB color key before grading changes sample values."""
     _require_image(image)
+    return _expand_rgb_key(image)
+
+
+def _expand_rgb_key(image: Image.Image) -> Image.Image:
     if image.mode == "RGB" and image.info.get("transparency") is not None:
         return image.convert("RGBA")
     return image
