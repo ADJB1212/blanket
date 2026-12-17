@@ -26,6 +26,27 @@ def test_frequency_planes_match_numpy(shape):
     np.testing.assert_allclose(power.to_numpy()[..., 0], np.fft.fftshift(np.abs(expected) ** 2 / source.size), atol=2e-6)
 
 
+@pytest.mark.parametrize("inverse", [False, True])
+def test_frequency_planes_serialize_exif_once_and_keep_lists_independent(monkeypatch, inverse):
+    image = Image.new("F", (8, 8))
+    image.getexif()[305] = "Edited"
+    image.info["items"] = [1]
+    serialize = Image.Exif.tobytes
+    calls = []
+
+    def track(self, *args, **kwargs):
+        calls.append(self)
+        return serialize(self, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Exif, "tobytes", track)
+    first, second = ImageFilter.ifft2(image, image) if inverse else ImageFilter.fft2(image)
+    assert len(calls) == 1
+    assert first.getexif()[305] == second.getexif()[305] == "Edited"
+    first.info["items"].append(2)
+    assert second.info["items"] == image.info["items"] == [1]
+    assert second.info["items"] is not image.info["items"]
+
+
 def test_frequency_mask_removes_periodic_noise_and_checks_symmetry():
     x = np.arange(40)[None, :]
     y = np.arange(27)[:, None]

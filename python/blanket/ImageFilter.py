@@ -438,7 +438,8 @@ def fft2(image: Image.Image) -> tuple[Image.Image, Image.Image]:
 
     """
     real, imaginary = filter_fft2(_restore_image(image))
-    return _restored(image, real), _restored(image, imaginary)
+    first = _restored(image, real)
+    return first, _restored(first, imaginary)
 
 
 def ifft2(real: Image.Image, imaginary: Image.Image) -> tuple[Image.Image, Image.Image]:
@@ -472,7 +473,8 @@ def ifft2(real: Image.Image, imaginary: Image.Image) -> tuple[Image.Image, Image
 
     """
     spatial_real, spatial_imaginary = filter_ifft2(_restore_image(real), _restore_image(imaginary))
-    return _restored(real, spatial_real), _restored(real, spatial_imaginary)
+    first = _restored(real, spatial_real)
+    return first, _restored(first, spatial_imaginary)
 
 
 def power_spectrum(real: Image.Image, imaginary: Image.Image, *, centered: bool = True) -> Image.Image:
