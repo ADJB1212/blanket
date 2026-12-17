@@ -37,28 +37,28 @@ pub(crate) fn color_pixel(py: Python<'_>, color: &Bound<'_, PyAny>, mode: &str, 
             return Err(PyValueError::new_err("color must contain 3 or 4 components"));
         }
         let alpha = rgb.get(3).copied().unwrap_or(255);
-        let mut values = if matches!(mode, "1" | "L" | "LA") {
-            let gray = rgb_luminance(&rgb).clamp(0, 255) as i64;
-            if mode == "LA" { vec![gray, alpha] } else { vec![gray] }
-        } else if mode == "HSV" {
-            let [r, g, b] = std::array::from_fn(|i| rgb[i].clamp(0, 255) as u8);
-            blanket_image_ops::convert::rgb_to_hsv(r, g, b).map(i64::from).to_vec()
-        } else {
-            let mut values = rgb[..3].to_vec();
-            if matches!(mode, "RGBA" | "RGBX") {
-                values.push(if mode == "RGBA" { alpha } else { 255 });
-            }
-            values
+        let scale = |value: i64| {
+            let value = value.clamp(0, 255) as u32;
+            if bit_depth == 8 { value } else { (value * maximum + 127) / 255 }
         };
-        if bit_depth != 8 {
-            for value in &mut values {
-                *value = ((*value).clamp(0, 255) * i64::from(maximum) + 127) / 255;
+        return Ok(match mode {
+            "1" | "L" | "LA" => {
+                let gray = scale(rgb_luminance(&rgb).clamp(0, 255) as i64);
+                if mode == "LA" { vec![gray, scale(alpha)] } else { vec![gray] }
             }
-        }
-        if values.len() == 3 && mode == "CMYK" {
-            values.push(i64::from(maximum));
-        }
-        return Ok(values.into_iter().map(|value| value.clamp(0, i64::from(maximum)) as u32).collect());
+            "HSV" => {
+                let [r, g, b] = std::array::from_fn(|i| rgb[i].clamp(0, 255) as u8);
+                blanket_image_ops::convert::rgb_to_hsv(r, g, b).map(|v| scale(i64::from(v))).to_vec()
+            }
+            _ => {
+                let [r, g, b] = [rgb[0], rgb[1], rgb[2]].map(scale);
+                match mode {
+                    "RGBA" => vec![r, g, b, scale(alpha)],
+                    "RGBX" | "CMYK" => vec![r, g, b, maximum],
+                    _ => vec![r, g, b],
+                }
+            }
+        });
     }
     if color.is_none() {
         return Ok(vec![0; channels]);
