@@ -227,22 +227,33 @@ impl Path {
         Ok(self.objects.as_ref().unwrap().bind(py).get_slice(0, self.points.len()))
     }
 
-    fn transform(&mut self, matrix: [f64; 6], wrap: f64) -> PyResult<()> {
+    fn transform(&mut self, py: Python<'_>, matrix: [f64; 6], wrap: f64) -> PyResult<()> {
+        use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above};
+
         let [a, b, c, d, e, f] = matrix;
         self.objects = None;
-        for point in &mut self.points {
-            let (x, y) = *point;
-            let tx = a * x + b * y + c;
-            let ty = d * x + e * y + f;
-            let tx = if wrap != 0.0 {
-                if tx.is_infinite() && !wrap.is_nan() {
-                    return Err(PyValueError::new_err("math domain error"));
+        let affine = |(x, y)| (a * x + b * y + c, d * x + e * y + f);
+        if wrap == 0.0 {
+            let points = &mut self.points;
+            let apply = |points: &mut [(f64, f64)]| {
+                for point in points {
+                    *point = affine(*point);
                 }
-                tx % wrap
-            } else {
-                tx
             };
-            *point = (tx, ty);
+            if points.len() < CHUNK_PIXELS {
+                apply(points);
+            } else {
+                py.detach(|| chunks_mut_above(points, CHUNK_PIXELS, 4 << 20, |_, chunk| apply(chunk)));
+            }
+            return Ok(());
+        }
+        // A domain error must leave the failing vertex and all later vertices untouched.
+        for point in &mut self.points {
+            let (tx, ty) = affine(*point);
+            if tx.is_infinite() && !wrap.is_nan() {
+                return Err(PyValueError::new_err("math domain error"));
+            }
+            *point = (tx % wrap, ty);
         }
         Ok(())
     }
