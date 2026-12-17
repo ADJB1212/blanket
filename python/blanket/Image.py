@@ -541,8 +541,8 @@ def _pixel_coordinates(xy: Sequence[float | SupportsIndex]) -> tuple[int, int]:
         raise TypeError("argument must be a sequence")
     if len(xy) != 2:
         raise TypeError("argument must be sequence of length 2")
-    x, y = (int(value) if isinstance(value, float) else index(value) for value in xy)
-    return x, y
+    x, y = xy
+    return (int(x) if isinstance(x, float) else index(x), int(y) if isinstance(y, float) else index(y))
 
 
 class PixelAccess(_PixelAccess):
