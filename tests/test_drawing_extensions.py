@@ -114,6 +114,22 @@ def test_uniform_distance_field_uses_diagonal_and_explicit_cap(value: int, sign:
         assert result.tobytes() == pack("<f", sign * (limit or 500)) * 120000
 
 
+@pytest.mark.parametrize("depth", [8, 10, 12, 16])
+@pytest.mark.parametrize("mode", ["L", "RGBA"])
+def test_distance_field_repeated_runs_and_exact_cutoff(depth: int, mode: str) -> None:
+    cutoff = (1 << depth) // 2
+    samples = [cutoff - 1, 0, cutoff, cutoff, cutoff + 1, 0, 0, 0]
+    pixels = [value for sample in samples for value in [0] * (len(mode) - 1) + [sample]]
+    row = bytes(pixels) if depth == 8 else pack(f"<{len(pixels)}H", *pixels)
+    expected = [-1.5, -0.5, 0.5, 1.5, 0.5, -0.5, -1.5, -2.5]
+    for size, repeat in [((8, 1), 1), ((1, 8), 1), ((8, 17), 17)]:
+        mask = Image.frombytes(mode, size, row * repeat, bit_depth=depth)
+        field = ImageFilter.distance_field(mask, threshold=cutoff / ((1 << depth) - 1))
+        assert field.tobytes() == pack("<8f", *expected) * repeat
+        capped = ImageFilter.distance_field(mask, max_distance=0.5)
+        assert capped.tobytes() == pack("<8f", *(0.5 if value > 0 else -0.5 for value in expected)) * repeat
+
+
 def test_distance_field_alpha_and_uniform_masks() -> None:
     mask = Image.frombytes("RGBA", (3, 1), pack("<4H", 4095, 4095, 4095, 2047) * 3, bit_depth=12)
     mask.putpixel((1, 0), (0, 0, 0, 2048))
