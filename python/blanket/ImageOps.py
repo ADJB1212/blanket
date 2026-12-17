@@ -818,7 +818,7 @@ def _expand_rgb_key(image: Image.Image) -> Image.Image:
 def _result(image: Image.Image, native: _Image) -> Image.Image:
     """Wrap a native result and copy metadata from the source image."""
     result = Image.Image(native)
-    result.info.update(image._metadata_info())
+    result._info = image._metadata_info()
     return result
 
 

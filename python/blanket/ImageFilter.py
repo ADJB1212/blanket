@@ -405,7 +405,7 @@ def _restore_image(image: Image.Image, name: str = "image", *, load: bool = Fals
 
 def _restored(source: Image.Image, native: _Image) -> Image.Image:
     result = Image.Image(native)
-    result.info.update(source._metadata_info())
+    result._info = source._metadata_info()
     return result
 
 
