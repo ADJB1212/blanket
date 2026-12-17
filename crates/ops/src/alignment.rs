@@ -257,9 +257,9 @@ fn ops_phase_correlate(
     }
     let width = width as usize;
     let height = height as usize;
-    let reference = grayscale(reference)?;
-    let image = grayscale(image)?;
     py.detach(|| {
+        let reference = grayscale(reference)?;
+        let image = grayscale(image)?;
         let mut weights = zeros(width * height)?;
         if window.is_some() {
             let hann = |index, length| {
