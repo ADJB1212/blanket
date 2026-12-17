@@ -244,17 +244,29 @@ fn normalized_planes(image: &Image, data: &[u8]) -> PyResult<[Vec<f64>; 3]> {
     let count = data.len() / image.raw_bytes_per_pixel();
     if image.pixel_mode().channels() < 3 {
         let mut gray = reserved(count)?;
-        for pixel in normalized(image, data) {
-            gray.push(pixel?[0]);
+        if image.bit_depth() == 8 {
+            gray.extend(data.iter().step_by(image.raw_bytes_per_pixel()).map(|&v| NORMALIZED_BYTES[usize::from(v)]));
+        } else {
+            for pixel in normalized(image, data) {
+                gray.push(pixel?[0]);
+            }
         }
         return Ok([gray, Vec::new(), Vec::new()]);
     }
     let [mut red, mut green, mut blue] = [reserved(count)?, reserved(count)?, reserved(count)?];
-    for pixel in normalized(image, data) {
-        let [r, g, b] = pixel?;
-        red.push(r);
-        green.push(g);
-        blue.push(b);
+    if image.bit_depth() == 8 {
+        for pixel in data.chunks_exact(image.raw_bytes_per_pixel()) {
+            red.push(NORMALIZED_BYTES[usize::from(pixel[0])]);
+            green.push(NORMALIZED_BYTES[usize::from(pixel[1])]);
+            blue.push(NORMALIZED_BYTES[usize::from(pixel[2])]);
+        }
+    } else {
+        for pixel in normalized(image, data) {
+            let [r, g, b] = pixel?;
+            red.push(r);
+            green.push(g);
+            blue.push(b);
+        }
     }
     Ok([red, green, blue])
 }
