@@ -1962,7 +1962,8 @@ class Image:
         else:
             entries = bytes(source_palette)
             palette_mode = "RGBA" if len(entries) > 768 else "RGB"
-        mapping, entries = palette_remap(entries, len(palette_mode), bytes(positions))
+        indices = bytes(positions)
+        mapping, entries = palette_remap(entries, len(palette_mode), indices)
         result = Image(ops_remap_indices(self._native, mapping))
         result.putpalette(entries, palette_mode)
         result._info = self._metadata_info()
@@ -1972,6 +1973,8 @@ class Image:
                 result.info["transparency"] = mapping[old_transparency]
             else:
                 result.info.pop("transparency", None)
+        elif type(old_transparency) is bytes:
+            result.info["transparency"] = indices.translate(old_transparency[:256].ljust(256, b"\xff"))
         elif isinstance(old_transparency, bytes):
             result.info["transparency"] = bytes(old_transparency[slot] if slot < len(old_transparency) else 255 for slot in positions)
         return result
