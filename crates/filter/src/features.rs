@@ -9,7 +9,6 @@ use blanket_core::buffers::reserved;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use rustc_hash::FxHashMap;
 
 use crate::edges::{self, CannyResponse};
 
@@ -97,7 +96,11 @@ fn peak_offset(before: f64, center: f64, after: f64) -> f64 {
 
 fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
     let mut graph = Graph::default();
-    let mut vertices = FxHashMap::default();
+    if !response.mask.contains(&255) {
+        return Vec::new();
+    }
+    // Suppression clears the border, so every neighbor is in one of these two rows.
+    let mut vertices = vec![0; width * 2];
     for (index, &edge) in response.mask.iter().enumerate() {
         if edge == 0 {
             continue;
@@ -108,11 +111,12 @@ fn edge_paths(response: &CannyResponse, width: usize) -> Polylines {
         let magnitude = |i: usize| f64::from(response.magnitude[i]);
         let shift = peak_offset(magnitude(index - step), magnitude(index), magnitude(index + step));
         let vertex = graph.vertex((x as f64 + shift * dx as f64, y as f64 + shift * dy as f64));
-        vertices.insert(index, vertex);
+        vertices[index % (width * 2)] = vertex;
 
         let above = index - width;
         for neighbor in [index - 1, above, above - 1, above + 1] {
-            if let Some(&other) = vertices.get(&neighbor) {
+            if response.mask[neighbor] != 0 {
+                let other = vertices[neighbor % (width * 2)];
                 // An orthogonal connection takes precedence over a diagonal shortcut.
                 let diagonal_shortcut =
                     (neighbor == above - 1 || neighbor == above + 1) && (response.mask[above] != 0 || response.mask[neighbor + width] != 0);
