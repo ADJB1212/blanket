@@ -14,6 +14,28 @@ from blanket import Image, ImageStat
 # ruff: noqa: B018
 
 
+@pytest.mark.parametrize("depth", [8, 16])
+def test_large_scopes_match_repeated_rows(depth: int) -> None:
+    size = (517, 519)
+    raw = (bytes(range(256)) * 9)[: size[0] * 4]
+    if depth == 16:
+        raw = b"".join(bytes((255 - value, value)) for value in raw)
+    row = Image.frombytes("RGBA", (size[0], 1), raw, bit_depth=depth)
+    image = Image.frombytes("RGBA", size, raw * size[1], bit_depth=depth)
+
+    def repeated(panel: list[list[int]]) -> list[list[int]]:
+        return [[value * size[1] for value in line] for line in panel]
+
+    for a, b in zip(ImageStat.rgb_parade(image, columns=13, bins=31), ImageStat.rgb_parade(row, columns=13, bins=31), strict=True):
+        assert a == repeated(b)
+    assert ImageStat.vectorscope(image, bins=21) == repeated(ImageStat.vectorscope(row, bins=21))
+    red, green = image.getchannel(0), image.getchannel(1)
+    r, g = row.getchannel(0), row.getchannel(1)
+    ranges = ((3.0, 209.0), (20.0, 250.0)) if depth == 8 else ((0.0, 65535.0), (100.0, 53000.0))
+    assert ImageStat.histogram2d(red, green, bins=(7, 9), ranges=ranges) == repeated(ImageStat.histogram2d(r, g, bins=(7, 9), ranges=ranges))
+    assert ImageStat.histogram2d(red, green) == repeated(ImageStat.histogram2d(r, g))
+
+
 def test_sanity() -> None:
     im = hopper()
 

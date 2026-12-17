@@ -45,6 +45,17 @@ def test_native_path_checks_callback_mutation_and_slice_bounds() -> None:
         path.slice(1, 0)
 
 
+def test_large_path_copy_and_transform_across_partitions() -> None:
+    path = ImagePath.Path(262147)
+    path[-1] = (4, 5)
+    duplicate = ImagePath.Path(path)
+    duplicate.transform((1, 2, 3, 4, 5, 6))
+    assert duplicate.getbbox() == (3, 6, 17, 47)
+    assert duplicate[-1] == (17, 47)
+    assert path[-1] == (4, 5)
+    assert ImagePath.Path([0, (1, 2), 3, (4, 5)]).tolist() == [(0, 1), (2, 3), (4, 5)]
+
+
 def test_oversized_coordinate_sequence() -> None:
     with pytest.raises(MemoryError):
         ImagePath.Path(range(2**60))

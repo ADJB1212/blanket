@@ -77,6 +77,26 @@ def test_component_labels_follow_raster_order(connectivity: int, shape: tuple[in
         assert np.array_equal(np.asarray(result), labels)
 
 
+def test_single_pixel_threshold_preserves_float_rounding_and_signed_zero() -> None:
+    samples = np.array([[-0.0, 1.0, 1e30, 0.0, -1e30]], dtype=np.float32)
+    image = Image.fromarray(samples)
+    for offset in (-1, 0, 1e-25, 1):
+        expected = samples > samples.astype(np.float64) - offset
+        assert ImageOps.adaptive_threshold(image, 1, offset).tobytes() == (expected * 255).astype(np.uint8).tobytes()
+    assert ImageOps.connected_components(image)[0].get_flattened_data() == (0, 1, 1, 0, 2)
+
+
+@pytest.mark.parametrize("index", [0, 15, 16, 31, 32])
+def test_segmentation_rejects_nonfinite_blocks_and_tails(index: int) -> None:
+    samples = np.zeros((1, 33), dtype=np.float32)
+    samples[0, index] = np.nan
+    image = Image.fromarray(samples)
+    with pytest.raises(ValueError, match="finite"):
+        ImageOps.adaptive_threshold(image, 1)
+    with pytest.raises(ValueError, match="finite"):
+        ImageOps.connected_components(image)
+
+
 def test_component_labels() -> None:
     image = Image.fromarray(np.array([[1, 0, 2], [0, -1, 2], [0, 0, 0]], dtype=np.int32))
     labels, count = ImageOps.connected_components(image, 4)
