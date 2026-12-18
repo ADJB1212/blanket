@@ -193,6 +193,13 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             if kind in (b"eXIf", b"tEXt") and length + (6 if kind == b"eXIf" else 0) > remaining:
                 pos += length + 12
                 continue
+            if kind == b"eXIf":
+                info["exif"] = b"".join((b"Exif\0\0", memoryview(data)[pos + 8 : pos + 8 + length]))
+                remaining -= length + 6
+                if remaining == 0:
+                    break
+                pos += length + 12
+                continue
             payload = data[pos + 8 : pos + 8 + length]
             if kind == b"tRNS" and data[25:26] == b"\x03" and length <= 256:
                 if payload.count(0) == 1 and all(value in (0, 255) for value in payload):
@@ -207,10 +214,6 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
                 value = decode_chunk(kind, payload)
                 if value is not None:
                     info[HDR_KEYS[kind]] = value
-            elif kind == b"eXIf":
-                if length + 6 <= remaining:
-                    info["exif"] = b"Exif\0\0" + payload
-                    remaining -= length + 6
             else:
                 remaining -= _png_metadata(info, kind, payload, remaining)
             if remaining == 0:
