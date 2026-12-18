@@ -92,7 +92,7 @@ fn update(raw: &[u8], pointer: u16, changes: Option<Vec<(u16, Option<Field>)>>) 
     Ok(result)
 }
 
-fn rational(tiff: &Tiff<'_>, value: f64) -> PyResult<Vec<u8>> {
+fn rational(tiff: &Tiff<'_>, value: f64) -> PyResult<[u8; 8]> {
     let mut denominator = 1_000_000_u32;
     while value * f64::from(denominator) > f64::from(u32::MAX) && denominator > 1 {
         denominator /= 10;
@@ -101,8 +101,9 @@ fn rational(tiff: &Tiff<'_>, value: f64) -> PyResult<Vec<u8>> {
     if !numerator.is_finite() || numerator < 0.0 || numerator > f64::from(u32::MAX) {
         return Err(invalid("GPS rational exceeds EXIF range"));
     }
-    let mut bytes = tiff.put_long(numerator as u32).to_vec();
-    bytes.extend_from_slice(&tiff.put_long(denominator));
+    let mut bytes = [0; 8];
+    bytes[..4].copy_from_slice(&tiff.put_long(numerator as u32));
+    bytes[4..].copy_from_slice(&tiff.put_long(denominator));
     Ok(bytes)
 }
 
@@ -119,10 +120,7 @@ fn set_gps(raw: &[u8], value: Option<Gps>) -> PyResult<Vec<u8>> {
         let degrees = (total / 3_600_000_000) as f64;
         let minutes = ((total % 3_600_000_000) / 60_000_000) as f64;
         let seconds = (total % 60_000_000) as f64 / 1_000_000.0;
-        let mut bytes = rational(&tiff, degrees)?;
-        bytes.extend_from_slice(&rational(&tiff, minutes)?);
-        bytes.extend_from_slice(&rational(&tiff, seconds)?);
-        Ok(bytes)
+        Ok([rational(&tiff, degrees)?, rational(&tiff, minutes)?, rational(&tiff, seconds)?].as_flattened().to_vec())
     };
     let mut changes = vec![
         field(0, 1, 4, vec![2, 3, 0, 0]),
@@ -135,7 +133,7 @@ fn set_gps(raw: &[u8], value: Option<Gps>) -> PyResult<Vec<u8>> {
     ];
     if let Some(altitude) = altitude {
         changes.push(field(5, 1, 1, vec![u8::from(altitude.is_sign_negative())]));
-        changes.push(field(6, 5, 1, rational(&tiff, altitude.abs())?));
+        changes.push(field(6, 5, 1, rational(&tiff, altitude.abs())?.to_vec()));
     }
     update(raw, 34853, Some(changes))
 }
