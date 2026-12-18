@@ -37,11 +37,16 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 #[pyfunction]
-pub fn _resolve_resolution(data: &[u8], format: &str, mut candidates: Vec<RawDensity>, conflict: &str) -> PyResult<ResolutionValue> {
+pub fn _resolve_resolution(py: Python<'_>, data: &[u8], format: &str, mut candidates: Vec<RawDensity>, conflict: &str) -> PyResult<ResolutionValue> {
     if !matches!(conflict, "container" | "exif" | "error") {
         return Err(PyValueError::new_err("conflict must be 'container', 'exif', or 'error'"));
     }
-    if let Some(density) = container_density(data, format) {
+    let density = if data.len() >= 256 * 1024 && matches!(format, "PNG" | "JPEG") {
+        py.detach(|| container_density(data, format))
+    } else {
+        container_density(data, format)
+    };
+    if let Some(density) = density {
         candidates.insert(0, density);
     }
     let candidates: Vec<_> = candidates.into_iter().filter_map(normalize).collect();
