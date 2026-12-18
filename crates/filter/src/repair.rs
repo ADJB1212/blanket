@@ -303,6 +303,8 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
         let mut donors = BTreeMap::new();
+        let mut context = Vec::with_capacity(offsets.len());
+        let mut missing = Vec::with_capacity(offsets.len());
         let mut work = 0usize;
         while !holes.is_empty() {
             work += holes.len() * offsets.len();
@@ -312,8 +314,8 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             let known = |i| mask[i] == 0 || donors.contains_key(&i);
             let &target =
                 holes.iter().rev().max_by_key(|&&i| offsets.iter().filter(|&&(dx, dy)| grid.offset(i, dx, dy).is_some_and(known)).count()).unwrap();
-            let mut context = Vec::with_capacity(offsets.len());
-            let mut missing = Vec::new();
+            context.clear();
+            missing.clear();
             for &(dx, dy) in &offsets {
                 if let Some(i) = grid.offset(target, dx, dy) {
                     if known(i) {
@@ -367,7 +369,7 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             let Some((_, _, center)) = best else {
                 return Err(invalid("no matching unmasked exemplar patch in the search window"));
             };
-            for (dx, dy, i) in missing {
+            for &(dx, dy, i) in &missing {
                 let donor = grid.offset(center, dx, dy).unwrap();
                 pixels[i * stride..][..stride].copy_from_slice(&source[donor * stride..][..stride]);
                 donors.insert(i, donor);
