@@ -283,7 +283,6 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let mask = mask.raw_data()?;
         let samples = SampleReader::new(image)?;
         let source = samples.bytes();
-        let mut pixels = copy(source)?;
         let mut holes = Vec::new();
         for (i, &value) in mask.iter().enumerate() {
             if value != 0 {
@@ -294,6 +293,10 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             }
         }
         let grid = Grid { width: image.width() as usize, height: image.height() as usize };
+        let mut pixels = copy(source)?;
+        if holes.is_empty() {
+            return output(image, image.size(), pixels);
+        }
         let offsets: Vec<_> = (-patch_radius..=patch_radius).flat_map(|dy| (-patch_radius..=patch_radius).map(move |dx| (dx, dy))).collect();
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
