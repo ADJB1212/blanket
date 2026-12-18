@@ -64,7 +64,7 @@ pub(super) fn jpeg_segments(data: &[u8]) -> PyResult<Vec<Segment>> {
     Err(invalid("missing JPEG end marker"))
 }
 
-fn decode(raw: &[u8]) -> PyResult<Vec<DatasetRef<'_>>> {
+fn decode(raw: &[u8], collect: bool) -> PyResult<Vec<DatasetRef<'_>>> {
     let mut result = Vec::new();
     let mut pos = 0;
     while pos < raw.len() {
@@ -87,7 +87,9 @@ fn decode(raw: &[u8]) -> PyResult<Vec<DatasetRef<'_>>> {
             pos += count;
         }
         let value = slice(raw, pos, length)?;
-        result.push((record, dataset, value));
+        if collect {
+            result.push((record, dataset, value));
+        }
         pos += length;
     }
     Ok(result)
@@ -180,7 +182,7 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Datas
         }
         let raw =
             if let Some((_, raw, resource)) = &photoshop { &raw[resource.payload..resource.payload + resource.length] } else { tiff.value(pos)? };
-        let values = decode(raw)?;
+        let values = decode(raw, replacement.is_none())?;
         let Some(replacement) = replacement else { return Ok((values, Vec::new())) };
         let resource_bytes;
         let replacement = if let Some((_, raw, resource)) = &photoshop {
@@ -225,7 +227,7 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Datas
                 return Err(invalid("multiple IPTC IIM records are ambiguous"));
             }
             let value = &raw[resource.payload..resource.payload + resource.length];
-            found = Some(decode(value)?);
+            found = Some(decode(value, replacement.is_none())?);
             if let Some(replacement) = replacement {
                 let mut payload = prefix.to_vec();
                 payload.extend_from_slice(&replace_resource(raw, &resource, replacement)?);
@@ -269,7 +271,7 @@ mod tests {
         for length in [0, 1, 32767, 32768, 65535, 65536] {
             let values = vec![(1, 90, b"\x1b%G".to_vec()), (2, 25, vec![255; length]), (2, 25, b"repeat".to_vec())];
             let bytes = encode(&values).unwrap();
-            assert!(decode(&bytes).unwrap().into_iter().eq(values.iter().map(|(r, d, v)| (*r, *d, v.as_slice()))));
+            assert!(decode(&bytes, true).unwrap().into_iter().eq(values.iter().map(|(r, d, v)| (*r, *d, v.as_slice()))));
             if length >= 32768 {
                 assert_eq!(&bytes[11..13], &[0x80, 4]);
             }
@@ -280,10 +282,10 @@ mod tests {
     fn native_iim_checks_all_truncation_points() {
         let bytes = encode(&[(2, 120, vec![1; 32768])]).unwrap();
         for length in [1, 2, 3, 4, 5, 6, 7, 8, 9, 100, bytes.len() - 1] {
-            assert!(decode(&bytes[..length]).is_err());
+            assert!(decode(&bytes[..length], true).is_err());
         }
         for raw in [b"\x1c\x02\x78\x80\x00".as_slice(), b"\x1c\x02\x78\x80\x05", b"\x1c\x02\x78\x80\x04\xff\xff\xff\xff"] {
-            assert!(decode(raw).is_err());
+            assert!(decode(raw, true).is_err());
         }
     }
 
