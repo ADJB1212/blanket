@@ -231,6 +231,7 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
         return Err(invalid("Richardson-Lucy requires a nonempty image within the convolution work limit"));
     }
     py.detach(|| {
+        let samples = SampleReader::new(image)?;
         let mut result = copy(data)?;
         let mut observed = zeros(pixels)?;
         let mut estimate = Vec::new();
@@ -240,10 +241,23 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
         let mut full_support = false;
         let stride = image.raw_bytes_per_pixel();
         for channel in 0..channels {
-            let mut scale = 0.0_f64;
             let start = channel * 4;
-            for (pixel, value) in data.chunks_exact(stride).zip(&mut observed) {
-                *value = f64::from(f32::from_le_bytes(pixel[start..start + 4].try_into().unwrap()));
+            let zero = Simd::<f64, 16>::splat(0.0);
+            let mut maxima = zero;
+            let (blocks, tail) = observed.as_chunks_mut::<16>();
+            for (i, dst) in blocks.iter_mut().enumerate() {
+                let values = samples.band_f64(i * 16, channel);
+                let finite = values.is_finite().select(values, zero);
+                if finite.simd_lt(zero).any() {
+                    return Err(invalid("Richardson-Lucy requires nonnegative finite observations"));
+                }
+                maxima = maxima.simd_max(finite);
+                *dst = values.to_array();
+            }
+            let mut scale = maxima.reduce_max();
+            let base = blocks.len() * 16;
+            for (i, value) in tail.iter_mut().enumerate() {
+                *value = samples.get_f64((base + i) * image.pixel_mode().channels() + channel);
                 if value.is_finite() {
                     if *value < 0.0 {
                         return Err(invalid("Richardson-Lucy requires nonnegative finite observations"));
