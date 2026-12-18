@@ -239,22 +239,24 @@ fn webp(data: &[u8], exif: bool, xmp: bool, icc: bool) -> PyResult<Vec<u8>> {
 
 fn jxl(data: &[u8], exif: Option<&[u8]>, xmp: Option<&[u8]>) -> PyResult<Vec<u8>> {
     let signature = b"\0\0\0\x0cJXL \r\n\x87\n";
-    let mut output = Vec::with_capacity(data.len());
+    let mut output = Vec::with_capacity(data.len() + exif.map_or(0, <[u8]>::len) + xmp.map_or(0, <[u8]>::len) + 60);
     output.extend_from_slice(signature);
-    let mut metadata = Vec::new();
-    if let Some(raw) = exif
-        && !raw.is_empty()
-    {
-        jxl_box(&mut metadata, b"Exif", &[&[0; 4], raw.strip_prefix(b"Exif\0\0").unwrap_or(raw)].concat())?;
-    }
-    if let Some(raw) = xmp
-        && !raw.is_empty()
-    {
-        jxl_box(&mut metadata, b"xml ", raw)?;
-    }
+    let write_boxes = |metadata: &mut Vec<u8>| -> PyResult<()> {
+        if let Some(raw) = exif
+            && !raw.is_empty()
+        {
+            jxl_box(metadata, b"Exif", &[&[0; 4], raw.strip_prefix(b"Exif\0\0").unwrap_or(raw)].concat())?;
+        }
+        if let Some(raw) = xmp
+            && !raw.is_empty()
+        {
+            jxl_box(metadata, b"xml ", raw)?;
+        }
+        Ok(())
+    };
     if data.starts_with(b"\xff\x0a") {
         jxl_box(&mut output, b"ftyp", b"jxl \0\0\0\0jxl ")?;
-        output.extend_from_slice(&metadata);
+        write_boxes(&mut output)?;
         jxl_box(&mut output, b"jxlc", data)?;
         return Ok(output);
     }
@@ -289,7 +291,7 @@ fn jxl(data: &[u8], exif: Option<&[u8]>, xmp: Option<&[u8]>) -> PyResult<Vec<u8>
             output.extend_from_slice(&data[pos..end]);
         }
         if first {
-            output.extend_from_slice(&metadata);
+            write_boxes(&mut output)?;
             first = false;
         }
         pos = end;
