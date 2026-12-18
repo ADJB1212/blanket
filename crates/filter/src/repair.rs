@@ -290,7 +290,7 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
                 if holes.len() == MAX_HOLES {
                     return Err(invalid("inpaint is limited to masks with at most 4096 missing pixels"));
                 }
-                holes.push(block * 64 + active.trailing_zeros() as usize);
+                holes.push((block * 64 + active.trailing_zeros() as usize, 0usize));
                 active &= active - 1;
             }
         }
@@ -302,6 +302,9 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let offsets: Vec<_> = (-patch_radius..=patch_radius).flat_map(|dy| (-patch_radius..=patch_radius).map(move |dx| (dx, dy))).collect();
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
+        for (i, count) in &mut holes {
+            *count = offsets.iter().filter(|&&(dx, dy)| grid.offset(*i, dx, dy).is_some_and(|j| mask[j] == 0)).count();
+        }
         let mut donors = FxHashMap::default();
         donors.reserve(holes.len());
         let mut context = Vec::with_capacity(offsets.len());
@@ -313,8 +316,7 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
                 return Err(invalid("inpaint exceeds the patch comparison work limit"));
             }
             let known = |i| mask[i] == 0 || donors.contains_key(&i);
-            let &target =
-                holes.iter().rev().max_by_key(|&&i| offsets.iter().filter(|&&(dx, dy)| grid.offset(i, dx, dy).is_some_and(known)).count()).unwrap();
+            let &(target, _) = holes.iter().rev().max_by_key(|&&(_, count)| count).unwrap();
             context.clear();
             missing.clear();
             for &(dx, dy) in &offsets {
@@ -375,7 +377,18 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
                 pixels[i * stride..][..stride].copy_from_slice(&source[donor * stride..][..stride]);
                 donors.insert(i, donor);
             }
-            holes.retain(|i| !donors.contains_key(i));
+            // Retain scan order for ties and charge the original work budget above.
+            holes.retain(|(i, _)| !donors.contains_key(i));
+            for &(_, _, i) in &missing {
+                for &(dx, dy) in &offsets {
+                    if let Some(j) = grid.offset(i, dx, dy)
+                        && mask[j] != 0
+                        && let Ok(slot) = holes.binary_search_by_key(&j, |&(index, _)| index)
+                    {
+                        holes[slot].1 += 1;
+                    }
+                }
+            }
         }
         output(image, image.size(), pixels)
     })
