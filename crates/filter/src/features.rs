@@ -105,27 +105,33 @@ fn edge_paths(response: CannyResponse, width: usize) -> Polylines {
     }
     // Suppression clears the border, so every neighbor is in one of these two rows.
     let mut vertices = vec![0; width * 2];
-    for (index, &edge) in response.mask.iter().enumerate() {
-        if edge == 0 {
-            continue;
-        }
-        let (x, y) = (index % width, index / width);
-        let (dx, dy) = edges::suppression_direction(response.gx[index], response.gy[index]);
-        let step = (dy * width as isize + dx) as usize;
-        let magnitude = |i: usize| f64::from(response.magnitude[i]);
-        let shift = peak_offset(magnitude(index - step), magnitude(index), magnitude(index + step));
-        let vertex = graph.vertex((x as f64 + shift * dx as f64, y as f64 + shift * dy as f64));
-        vertices[index % (width * 2)] = vertex;
+    for (y, row) in response.mask.chunks_exact(width).enumerate() {
+        let current = (y & 1) * width;
+        let previous = width - current;
+        for (x, &edge) in row.iter().enumerate() {
+            if edge == 0 {
+                continue;
+            }
+            let index = y * width + x;
+            let (dx, dy) = edges::suppression_direction(response.gx[index], response.gy[index]);
+            let step = (dy * width as isize + dx) as usize;
+            let magnitude = |i: usize| f64::from(response.magnitude[i]);
+            let shift = peak_offset(magnitude(index - step), magnitude(index), magnitude(index + step));
+            let vertex = graph.vertex((x as f64 + shift * dx as f64, y as f64 + shift * dy as f64));
+            vertices[current + x] = vertex;
 
-        let above = index - width;
-        for neighbor in [index - 1, above, above - 1, above + 1] {
-            if response.mask[neighbor] != 0 {
-                let other = vertices[neighbor % (width * 2)];
-                // An orthogonal connection takes precedence over a diagonal shortcut.
-                let diagonal_shortcut =
-                    (neighbor == above - 1 || neighbor == above + 1) && (response.mask[above] != 0 || response.mask[neighbor + width] != 0);
-                if !diagonal_shortcut {
-                    graph.connect(vertex, other);
+            let above = index - width;
+            for (neighbor, slot) in
+                [(index - 1, current + x - 1), (above, previous + x), (above - 1, previous + x - 1), (above + 1, previous + x + 1)]
+            {
+                if response.mask[neighbor] != 0 {
+                    let other = vertices[slot];
+                    // An orthogonal connection takes precedence over a diagonal shortcut.
+                    let diagonal_shortcut =
+                        (neighbor == above - 1 || neighbor == above + 1) && (response.mask[above] != 0 || response.mask[neighbor + width] != 0);
+                    if !diagonal_shortcut {
+                        graph.connect(vertex, other);
+                    }
                 }
             }
         }
