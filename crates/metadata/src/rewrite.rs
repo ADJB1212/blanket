@@ -9,10 +9,10 @@ use super::{PngChunk, encode_metadata, jxl_box};
 #[pyfunction]
 #[pyo3(signature = (data, format, exif, xmp, icc, text, dpi, remove_resolution))]
 pub fn _rewrite_metadata<'py>(
-    py: Python<'py>, data: &[u8], format: &str, exif: Option<Vec<u8>>, xmp: Option<Vec<u8>>, icc: Option<Vec<u8>>, text: Option<Vec<PngChunk>>,
+    py: Python<'py>, data: &[u8], format: &str, exif: Option<&[u8]>, xmp: Option<&[u8]>, icc: Option<&[u8]>, text: Option<Vec<PngChunk>>,
     dpi: Option<(f64, f64)>, remove_resolution: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let output = py.detach(|| rewrite(data, format, exif.as_deref(), xmp.as_deref(), icc.as_deref(), text.as_deref(), dpi, remove_resolution))?;
+    let output = py.detach(|| rewrite(data, format, exif, xmp, icc, text.as_deref(), dpi, remove_resolution))?;
     Ok(PyBytes::new(py, &output))
 }
 
