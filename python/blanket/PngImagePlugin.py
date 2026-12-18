@@ -56,28 +56,32 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
     pos = 8
     view = memoryview(data)
     chunks: list[tuple[int, int, bytes]] = []
-    actl_indices: list[int] = []
+    actl_index = None
+    duplicate_control = False
     idat_seen = False
     while pos + 12 <= len(data):
         length, cid = struct.unpack_from(">I4s", data, pos)
         if pos + 12 + length > len(data):
             return data, None, None
         if cid == b"acTL" and not idat_seen:
-            actl_indices.append(len(chunks))
+            if actl_index is None:
+                actl_index = len(chunks)
+            else:
+                duplicate_control = True
         elif cid == b"IDAT":
             idat_seen = True
         chunks.append((pos, pos + 12 + length, cid))
         pos += 12 + length
         if cid == b"IEND":
             break
-    if not actl_indices:
+    if actl_index is None:
         return data, None, None
-    start, end, _ = chunks[actl_indices[0]]
+    start, end, _ = chunks[actl_index]
     if end - start < 20:
         return data, None, None
     num_frames = struct.unpack_from(">I", data, start + 8)[0]
     ihdr = view[16 : chunks[0][1] - 4]
-    if len(actl_indices) > 1 or num_frames == 0 or num_frames > 0x80000000:
+    if duplicate_control or num_frames == 0 or num_frames > 0x80000000:
         import warnings
 
         if chunks[0][2] != b"IHDR" or len(ihdr) != 13:
@@ -100,7 +104,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
     has_fctl_before_idat = False
     for index, (start, end, cid) in enumerate(chunks):
         if cid == b"fcTL":
-            if index < actl_indices[0] and not has_idat:
+            if index < actl_index and not has_idat:
                 return data, None, None
             if not has_idat:
                 has_fctl_before_idat = True
