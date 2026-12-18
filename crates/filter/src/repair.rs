@@ -5,7 +5,7 @@ use std::simd::num::SimdFloat;
 use std::simd::{Mask, Select, Simd};
 
 use blanket_core::buffers::{copy, output, reserved};
-use blanket_core::parallel::chunks_mut_above;
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above};
 use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -278,9 +278,14 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
             full_support = all_finite;
             for _ in 0..iterations {
                 grid.convolve(&estimate, &mut ratio, &taps, -1);
-                ratios(&mut ratio, &observed);
+                chunks_mut_above(&mut ratio, CHUNK_PIXELS, 2 << 20, |i, part| {
+                    ratios(part, &observed[i * CHUNK_PIXELS..][..part.len()]);
+                });
                 grid.convolve(&ratio, &mut back, &taps, 1);
-                update_estimate(&mut estimate, &back, &sensitivity, f64::from(f32::MAX) / scale);
+                chunks_mut_above(&mut estimate, CHUNK_PIXELS, 2 << 20, |i, part| {
+                    let range = i * CHUNK_PIXELS..i * CHUNK_PIXELS + part.len();
+                    update_estimate(part, &back[range.clone()], &sensitivity[range], f64::from(f32::MAX) / scale);
+                });
             }
             for (((pixel, &value), measurement), &support) in result.chunks_exact_mut(stride).zip(&estimate).zip(&observed).zip(&sensitivity) {
                 if measurement.is_finite() && support > 0.0 {
