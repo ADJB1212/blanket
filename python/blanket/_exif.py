@@ -196,29 +196,26 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             if kind in (b"eXIf", b"tEXt") and length + (6 if kind == b"eXIf" else 0) > remaining:
                 pos += length + 12
                 continue
+            start = pos + 8
             if kind == b"eXIf":
-                info["exif"] = b"".join((b"Exif\0\0", memoryview(data)[pos + 8 : pos + 8 + length]))
+                info["exif"] = b"".join((b"Exif\0\0", memoryview(data)[start : start + length]))
                 remaining -= length + 6
-                if remaining == 0:
-                    break
-                pos += length + 12
-                continue
-            payload = data[pos + 8 : pos + 8 + length]
-            if kind == b"tRNS" and data[25:26] == b"\x03":
+            elif kind == b"tRNS" and data[25:26] == b"\x03":
+                payload = data[start : start + length]
                 if payload.count(0) == 1 and all(value in (0, 255) for value in payload):
                     info["transparency"] = payload.index(0)
                 else:
                     info["transparency"] = payload
             elif kind == b"tRNS" and data[25:26] == b"\x00" and length == 2:
-                info["transparency"] = int.from_bytes(payload, "big")
+                info["transparency"] = struct.unpack_from(">H", data, start)[0]
             elif kind == b"tRNS" and data[25:26] == b"\x02" and length == 6:
-                info["transparency"] = struct.unpack(">3H", payload)
+                info["transparency"] = struct.unpack_from(">3H", data, start)
             elif kind in HDR_KEYS:
-                value = decode_chunk(kind, payload)
+                value = decode_chunk(kind, data[start : start + length])
                 if value is not None:
                     info[HDR_KEYS[kind]] = value
             else:
-                remaining -= _png_metadata(info, kind, payload, remaining)
+                remaining -= _png_metadata(info, kind, data, remaining, start, start + length)
             if remaining == 0:
                 break
             pos += length + 12
@@ -339,52 +336,51 @@ def _decompress(raw: bytes | memoryview, maximum: int = _MAX_TEXT_BYTES) -> byte
     return value
 
 
-def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maximum: int = _MAX_PNG_METADATA_BYTES) -> int:
+def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maximum: int = _MAX_PNG_METADATA_BYTES, start: int = 0, stop: int | None = None) -> int:
     """Extract a PNG text or ICC chunk into info, ignoring malformed metadata."""
     from .PngImagePlugin import iTXt
 
     try:
-        separator = payload.find(b"\0", 0, 80)
-        if separator < 1 or separator + 1 > maximum:
+        if stop is None:
+            stop = len(payload)
+        separator = payload.find(b"\0", start, min(stop, start + 80))
+        if separator <= start or separator + 1 - start > maximum:
             return 0
-        overhead = separator + 1
-        maximum -= overhead
-        keyword = payload[:separator].decode("latin-1")
+        body = separator + 1
+        maximum -= body - start
+        keyword = payload[start:separator].decode("latin-1")
         if kind == b"tEXt":
-            if len(payload) - overhead > maximum:
+            if stop - body > maximum:
                 return 0
-            info[keyword] = str(memoryview(payload)[overhead:], "latin-1")
-            return len(payload)
+            info[keyword] = str(memoryview(payload)[body:stop], "latin-1")
+            return stop - start
         if kind in (b"iCCP", b"zTXt"):
-            if not payload.startswith(b"\0", overhead):
+            if not payload.startswith(b"\0", body, stop):
                 return 0
-            raw = _decompress(memoryview(payload)[overhead + 1 :], maximum)
+            raw = _decompress(memoryview(payload)[body + 1 : stop], maximum)
             if kind == b"iCCP":
                 info["icc_profile"] = raw
-                return overhead + len(raw)
-        elif kind == b"iTXt":
-            compressed, method = payload[overhead : overhead + 2]
+            else:
+                info[keyword] = raw.decode("latin-1")
+            return body - start + len(raw)
+        if kind == b"iTXt" and body + 2 <= stop:
+            compressed, method = payload[body : body + 2]
             if compressed not in (0, 1) or method != 0:
                 return 0
-            start = overhead + 2
-            end = overhead + maximum
-            lang_end = payload.index(b"\0", start, end)
-            key_end = payload.index(b"\0", lang_end + 1, end)
-            overhead = key_end + 1
-            maximum = end - overhead
-            if not compressed and len(payload) > end:
+            limit = body + maximum
+            if not compressed and stop > limit:
                 return 0
-            lang = payload[start:lang_end].decode("ascii")
+            lang_end = payload.index(b"\0", body + 2, min(stop, limit))
+            key_end = payload.index(b"\0", lang_end + 1, min(stop, limit))
+            lang = payload[body + 2 : lang_end].decode("ascii")
             tkey = payload[lang_end + 1 : key_end].decode("utf-8")
-            raw = _decompress(memoryview(payload)[overhead:], maximum) if compressed else payload[overhead:]
+            text = key_end + 1
+            raw = _decompress(memoryview(payload)[text:stop], limit - text) if compressed else payload[text:stop]
             info[keyword] = iTXt(raw.decode("utf-8"), lang, tkey)
             if keyword == "XML:com.adobe.xmp":
                 info["xmp"] = raw
-        else:
-            return 0
-        if kind == b"zTXt":
-            info[keyword] = raw.decode("latin-1")
-        return overhead + len(raw)
+            return text - start + len(raw)
+        return 0
     except (ValueError, zlib.error):
         return 0
 

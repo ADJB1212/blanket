@@ -64,10 +64,11 @@ def test_metadata_skips_large_pixel_payloads(format: str) -> None:
     assert peak < 32 * 1024
 
 
-@pytest.mark.parametrize("kind", [b"eXIf", b"tEXt", b"tRNS"])
+@pytest.mark.parametrize("kind", [b"eXIf", b"tEXt", b"iTXt", b"tRNS"])
 def test_png_metadata_skips_oversized_uncompressed_payloads_before_copying(kind: bytes, monkeypatch) -> None:
     monkeypatch.setattr("blanket._exif._MAX_PNG_METADATA_BYTES", 100)
-    payload = b"key\0" + b"x" * (2 * 1024 * 1024)
+    prefix = b"key\0\0\0\0\0" if kind == b"iTXt" else b"key\0"
+    payload = prefix + b"x" * (2 * 1024 * 1024)
     data = b"\x89PNG\r\n\x1a\n" + len(payload).to_bytes(4, "big") + kind + payload + bytes(4)
     data += (8).to_bytes(4, "big") + b"tEXt" + b"kept\0yes" + bytes(4)
     tracemalloc.start()
