@@ -26,6 +26,8 @@ from .ExifTags import Base
 # Limit expansion of compressed PNG text while reading metadata.
 _MAX_TEXT_BYTES = 1024 << 10
 _MAX_PNG_METADATA_BYTES = _MAX_TEXT_BYTES << 6
+_PNG_METADATA = frozenset((b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"iCCP", b"tRNS", *HDR_KEYS))
+_HDR_LENGTHS = {b"cICP": 4, b"mDCV": 24, b"cLLI": 8}
 _TIFF_MAGIC = 42
 _JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
 
@@ -178,10 +180,10 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
                 break
             if kind == b"IEND":
                 break
-            if kind not in (b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"iCCP", b"tRNS", *HDR_KEYS):
+            if kind not in _PNG_METADATA:
                 pos += length + 12
                 continue
-            if kind in HDR_KEYS and length != {b"cICP": 4, b"mDCV": 24, b"cLLI": 8}[kind]:
+            if kind in HDR_KEYS and length != _HDR_LENGTHS[kind]:
                 pos += length + 12
                 continue
             if kind in (b"eXIf", b"tEXt") and length + (6 if kind == b"eXIf" else 0) > remaining:
