@@ -7,6 +7,7 @@ use std::simd::{Select, Simd};
 use blanket_core::buffers::{reserved, reserved_buffer};
 use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
 use blanket_core::pixels::load;
+use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -66,8 +67,22 @@ pub(super) fn luminance(image: &Image) -> PyResult<Vec<f32>> {
     let maximum = if mode.is_float() { 1.0 } else { ((1_u32 << image.bit_depth()) - 1) as f32 };
     let source = image.raw_data()?;
     let mut output = reserved(source.len() / (bytes * channels))?;
-    let done = if mode.is_float() || bytes != 1 {
-        0
+    let done = if bytes != 1 {
+        let samples = SampleReader::new(image)?;
+        let end = samples.sample_count() / channels / 16 * 16;
+        let scale = Simd::splat(maximum);
+        for i in (0..end).step_by(16) {
+            let mut rgb = [Simd::splat(0.0); 3];
+            for (c, value) in rgb[..colors].iter_mut().enumerate() {
+                *value = samples.band(i, c) / scale;
+                if !(value.simd_ge(Simd::splat(0.0)) & value.simd_le(Simd::splat(1.0))).all() {
+                    return Err(PyValueError::new_err("edge color samples must be finite and in [0, 1] after depth normalization"));
+                }
+            }
+            let values = if colors == 1 { rgb[0] } else { rgb[0] * Simd::splat(0.299) + rgb[1] * Simd::splat(0.587) + rgb[2] * Simd::splat(0.114) };
+            output.extend_from_slice(&values.to_array());
+        }
+        end
     } else {
         match channels {
             1 => luminance_u8::<1>(source, &mut output),
@@ -76,7 +91,7 @@ pub(super) fn luminance(image: &Image) -> PyResult<Vec<f32>> {
             _ => luminance_u8::<4>(source, &mut output),
         }
     };
-    for pixel in source[done * channels..].chunks_exact(bytes * channels) {
+    for pixel in source[done * channels * bytes..].chunks_exact(bytes * channels) {
         let mut rgb = [0.0; 3];
         for (c, value) in rgb.iter_mut().enumerate().take(colors) {
             let sample = &pixel[c * bytes..][..bytes];
@@ -456,6 +471,21 @@ mod tests {
                     .collect();
                 assert_eq!(actual, expected, "{mode:?} {pixels}");
             }
+        }
+    }
+
+    #[test]
+    fn wide_and_float_luminance_match_scalar_at_block_boundaries() {
+        for count in [15, 16, 17, 33] {
+            let values: Vec<_> = (0..count).map(|i| (i * 1537) as u16).collect();
+            let wide = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+            let image = Image::from_integer_bytes(count, 1, PixelMode::I16B, wide).unwrap();
+            let expected: Vec<_> = values.iter().map(|&v| f32::from(v) / 65535.0).collect();
+            assert_eq!(luminance(&image).unwrap(), expected);
+            let bytes = expected.iter().flat_map(|&v| [v, 0.5, 0.25, f32::NAN].map(f32::to_le_bytes)).flatten().collect();
+            let rgba = Image::from_color_float_bytes(count, 1, PixelMode::RgbaF, bytes).unwrap();
+            let expected: Vec<_> = expected.iter().map(|&v| v * 0.299 + 0.5 * 0.587 + 0.25 * 0.114).collect();
+            assert_eq!(luminance(&rgba).unwrap(), expected);
         }
     }
 
