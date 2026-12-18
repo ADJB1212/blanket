@@ -67,16 +67,18 @@ impl Grid {
                 for (x, value) in destination[..first].iter_mut().enumerate() {
                     *value = scalar(x);
                 }
-                for (block, destination) in destination[first..end].as_chunks_mut::<LANES>().0.iter_mut().enumerate() {
-                    let x = first + block * LANES;
-                    let mut sum = Float::splat(0.0);
+                if first < end {
+                    let interior = &mut destination[first..end];
+                    interior.fill(0.0);
                     for tap in taps {
-                        if let Some(sy) = y.checked_add_signed(tap.dy * direction).filter(|&row| row < self.height) {
-                            let start = sy * self.width + x.wrapping_add_signed(tap.dx * direction);
-                            sum += Float::from_slice(&source[start..]) * Float::splat(tap.weight);
+                        let Some(sy) = y.checked_add_signed(tap.dy * direction).filter(|&row| row < self.height) else { continue };
+                        let start = sy * self.width + first.wrapping_add_signed(tap.dx * direction);
+                        let samples = &source[start..start + interior.len()];
+                        let weight = Float::splat(tap.weight);
+                        for (dst, &src) in interior.as_chunks_mut::<LANES>().0.iter_mut().zip(samples.as_chunks::<LANES>().0) {
+                            *dst = (Float::from_array(*dst) + Float::from_array(src) * weight).to_array();
                         }
                     }
-                    *destination = sum.to_array();
                 }
                 for (x, value) in destination[end..].iter_mut().enumerate() {
                     *value = scalar(end + x);
