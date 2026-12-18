@@ -96,10 +96,10 @@ minimal-sysctk13 = [
 
 [[package]]
 name = "cuda-pathfinder"
-version = "1.10.0"
+version = "1.10.1"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/83/ee013fa8db80c6980d0775b3a27f82c29b3fa552da1b1f0a85fc9babaf56/cuda_pathfinder-1.10.0-py3-none-any.whl", hash = "sha256:5eaf5aa3b8c921c4e4434b5e2118409fc3251b0198cd5fa42a6e24bbfac448c3", size = 64423, upload-time = "2026-12-14T21:40:02.774Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/1c/44888af10552b71c3b2cd810de38f11b4832f6625ebe5a18ad5bee77ea08/cuda_pathfinder-1.10.1-py3-none-any.whl", hash = "sha256:54c5ae13b720864004609693c8db3f239e64ff16639a47a183ca85796e94605e", size = 65109, upload-time = "2026-12-18T19:44:06.764Z" },
 ]
 
 [[package]]
