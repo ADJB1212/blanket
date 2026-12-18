@@ -235,6 +235,7 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
         let mut ratio = Vec::new();
         let mut back = Vec::new();
         let mut sensitivity = Vec::new();
+        let mut full_support = false;
         let stride = image.raw_bytes_per_pixel();
         for channel in 0..channels {
             let mut scale = 0.0_f64;
@@ -268,7 +269,11 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
                 }
             }
             estimate.fill(sum / f64::from(count));
-            grid.convolve(&ratio, &mut sensitivity, &taps, 1);
+            let all_finite = count as usize == pixels;
+            if !all_finite || !full_support {
+                grid.convolve(&ratio, &mut sensitivity, &taps, 1);
+            }
+            full_support = all_finite;
             for _ in 0..iterations {
                 grid.convolve(&estimate, &mut ratio, &taps, -1);
                 ratios(&mut ratio, &observed);
