@@ -359,28 +359,27 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
             if kind == b"iCCP":
                 info["icc_profile"] = raw
                 return overhead + len(raw)
-        else:
-            raw = payload[overhead:]
-        if kind == b"iTXt":
-            compressed, method = raw[:2]
-            lang, tkey, raw = raw[2:].split(b"\0", 2)
+        elif kind == b"iTXt":
+            compressed, method = payload[overhead : overhead + 2]
             if compressed not in (0, 1) or method != 0:
                 return 0
-            fields = len(lang) + len(tkey) + 4
-            if fields > maximum:
+            start = overhead + 2
+            end = overhead + maximum
+            lang_end = payload.index(b"\0", start, end)
+            key_end = payload.index(b"\0", lang_end + 1, end)
+            overhead = key_end + 1
+            maximum = end - overhead
+            if not compressed and len(payload) > end:
                 return 0
-            overhead += fields
-            maximum -= fields
-            if compressed:
-                raw = _decompress(raw, maximum)
-            if len(raw) > maximum:
-                return 0
-            info[keyword] = iTXt(raw.decode("utf-8"), lang.decode("ascii"), tkey.decode("utf-8"))
+            lang = payload[start:lang_end].decode("ascii")
+            tkey = payload[lang_end + 1 : key_end].decode("utf-8")
+            raw = _decompress(memoryview(payload)[overhead:], maximum) if compressed else payload[overhead:]
+            info[keyword] = iTXt(raw.decode("utf-8"), lang, tkey)
             if keyword == "XML:com.adobe.xmp":
                 info["xmp"] = raw
         else:
-            if len(raw) > maximum:
-                return 0
+            return 0
+        if kind == b"zTXt":
             info[keyword] = raw.decode("latin-1")
         return overhead + len(raw)
     except (ValueError, zlib.error):
