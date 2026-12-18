@@ -35,6 +35,8 @@ _JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
 
 ORIENTATION_RE = re.compile(r'tiff:Orientation="([0-9])"|<tiff:Orientation>([0-9])</tiff:Orientation>')
 
+_ORIENTATION_BYTES_RE = re.compile(ORIENTATION_RE.pattern.encode())
+
 ORIENTATION_REMOVE_RE = re.compile(r'tiff:Orientation="[0-9]"|<tiff:Orientation>[0-9]</tiff:Orientation>')
 
 ORIENTATION_REMOVE_BYTES_RE = re.compile(ORIENTATION_REMOVE_RE.pattern.encode())
@@ -55,12 +57,14 @@ def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, ob
             if isinstance(xmp, tuple):
                 xmp = b"".join(xmp)
             if isinstance(xmp, bytes):
-                xmp = xmp.decode("utf-8", "replace")
-            if isinstance(xmp, str):
+                match = _ORIENTATION_BYTES_RE.search(xmp)
+            elif isinstance(xmp, str):
                 match = ORIENTATION_RE.search(xmp)
-                if match:
-                    orientation = int(match[1] or match[2])
-                    break
+            else:
+                continue
+            if match:
+                orientation = int(match[1] or match[2])
+                break
     if orientation is None:
         orientation = 1
     if orientation in range(2, 9):
