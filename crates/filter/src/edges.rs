@@ -361,9 +361,12 @@ pub(super) fn canny(source: Vec<f32>, width: usize, height: usize, low: f64, hig
     let source = smooth(source, width, height, sigma)?;
     let (gx, gy) = gradients::<true>(&source, width, height, (1.0, 2.0))?;
     let mut magnitude = source;
-    for ((value, &x), &y) in magnitude.iter_mut().zip(&gx).zip(&gy) {
-        *value = x.hypot(y);
-    }
+    const BLOCK: usize = 16384;
+    chunks_mut_above(&mut magnitude, BLOCK, 1 << 20, |i, values| {
+        for ((value, &x), &y) in values.iter_mut().zip(&gx[i * BLOCK..]).zip(&gy[i * BLOCK..]) {
+            *value = x.hypot(y);
+        }
+    });
     let mut mask = suppress::<true>(&gx, &gy, &magnitude, width, height, low, high)?;
     hysteresis(&mut mask, width, height)?;
     Ok(CannyResponse { mask, magnitude, gx, gy })
