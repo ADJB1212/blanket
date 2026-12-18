@@ -164,7 +164,11 @@ fn insert_metadata(data: Cow<'_, [u8]>, before: usize, after: usize, prefix: &[u
     match data {
         Cow::Borrowed(data) => copy(data),
         Cow::Owned(mut output) => {
-            if !prefix.is_empty() && output.capacity() - output.len() < prefix.len() + suffix.len() {
+            if prefix.is_empty() {
+                output.splice(after..after, suffix.iter().copied());
+                return output;
+            }
+            if output.capacity() - output.len() < prefix.len() + suffix.len() {
                 return copy(&output);
             }
             output.reserve(prefix.len() + suffix.len());
