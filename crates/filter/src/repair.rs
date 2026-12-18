@@ -312,6 +312,9 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let source = samples.bytes();
         let mut holes = Vec::new();
         for (block, bytes) in mask.chunks(64).enumerate() {
+            if bytes == [0; 64] {
+                continue;
+            }
             let mut active = Simd::<u8, 64>::load_or_default(bytes).simd_ne(Simd::splat(0)).to_bitmask();
             while active != 0 {
                 if holes.len() == MAX_HOLES {
