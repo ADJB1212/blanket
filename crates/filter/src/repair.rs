@@ -133,7 +133,7 @@ struct DonorSearch<'a> {
 }
 
 impl DonorSearch<'_> {
-    fn score(&self, center: usize) -> f64 {
+    fn score(&self, center: usize, limit: f64) -> f64 {
         let donor = |dx, dy| self.grid.offset(center, dx, dy).filter(|&i| self.mask[i] == 0);
         if self.missing.iter().any(|&(dx, dy, _)| donor(dx, dy).is_none()) {
             return f64::INFINITY;
@@ -148,6 +148,9 @@ impl DonorSearch<'_> {
                 } else if a != b && !(a.is_nan() && b.is_nan()) {
                     return f64::INFINITY;
                 }
+            }
+            if error > limit {
+                return f64::INFINITY;
             }
         }
         error
@@ -350,7 +353,8 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             let mut best = None;
             for ny in top..bottom {
                 let base = ny * grid.width;
-                let mut consider = |nx: usize, error: f64| {
+                let mut consider = |nx: usize, error: Option<f64>| {
+                    let error = error.unwrap_or_else(|| search.score(base + nx, best.map_or(f64::INFINITY, |(score, _, _)| score)));
                     let distance = x.abs_diff(nx).pow(2) + y.abs_diff(ny).pow(2);
                     if error.is_finite() && best.is_none_or(|(score, near, _)| (error, distance) < (score, near)) {
                         best = Some((error, distance, base + nx));
@@ -360,11 +364,11 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
                 while nx < right {
                     if ny >= radius && ny + radius < grid.height && nx >= radius && nx + 16 <= right && nx + 16 <= grid.width - radius {
                         for (lane, error) in search.score_block(base + nx).into_iter().enumerate() {
-                            consider(nx + lane, error);
+                            consider(nx + lane, Some(error));
                         }
                         nx += 16;
                     } else {
-                        consider(nx, search.score(base + nx));
+                        consider(nx, None);
                         nx += 1;
                     }
                 }
@@ -439,7 +443,7 @@ mod tests {
             let search = DonorSearch { grid, samples: &samples, mask: &mask, channels: 1, context: &context, missing: &missing };
             let center = grid.width + 3;
             for (lane, actual) in search.score_block(center).into_iter().enumerate() {
-                assert_eq!(actual.to_bits(), search.score(center + lane).to_bits());
+                assert_eq!(actual.to_bits(), search.score(center + lane, f64::INFINITY).to_bits());
             }
         }
     }
