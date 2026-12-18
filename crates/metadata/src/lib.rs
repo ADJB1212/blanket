@@ -140,9 +140,13 @@ fn jpeg_segment(output: &mut Vec<u8>, marker: u8, prefix: &[u8], payload: &[u8])
 }
 
 fn jxl_box(output: &mut Vec<u8>, kind: &[u8], payload: &[u8]) -> PyResult<()> {
-    let length = u32::try_from(payload.len() + 8).map_err(codec_error)?;
+    let offset_size = if kind == b"Exif" { 4 } else { 0 };
+    let length = u32::try_from(payload.len() + 8 + offset_size).map_err(codec_error)?;
     output.extend_from_slice(&length.to_be_bytes());
     output.extend_from_slice(kind);
+    if kind == b"Exif" {
+        output.extend_from_slice(&0_u32.to_be_bytes());
+    }
     output.extend_from_slice(payload);
     Ok(())
 }
@@ -339,7 +343,7 @@ fn write_metadata_buffer(data: Cow<'_, [u8]>, format: &str, exif: &[u8], xmp: &[
                 jxl_box(&mut output, b"ftyp", b"jxl \0\0\0\0jxl ")?;
             }
             if !exif.is_empty() {
-                jxl_box(&mut output, b"Exif", &[&[0; 4], tiff].concat())?;
+                jxl_box(&mut output, b"Exif", tiff)?;
             }
             if !xmp.is_empty() {
                 jxl_box(&mut output, b"xml ", xmp)?;

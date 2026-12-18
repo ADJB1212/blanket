@@ -245,7 +245,7 @@ fn jxl(data: &[u8], exif: Option<&[u8]>, xmp: Option<&[u8]>) -> PyResult<Vec<u8>
         if let Some(raw) = exif
             && !raw.is_empty()
         {
-            jxl_box(metadata, b"Exif", &[&[0; 4], raw.strip_prefix(b"Exif\0\0").unwrap_or(raw)].concat())?;
+            jxl_box(metadata, b"Exif", raw.strip_prefix(b"Exif\0\0").unwrap_or(raw))?;
         }
         if let Some(raw) = xmp
             && !raw.is_empty()
