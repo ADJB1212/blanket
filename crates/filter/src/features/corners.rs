@@ -4,8 +4,10 @@ use std::simd::num::SimdFloat;
 
 use blanket_core::Image;
 use blanket_core::buffers::reserved;
+use blanket_core::parallel::should_parallel;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 use super::{Point, peak_offset};
 use crate::edges;
@@ -22,12 +24,17 @@ type Responses = Simd<f64, RESPONSE_LANES>;
 fn harris<const VECTOR: bool>(source: &[f32], width: usize, height: usize, response: &mut [f64]) -> PyResult<()> {
     // The tensor and gradient each read one neighboring row in either direction.
     let rows = (65536 / width).max(16);
-    for start in (2..height - 2).step_by(rows) {
-        let end = (start + rows).min(height - 2);
-        let region = (start - 2) * width..(end + 2) * width;
-        harris_strip::<VECTOR>(&source[region.clone()], width, end - start + 4, &mut response[region])?;
+    let band = rows * width;
+    let interior = &mut response[2 * width..(height - 2) * width];
+    let process = |(i, dst): (usize, &mut [f64])| {
+        let input = &source[i * band..][..dst.len() + 4 * width];
+        harris_strip::<VECTOR>(input, width, input.len() / width, dst)
+    };
+    if should_parallel(interior.len(), band, 256 * 1024) {
+        interior.par_chunks_mut(band).enumerate().try_for_each(process)
+    } else {
+        interior.chunks_mut(band).enumerate().try_for_each(process)
     }
-    Ok(())
 }
 
 fn harris_strip<const VECTOR: bool>(source: &[f32], width: usize, height: usize, response: &mut [f64]) -> PyResult<()> {
@@ -49,7 +56,7 @@ fn harris_strip<const VECTOR: bool>(source: &[f32], width: usize, height: usize,
             }
             let trace = xx + yy;
             let score = xx * yy - xy * xy - Responses::splat(HARRIS_K) * (trace * trace);
-            score.copy_to_slice(&mut response[y * width + x..]);
+            score.copy_to_slice(&mut response[(y - 2) * width + x..]);
             x += RESPONSE_LANES;
         }
         for x in x..width - 2 {
@@ -64,7 +71,7 @@ fn harris_strip<const VECTOR: bool>(source: &[f32], width: usize, height: usize,
                     xy += dx * dy;
                 }
             }
-            response[y * width + x] = xx * yy - xy * xy - HARRIS_K * (xx + yy).powi(2);
+            response[(y - 2) * width + x] = xx * yy - xy * xy - HARRIS_K * (xx + yy).powi(2);
         }
     }
     Ok(())
