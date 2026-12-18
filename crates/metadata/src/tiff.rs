@@ -239,28 +239,27 @@ impl<'a> Tiff<'a> {
 
     pub(super) fn append_directory(&self, output: &mut Vec<u8>, offset: usize, changes: &[(u16, Option<Field>)]) -> PyResult<u32> {
         let (positions, next) = self.directory(offset)?;
-        let mut entries = Vec::new();
+        let mut entries = Vec::with_capacity(positions.len() + changes.len());
         for pos in positions {
             let tag = self.short(pos)?;
             if !changes.iter().any(|(key, _)| *key == tag) {
-                entries.push((tag, slice(self.data, pos, 12)?.to_vec()));
+                entries.push((tag, slice(self.data, pos, 12)?.try_into().expect("directory entry")));
             }
         }
         for (_, field) in changes {
             let Some(field) = field else { continue };
-            let mut entry = Vec::with_capacity(12);
-            entry.extend_from_slice(&self.put_short(field.tag));
-            entry.extend_from_slice(&self.put_short(field.kind));
-            entry.extend_from_slice(&self.put_long(field.count));
+            let mut entry = [0; 12];
+            entry[..2].copy_from_slice(&self.put_short(field.tag));
+            entry[2..4].copy_from_slice(&self.put_short(field.kind));
+            entry[4..8].copy_from_slice(&self.put_long(field.count));
             if field.bytes.len() <= 4 {
-                entry.extend_from_slice(&field.bytes);
-                entry.resize(12, 0);
+                entry[8..8 + field.bytes.len()].copy_from_slice(&field.bytes);
             } else {
                 if output.len() & 1 != 0 {
                     output.push(0);
                 }
                 let start = u32::try_from(output.len()).map_err(|_| invalid("TIFF metadata exceeds 4 GiB"))?;
-                entry.extend_from_slice(&self.put_long(start));
+                entry[8..].copy_from_slice(&self.put_long(start));
                 output.extend_from_slice(&field.bytes);
             }
             entries.push((field.tag, entry));
