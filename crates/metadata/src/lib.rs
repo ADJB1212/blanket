@@ -284,25 +284,23 @@ fn write_metadata_buffer(data: Cow<'_, [u8]>, format: &str, exif: &[u8], xmp: &[
                 let end =
                     pos.checked_add(8 + length + (length & 1)).filter(|&end| end <= data.len()).ok_or_else(|| codec_error("invalid WebP chunk"))?;
                 if kind == b"VP8X" {
-                    extended = Some(data[pos + 8..pos + 8 + length].to_vec());
+                    extended = Some(&data[pos + 8..pos + 8 + length]);
                 }
                 pos = end;
             }
-            let mut header = if let Some(header) = extended {
-                header
+            let mut header: [u8; 10] = if let Some(header) = extended {
+                header.try_into().map_err(|_| codec_error("invalid WebP extended header"))?
             } else {
                 let (width, height, alpha) = webp_dimensions(&data)?;
                 if width == 0 || height == 0 {
                     return Err(codec_error("invalid WebP dimensions"));
                 }
-                let mut header = vec![if alpha { 0x10 } else { 0 }, 0, 0, 0];
-                header.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
-                header.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+                let mut header = [0; 10];
+                header[0] = if alpha { 0x10 } else { 0 };
+                header[4..7].copy_from_slice(&(width - 1).to_le_bytes()[..3]);
+                header[7..].copy_from_slice(&(height - 1).to_le_bytes()[..3]);
                 header
             };
-            if header.len() != 10 {
-                return Err(codec_error("invalid WebP extended header"));
-            }
             header[0] |= flags;
             let mut output = Vec::with_capacity(data.len() + exif.len() + xmp.len() + icc.len() + 48);
             output.extend_from_slice(b"RIFF\0\0\0\0WEBP");
