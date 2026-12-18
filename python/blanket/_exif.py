@@ -187,6 +187,9 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             if kind not in _PNG_METADATA:
                 pos += length + 12
                 continue
+            if kind == b"tRNS" and length > 256:
+                pos += length + 12
+                continue
             if kind in HDR_KEYS and length != _HDR_LENGTHS[kind]:
                 pos += length + 12
                 continue
@@ -201,7 +204,7 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
                 pos += length + 12
                 continue
             payload = data[pos + 8 : pos + 8 + length]
-            if kind == b"tRNS" and data[25:26] == b"\x03" and length <= 256:
+            if kind == b"tRNS" and data[25:26] == b"\x03":
                 if payload.count(0) == 1 and all(value in (0, 255) for value in payload):
                     info["transparency"] = payload.index(0)
                 else:
