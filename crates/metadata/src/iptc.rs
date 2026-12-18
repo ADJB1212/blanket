@@ -149,7 +149,7 @@ fn replace_resource(raw: &[u8], resource: &Resource, replacement: &[u8]) -> PyRe
     Ok(output)
 }
 
-fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'a [u8]>, Vec<u8>)> {
+fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Dataset>, Vec<u8>)> {
     if data.starts_with(b"II") || data.starts_with(b"MM") {
         let tiff = Tiff::new(data)?;
         let direct = tiff.find(tiff.root, 33723)?;
@@ -172,15 +172,15 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'
             if replacement.is_some() {
                 return Err(invalid("container has no existing IPTC IIM record"));
             }
-            return Ok((None, Vec::new()));
+            return Ok((Vec::new(), Vec::new()));
         };
         if !matches!(tiff.short(pos + 2)?, 1 | 4 | 7) {
             return Err(invalid("unsupported TIFF IPTC field type"));
         }
         let raw =
             if let Some((_, raw, resource)) = &photoshop { &raw[resource.payload..resource.payload + resource.length] } else { tiff.value(pos)? };
-        decode(raw)?;
-        let Some(replacement) = replacement else { return Ok((Some(raw), Vec::new())) };
+        let values = decode(raw)?;
+        let Some(replacement) = replacement else { return Ok((values, Vec::new())) };
         let resource_bytes;
         let replacement = if let Some((_, raw, resource)) = &photoshop {
             resource_bytes = replace_resource(raw, resource, replacement)?;
@@ -205,7 +205,7 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'
         let count = u32::try_from(replacement.len()).map_err(|_| invalid("TIFF IPTC exceeds 4 GiB"))?;
         result[pos + 4..pos + 8].copy_from_slice(&tiff.put_long(count));
         result[pos + 8..pos + 12].copy_from_slice(&value);
-        return Ok((Some(raw), result));
+        return Ok((values, result));
     }
     if !data.starts_with(b"\xff\xd8") {
         return Err(invalid("IPTC IIM supports JPEG and classic TIFF only"));
@@ -224,8 +224,7 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'
                 return Err(invalid("multiple IPTC IIM records are ambiguous"));
             }
             let value = &raw[resource.payload..resource.payload + resource.length];
-            decode(value)?;
-            found = Some(value);
+            found = Some(decode(value)?);
             if let Some(replacement) = replacement {
                 let mut payload = prefix.to_vec();
                 payload.extend_from_slice(&replace_resource(raw, &resource, replacement)?);
@@ -242,15 +241,12 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'
     if replacement.is_some() && found.is_none() {
         return Err(invalid("container has no existing IPTC IIM record"));
     }
-    Ok((found, edit.unwrap_or_default()))
+    Ok((found.unwrap_or_default(), edit.unwrap_or_default()))
 }
 
 #[pyfunction]
 pub fn _get_iptc<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Vec<PyDataset<'py>>> {
-    let values = py.detach(|| -> PyResult<Vec<Dataset>> {
-        let (raw, _) = record(data, None)?;
-        raw.map(decode).transpose().map(Option::unwrap_or_default)
-    })?;
+    let (values, _) = py.detach(|| record(data, None))?;
     Ok(values.into_iter().map(|(record, dataset, value)| (record, dataset, PyBytes::new(py, &value))).collect())
 }
 
