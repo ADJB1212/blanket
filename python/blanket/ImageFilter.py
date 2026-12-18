@@ -821,6 +821,17 @@ def _bracket(images: Iterable[Image.Image], levels: int | None) -> tuple[Image.I
     return frames
 
 
+def _bracket_snapshots(frames: tuple[Image.Image, ...]) -> list[_Image]:
+    snapshots: dict[int, _Image] = {}
+    native = []
+    for frame in frames:
+        key = id(frame)
+        if key not in snapshots:
+            snapshots[key] = frame._native
+        native.append(snapshots[key])
+    return native
+
+
 def _focus_offsets(frames: tuple[Image.Image, ...], native: list[_Image]) -> list[tuple[float, float]]:
     first = frames[0]
     width, height = first.size
@@ -886,7 +897,7 @@ def focus_stack(images: Iterable[Image.Image], *, align: bool = True, focus_radi
 
     """
     frames = _bracket(images, levels)
-    native = [frame._native for frame in frames]
+    native = _bracket_snapshots(frames)
     offsets = _focus_offsets(frames, native) if align else [(0.0, 0.0)] * len(frames)
     return _restored(frames[0], filter_focus_stack(native, offsets, focus_radius, levels))
 
@@ -929,7 +940,7 @@ def exposure_fusion(images: Iterable[Image.Image], *, contrast: float = 1.0, sat
 
     """
     frames = _bracket(images, levels)
-    return _restored(frames[0], filter_exposure_fusion([frame._native for frame in frames], (contrast, saturation, well_exposedness), levels))
+    return _restored(frames[0], filter_exposure_fusion(_bracket_snapshots(frames), (contrast, saturation, well_exposedness), levels))
 
 
 def distance_field(mask: Image.Image, *, threshold: float = 0.5, max_distance: float | None = None) -> Image.Image:

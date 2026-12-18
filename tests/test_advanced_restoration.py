@@ -63,6 +63,22 @@ def test_inpaint_self_mask_uses_one_independent_snapshot(monkeypatch):
     assert image.getpixel((64, 0)) == 0
 
 
+@pytest.mark.parametrize("operation", [ImageFilter.focus_stack, ImageFilter.exposure_fusion])
+def test_repeated_bracket_frame_uses_one_snapshot(operation, monkeypatch):
+    frame = Image.frombuffer("L", (16, 8), bytearray(range(128)))
+    snapshot = type(frame)._native
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(frame), "_native", property(read))
+    result = operation([frame, frame, frame], levels=1)
+    assert len(calls) == 1
+    assert result.tobytes() == bytes(range(128))
+
+
 def test_frequency_mask_removes_periodic_noise_and_checks_symmetry():
     x = np.arange(40)[None, :]
     y = np.arange(27)[:, None]
