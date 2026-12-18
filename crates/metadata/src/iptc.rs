@@ -32,6 +32,9 @@ pub(super) fn jpeg_segments(data: &[u8]) -> PyResult<Vec<Segment>> {
         }
         let marker = slice(data, pos, 1)?[0];
         pos += 1;
+        if marker == 0 {
+            return Err(invalid("invalid JPEG marker"));
+        }
         if marker == 0xd9 {
             return Ok(segments);
         }
@@ -290,6 +293,11 @@ mod tests {
         for raw in [b"\x1c\x02\x78\x80\x00".as_slice(), b"\x1c\x02\x78\x80\x05", b"\x1c\x02\x78\x80\x04\xff\xff\xff\xff"] {
             assert!(decode(raw, true).is_err());
         }
+    }
+
+    #[test]
+    fn jpeg_rejects_stuffing_outside_entropy_data() {
+        assert!(jpeg_segments(b"\xff\xd8\xff\x00\x00\x02\xff\xd9").is_err());
     }
 
     #[test]
