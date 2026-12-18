@@ -12,7 +12,7 @@ pub fn _rewrite_metadata<'py>(
     py: Python<'py>, data: &[u8], format: &str, exif: Option<&[u8]>, xmp: Option<&[u8]>, icc: Option<&[u8]>, text: Option<Vec<PngChunk>>,
     dpi: Option<(f64, f64)>, remove_resolution: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let output = py.detach(|| rewrite(data, format, exif, xmp, icc, text.as_deref(), dpi, remove_resolution))?;
+    let output = py.detach(|| rewrite(data, format, exif, xmp, icc, text, dpi, remove_resolution))?;
     Ok(PyBytes::new(py, &output))
 }
 
@@ -25,14 +25,15 @@ fn density(value: f64, scale: f64, maximum: u32) -> PyResult<u32> {
 }
 
 fn rewrite(
-    data: &[u8], format: &str, exif: Option<&[u8]>, xmp: Option<&[u8]>, icc: Option<&[u8]>, text: Option<&[PngChunk]>, dpi: Option<(f64, f64)>,
+    data: &[u8], format: &str, exif: Option<&[u8]>, xmp: Option<&[u8]>, icc: Option<&[u8]>, text: Option<Vec<PngChunk>>, dpi: Option<(f64, f64)>,
     remove_resolution: bool,
 ) -> PyResult<Vec<u8>> {
-    let mut chunks = text.unwrap_or_default().to_vec();
+    let replace_text = text.is_some();
+    let mut chunks = text.unwrap_or_default();
     let output = match format {
-        "JPEG" => jpeg(data, exif.is_some(), xmp.is_some(), icc.is_some(), text.is_some(), dpi, remove_resolution)?,
+        "JPEG" => jpeg(data, exif.is_some(), xmp.is_some(), icc.is_some(), replace_text, dpi, remove_resolution)?,
         "PNG" => {
-            let output = png(data, exif.is_some(), xmp.is_some(), icc.is_some(), text.is_some(), dpi.is_some() || remove_resolution)?;
+            let output = png(data, exif.is_some(), xmp.is_some(), icc.is_some(), replace_text, dpi.is_some() || remove_resolution)?;
             if let Some((x, y)) = dpi {
                 let mut payload = density(x, 1.0 / 0.0254, u32::MAX)?.to_be_bytes().to_vec();
                 payload.extend_from_slice(&density(y, 1.0 / 0.0254, u32::MAX)?.to_be_bytes());
@@ -314,7 +315,7 @@ mod tests {
         let data = super::super::write_metadata(&base, "PNG", b"old exif", b"old xmp", &[], &old).unwrap();
         for chunks in [Vec::new(), vec![(b"tEXt".to_vec(), b"new\0before".to_vec(), false), (b"tEXt".to_vec(), b"after\0value".to_vec(), true)]] {
             for exif in [b"".as_slice(), b"new exif"] {
-                let output = rewrite(&data, "PNG", Some(exif), Some(&[]), None, Some(&chunks), None, false).unwrap();
+                let output = rewrite(&data, "PNG", Some(exif), Some(&[]), None, Some(chunks.clone()), None, false).unwrap();
                 let expected = super::super::write_metadata(&base, "PNG", exif, &[], &[], &chunks).unwrap();
                 assert_eq!(output, expected);
                 assert_eq!(decode(&output, ImageFormat::Png).unwrap().raw_data().unwrap(), image.raw_data().unwrap());
