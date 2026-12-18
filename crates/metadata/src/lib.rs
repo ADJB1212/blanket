@@ -202,6 +202,9 @@ fn write_metadata_buffer(data: Cow<'_, [u8]>, format: &str, exif: &[u8], xmp: &[
             } else {
                 data
             };
+            if exif.is_empty() && xmp.is_empty() && icc.is_empty() && chunks.iter().all(|(kind, _, _)| kind == b"JFIF") {
+                return Ok(data.into_owned());
+            }
             let mut output = Vec::with_capacity(data.len() + exif.len() + xmp.len() + icc.len() + 64 + icc.len().div_ceil(65519) * 18);
             output.extend_from_slice(&data[..2]);
             if !exif.is_empty() {
