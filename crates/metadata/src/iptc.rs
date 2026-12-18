@@ -6,6 +6,7 @@ use pyo3::types::PyBytes;
 use super::tiff::{Tiff, invalid, slice};
 
 type Dataset = (u8, u8, Vec<u8>);
+type DatasetRef<'a> = (u8, u8, &'a [u8]);
 type PyDataset<'py> = (u8, u8, Bound<'py, PyBytes>);
 
 pub(super) struct Segment {
@@ -63,7 +64,7 @@ pub(super) fn jpeg_segments(data: &[u8]) -> PyResult<Vec<Segment>> {
     Err(invalid("missing JPEG end marker"))
 }
 
-fn decode(raw: &[u8]) -> PyResult<Vec<Dataset>> {
+fn decode(raw: &[u8]) -> PyResult<Vec<DatasetRef<'_>>> {
     let mut result = Vec::new();
     let mut pos = 0;
     while pos < raw.len() {
@@ -85,7 +86,7 @@ fn decode(raw: &[u8]) -> PyResult<Vec<Dataset>> {
             length = slice(raw, pos, count)?.iter().fold(0_usize, |value, digit| (value << 8) | usize::from(*digit));
             pos += count;
         }
-        let value = slice(raw, pos, length)?.to_vec();
+        let value = slice(raw, pos, length)?;
         result.push((record, dataset, value));
         pos += length;
     }
@@ -149,7 +150,7 @@ fn replace_resource(raw: &[u8], resource: &Resource, replacement: &[u8]) -> PyRe
     Ok(output)
 }
 
-fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Dataset>, Vec<u8>)> {
+fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<DatasetRef<'a>>, Vec<u8>)> {
     if data.starts_with(b"II") || data.starts_with(b"MM") {
         let tiff = Tiff::new(data)?;
         let direct = tiff.find(tiff.root, 33723)?;
@@ -247,7 +248,7 @@ fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Dataset>, Ve
 #[pyfunction]
 pub fn _get_iptc<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Vec<PyDataset<'py>>> {
     let (values, _) = py.detach(|| record(data, None))?;
-    Ok(values.into_iter().map(|(record, dataset, value)| (record, dataset, PyBytes::new(py, &value))).collect())
+    Ok(values.into_iter().map(|(record, dataset, value)| (record, dataset, PyBytes::new(py, value))).collect())
 }
 
 #[pyfunction]
@@ -268,7 +269,7 @@ mod tests {
         for length in [0, 1, 32767, 32768, 65535, 65536] {
             let values = vec![(1, 90, b"\x1b%G".to_vec()), (2, 25, vec![255; length]), (2, 25, b"repeat".to_vec())];
             let bytes = encode(&values).unwrap();
-            assert_eq!(decode(&bytes).unwrap(), values);
+            assert!(decode(&bytes).unwrap().into_iter().eq(values.iter().map(|(r, d, v)| (*r, *d, v.as_slice()))));
             if length >= 32768 {
                 assert_eq!(&bytes[11..13], &[0x80, 4]);
             }
