@@ -231,10 +231,10 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
     py.detach(|| {
         let mut result = copy(data)?;
         let mut observed = zeros(pixels)?;
-        let mut estimate = zeros(pixels)?;
-        let mut ratio = zeros(pixels)?;
-        let mut back = zeros(pixels)?;
-        let mut sensitivity = zeros(pixels)?;
+        let mut estimate = Vec::new();
+        let mut ratio = Vec::new();
+        let mut back = Vec::new();
+        let mut sensitivity = Vec::new();
         let stride = image.raw_bytes_per_pixel();
         for channel in 0..channels {
             let mut scale = 0.0_f64;
@@ -250,6 +250,12 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
             }
             if scale == 0.0 {
                 continue;
+            }
+            if estimate.is_empty() {
+                estimate = zeros(pixels)?;
+                ratio = zeros(pixels)?;
+                back = zeros(pixels)?;
+                sensitivity = zeros(pixels)?;
             }
             let mut sum = 0.0;
             let mut count = 0;
