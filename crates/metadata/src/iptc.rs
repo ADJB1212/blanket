@@ -149,7 +149,7 @@ fn replace_resource(raw: &[u8], resource: &Resource, replacement: &[u8]) -> PyRe
     Ok(output)
 }
 
-fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Option<Vec<u8>>, Vec<u8>)> {
+fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Option<&'a [u8]>, Vec<u8>)> {
     if data.starts_with(b"II") || data.starts_with(b"MM") {
         let tiff = Tiff::new(data)?;
         let direct = tiff.find(tiff.root, 33723)?;
@@ -177,12 +177,9 @@ fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Option<Vec<u8>>,
         if !matches!(tiff.short(pos + 2)?, 1 | 4 | 7) {
             return Err(invalid("unsupported TIFF IPTC field type"));
         }
-        let raw = if let Some((_, raw, resource)) = &photoshop {
-            raw[resource.payload..resource.payload + resource.length].to_vec()
-        } else {
-            tiff.value(pos)?.to_vec()
-        };
-        decode(&raw)?;
+        let raw =
+            if let Some((_, raw, resource)) = &photoshop { &raw[resource.payload..resource.payload + resource.length] } else { tiff.value(pos)? };
+        decode(raw)?;
         let Some(replacement) = replacement else { return Ok((Some(raw), Vec::new())) };
         let resource_bytes;
         let replacement = if let Some((_, raw, resource)) = &photoshop {
@@ -228,7 +225,7 @@ fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Option<Vec<u8>>,
             }
             let value = &raw[resource.payload..resource.payload + resource.length];
             decode(value)?;
-            found = Some(value.to_vec());
+            found = Some(value);
             if let Some(replacement) = replacement {
                 let mut payload = prefix.to_vec();
                 payload.extend_from_slice(&replace_resource(raw, &resource, replacement)?);
@@ -252,7 +249,7 @@ fn record(data: &[u8], replacement: Option<&[u8]>) -> PyResult<(Option<Vec<u8>>,
 pub fn _get_iptc<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Vec<PyDataset<'py>>> {
     let values = py.detach(|| -> PyResult<Vec<Dataset>> {
         let (raw, _) = record(data, None)?;
-        raw.as_deref().map(decode).transpose().map(Option::unwrap_or_default)
+        raw.map(decode).transpose().map(Option::unwrap_or_default)
     })?;
     Ok(values.into_iter().map(|(record, dataset, value)| (record, dataset, PyBytes::new(py, &value))).collect())
 }
