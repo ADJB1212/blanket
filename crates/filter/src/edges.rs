@@ -4,7 +4,7 @@ use std::simd::cmp::SimdPartialOrd;
 use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd};
 
-use blanket_core::buffers::{reserved, reserved_buffer};
+use blanket_core::buffers::reserved;
 use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
 use blanket_core::pixels::load;
 use blanket_core::samples::SampleReader;
@@ -153,12 +153,9 @@ pub(super) fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height
 }
 
 fn float_image(image: &Image, values: Vec<f32>) -> PyResult<Image> {
-    let mut pixels = reserved_buffer(image.size(), 4)?;
-    pixels.resize(values.len() * 4, 0);
-    for (value, dst) in values.iter().zip(pixels.as_chunks_mut::<4>().0) {
-        *dst = value.to_le_bytes();
-    }
-    Image::from_float_bytes(image.width(), image.height(), pixels)
+    let mut pixels = reserved(values.len())?;
+    pixels.extend(values.into_iter().map(f32::to_le_bytes));
+    Image::from_float_bytes(image.width(), image.height(), pixels.into_flattened())
 }
 
 #[pyfunction]
