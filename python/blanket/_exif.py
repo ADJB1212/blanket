@@ -477,10 +477,11 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         for kind, key in HDR_KEYS.items():
             value = options.pop(key) if key in options else image.info.get(key)
             if value is not None:
-                if any(chunk[0] == kind for chunk in chunks):
+                if kind in seen:
                     raise ValueError(f"duplicate {key} metadata in pnginfo")
                 chunks.append((kind, encode_chunk(key, value), False))
-        if any(kind == b"mDCV" for kind, _, _ in chunks) and not any(kind == b"cICP" for kind, _, _ in chunks):
+                seen.add(kind)
+        if b"mDCV" in seen and b"cICP" not in seen:
             raise ValueError("mastering_display requires cicp metadata")
     if policy is not None:
         info = policy.apply(dict(zip(("exif", "xmp", "icc_profile"), values, strict=True)))
