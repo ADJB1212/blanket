@@ -157,7 +157,8 @@ impl DonorSearch<'_> {
     }
 
     fn score_block(&self, center: usize) -> [f64; 16] {
-        let offset = |dx, dy| self.grid.offset(center, dx, dy).expect("interior donor patch");
+        // The caller checks the entire block plus the patch radius.
+        let offset = |dx: isize, dy: isize| center.wrapping_add_signed(dy * self.grid.width as isize + dx);
         let available = |i| Simd::<u8, 16>::from_slice(&self.mask[i..]).simd_eq(Simd::splat(0)).to_bitmask();
         let mut valid = u64::from(u16::MAX);
         for &(dx, dy, _) in self.missing {
