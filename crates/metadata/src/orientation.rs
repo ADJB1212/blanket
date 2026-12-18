@@ -4,9 +4,10 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 #[pyfunction]
-pub fn _exif_orientation<'py>(py: Python<'py>, raw: &[u8]) -> (Option<u32>, Bound<'py, PyBytes>) {
-    let (orientation, cleaned) = py.detach(|| orientation(raw));
-    (orientation, PyBytes::new(py, cleaned.as_deref().unwrap_or(raw)))
+pub fn _exif_orientation<'py>(py: Python<'py>, raw: Bound<'py, PyBytes>) -> (Option<u32>, Bound<'py, PyBytes>) {
+    let bytes = raw.as_bytes();
+    let (orientation, cleaned) = py.detach(|| orientation(bytes));
+    (orientation, cleaned.map_or(raw, |data| PyBytes::new(py, &data)))
 }
 
 fn orientation(raw: &[u8]) -> (Option<u32>, Option<Vec<u8>>) {
