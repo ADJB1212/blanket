@@ -269,9 +269,12 @@ def putchunk(fp: Writable, cid: bytes, *data: bytes) -> None:
         ```
 
     """
-    payload = b"".join(data)
-    checksum = zlib.crc32(payload, zlib.crc32(cid))
-    write_all(fp, o32(len(payload)) + cid + payload + o32(checksum))
+    if not all(type(part) is bytes for part in data):
+        data = (b"".join(data),)
+    checksum = zlib.crc32(cid)
+    for part in data:
+        checksum = zlib.crc32(part, checksum)
+    write_all(fp, b"".join((o32(sum(map(len, data))), cid, *data, o32(checksum))))
 
 
 def verify_png(data: bytes) -> None:
