@@ -1,5 +1,7 @@
 //! Checked classic TIFF fields and append-only directory updates.
 
+use std::iter::StepBy;
+use std::ops::Range;
 use std::simd::num::SimdFloat;
 use std::simd::{Simd, ToBytes};
 
@@ -76,15 +78,15 @@ impl<'a> Tiff<'a> {
         Ok(if self.little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
     }
 
-    pub(super) fn directory(&self, offset: usize) -> PyResult<(Vec<usize>, u32)> {
+    pub(super) fn directory(&self, offset: usize) -> PyResult<(StepBy<Range<usize>>, u32)> {
         if offset == 0 {
-            return Ok((Vec::new(), 0));
+            return Ok(((0..0).step_by(12), 0));
         }
         let count = usize::from(self.short(offset)?);
         let start = offset.checked_add(2).ok_or_else(|| invalid("TIFF directory overflow"))?;
         slice(self.data, start, count * 12 + 4)?;
         let end = start + count * 12;
-        Ok(((start..end).step_by(12).collect(), self.long(end)?))
+        Ok(((start..end).step_by(12), self.long(end)?))
     }
 
     pub(super) fn find(&self, offset: usize, tag: u16) -> PyResult<Option<usize>> {
