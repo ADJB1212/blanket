@@ -171,7 +171,7 @@ impl<'a> Tiff<'a> {
             _ => return Err(invalid("invalid TIFF offset type")),
         };
         let data = self.value(pos)?;
-        Ok(data.chunks_exact(width).map(|bytes| {
+        Ok(data.chunks_exact(width).map(move |bytes| {
             if width == 2 {
                 let pair = bytes.try_into().expect("two-byte offset");
                 usize::from(if self.little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
