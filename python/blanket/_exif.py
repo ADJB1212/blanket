@@ -174,8 +174,7 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
         pos = 8
         remaining = _MAX_PNG_METADATA_BYTES
         while pos + 12 <= len(data):
-            length = int.from_bytes(data[pos : pos + 4], "big")
-            kind = data[pos + 4 : pos + 8]
+            length, kind = struct.unpack_from(">I4s", data, pos)
             if pos + 12 + length > len(data):
                 break
             if kind == b"IEND":
