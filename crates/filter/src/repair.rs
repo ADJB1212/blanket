@@ -284,12 +284,14 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let samples = SampleReader::new(image)?;
         let source = samples.bytes();
         let mut holes = Vec::new();
-        for (i, &value) in mask.iter().enumerate() {
-            if value != 0 {
+        for (block, bytes) in mask.chunks(64).enumerate() {
+            let mut active = Simd::<u8, 64>::load_or_default(bytes).simd_ne(Simd::splat(0)).to_bitmask();
+            while active != 0 {
                 if holes.len() == MAX_HOLES {
                     return Err(invalid("inpaint is limited to masks with at most 4096 missing pixels"));
                 }
-                holes.push(i);
+                holes.push(block * 64 + active.trailing_zeros() as usize);
+                active &= active - 1;
             }
         }
         let grid = Grid { width: image.width() as usize, height: image.height() as usize };
