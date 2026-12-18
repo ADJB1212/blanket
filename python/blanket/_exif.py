@@ -247,7 +247,7 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             key = _WEBP_KEYS.get(kind)
             if key:
                 raw = data[pos + 8 : pos + 8 + length]
-                info[key] = b"Exif\0\0" + raw.removeprefix(b"Exif\0\0") if key == "exif" else raw
+                info[key] = b"Exif\0\0" + raw if key == "exif" and not raw.startswith(b"Exif\0\0") else raw
             pos += 8 + length + (length & 1)
     elif format == "TIFF":
         for page in read_tiff_metadata(data, frame + 1):
