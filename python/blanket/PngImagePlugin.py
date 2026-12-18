@@ -55,33 +55,31 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
         return data, None, None
     pos = 8
     view = memoryview(data)
-    chunks: list[tuple[int, int, bytes, memoryview]] = []
+    chunks: list[tuple[int, int, bytes]] = []
     actl_indices: list[int] = []
     idat_seen = False
     while pos + 12 <= len(data):
-        length = int.from_bytes(view[pos : pos + 4], "big")
+        length, cid = struct.unpack_from(">I4s", data, pos)
         if pos + 12 + length > len(data):
             return data, None, None
-        cid = bytes(view[pos + 4 : pos + 8])
-        payload = view[pos + 8 : pos + 8 + length]
         if cid == b"acTL" and not idat_seen:
             actl_indices.append(len(chunks))
         elif cid == b"IDAT":
             idat_seen = True
-        chunks.append((pos, pos + 12 + length, cid, payload))
+        chunks.append((pos, pos + 12 + length, cid))
         pos += 12 + length
         if cid == b"IEND":
             break
     if not actl_indices:
         return data, None, None
-    actl_payload = chunks[actl_indices[0]][3]
-    if len(actl_payload) < 8:
+    start, end, _ = chunks[actl_indices[0]]
+    if end - start < 20:
         return data, None, None
-    num_frames = int.from_bytes(actl_payload[:4], "big")
+    num_frames = struct.unpack_from(">I", data, start + 8)[0]
+    ihdr = view[16 : chunks[0][1] - 4]
     if len(actl_indices) > 1 or num_frames == 0 or num_frames > 0x80000000:
         import warnings
 
-        ihdr = chunks[0][3]
         if chunks[0][2] != b"IHDR" or len(ihdr) != 13:
             return data, None, None
         width, height = int.from_bytes(ihdr[:4], "big"), int.from_bytes(ihdr[4:8], "big")
@@ -89,7 +87,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
             return data, None, None
         warnings.warn("Invalid APNG, will use default PNG image if possible", UserWarning, stacklevel=3)
         output = bytearray(_MAGIC)
-        for start, end, cid, _ in chunks:
+        for start, end, cid in chunks:
             if cid == b"IEND" and not idat_seen:
                 putchunk(_Buffer(output), b"IDAT", _empty_idat((width * 8 + 1) * height))
             if cid not in (b"acTL", b"fcTL", b"fdAT"):
@@ -100,7 +98,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
     need_data = False
     has_idat = False
     has_fctl_before_idat = False
-    for index, (_, _, cid, payload) in enumerate(chunks):
+    for index, (start, end, cid) in enumerate(chunks):
         if cid == b"fcTL":
             if index < actl_indices[0] and not has_idat:
                 return data, None, None
@@ -108,7 +106,7 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
                 has_fctl_before_idat = True
             if need_data:
                 return _strip_apng(view, chunks), _SYNTAX_ERROR("APNG missing frame data"), num_frames + int(has_idat and not has_fctl_before_idat)
-            if len(payload) < 26 or int.from_bytes(payload[:4], "big") != expected_seq:
+            if end - start < 38 or struct.unpack_from(">I", data, start + 8)[0] != expected_seq:
                 return _strip_apng(view, chunks), _SYNTAX_ERROR("APNG contains frame sequence errors"), num_frames + int(has_idat and not has_fctl_before_idat)
             expected_seq += 1
             fctl_count += 1
@@ -117,12 +115,11 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
             has_idat = True
             need_data = False
         elif cid == b"fdAT":
-            if not fctl_count or len(payload) < 4 or int.from_bytes(payload[:4], "big") != expected_seq:
+            if not fctl_count or end - start < 16 or struct.unpack_from(">I", data, start + 8)[0] != expected_seq:
                 return _strip_apng(view, chunks), _SYNTAX_ERROR("APNG contains frame sequence errors"), num_frames + int(has_idat and not has_fctl_before_idat)
             expected_seq += 1
             need_data = False
     total_frames = num_frames + int(has_idat and not has_fctl_before_idat)
-    ihdr = chunks[0][3]
     if len(ihdr) >= 8 and int.from_bytes(ihdr[:4], "big") * int.from_bytes(ihdr[4:8], "big") * total_frames > _max_image_pixels():
         return data, None, None
     if need_data or fctl_count == 0:
@@ -131,9 +128,9 @@ def sanitize_apng(data: bytes) -> tuple[bytes, BaseException | None, int | None]
         return _strip_apng(view, chunks), OSError("no more images in APNG file"), total_frames
     if fctl_count > num_frames and has_idat:
         output = bytearray(_MAGIC)
-        for start, end, cid, payload in chunks:
+        for start, end, cid in chunks:
             if cid == b"acTL":
-                putchunk(_Buffer(output), b"acTL", o32(fctl_count), bytes(payload[4:8]))
+                putchunk(_Buffer(output), b"acTL", o32(fctl_count), data[start + 12 : min(start + 16, end - 4)])
             else:
                 output.extend(view[start:end])
         return bytes(output), None, None
@@ -173,10 +170,10 @@ class _Buffer:
         return len(data)
 
 
-def _strip_apng(view: memoryview, chunks: list[tuple[int, int, bytes, memoryview]]) -> bytes:
+def _strip_apng(view: memoryview, chunks: list[tuple[int, int, bytes]]) -> bytes:
     """Strip APNG animation chunks to produce a static PNG."""
     parts = [view[: len(_MAGIC)]]
-    parts.extend(view[start:end] for start, end, cid, _ in chunks if cid not in (b"acTL", b"fcTL", b"fdAT"))
+    parts.extend(view[start:end] for start, end, cid in chunks if cid not in (b"acTL", b"fcTL", b"fdAT"))
     return b"".join(parts)
 
 
