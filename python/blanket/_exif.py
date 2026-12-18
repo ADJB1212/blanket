@@ -465,7 +465,9 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         chunks = text.chunks
     if format == "PNG":
         overridden = {keyword for keyword, key in ((b"Raw profile type exif", "exif"), (b"XML:com.adobe.xmp", "xmp")) if key in keys}
-        chunks = [(kind, payload, after_idat) for kind, payload, after_idat in chunks if not (kind in (b"tEXt", b"zTXt", b"iTXt") and payload.split(b"\0", 1)[0] in overridden)]
+        if overridden:
+            prefixes = tuple(key + b"\0" for key in overridden)
+            chunks = [chunk for chunk in chunks if not (chunk[0] in (b"tEXt", b"zTXt", b"iTXt") and (chunk[1].startswith(prefixes) or (len(chunk[1]) <= 79 and chunk[1] in overridden)))]
         seen = set()
         for kind, payload, after_idat in chunks:
             if kind in HDR_KEYS:
