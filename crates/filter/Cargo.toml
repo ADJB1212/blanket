@@ -15,6 +15,7 @@ blanket-core.workspace = true
 pyo3.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
+smallvec = { version = "1", default-features = false, features = ["const_generics"] }
 
 [lib]
 doctest = false

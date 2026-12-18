@@ -491,6 +491,7 @@ dependencies = [
  "pyo3",
  "rayon",
  "rustc-hash",
+ "smallvec",
 ]
 
 [[package]]

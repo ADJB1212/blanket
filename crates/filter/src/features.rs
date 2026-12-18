@@ -10,6 +10,7 @@ use blanket_core::{Image, PixelMode};
 pub use corners::filter_corners;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use smallvec::SmallVec;
 
 use crate::edges::{self, CannyResponse};
 
@@ -31,7 +32,7 @@ struct Link {
 
 struct Vertex {
     point: Point,
-    links: Vec<Link>,
+    links: SmallVec<[Link; 2]>,
 }
 
 #[derive(Default)]
@@ -43,17 +44,13 @@ struct Graph {
 impl Graph {
     fn vertex(&mut self, point: Point) -> usize {
         let index = self.vertices.len();
-        self.vertices.push(Vertex { point, links: Vec::new() });
+        self.vertices.push(Vertex { point, links: SmallVec::new() });
         index
     }
 
     fn connect(&mut self, a: usize, b: usize) {
         for (index, target) in [(a, b), (b, a)] {
-            let links = &mut self.vertices[index].links;
-            if links.is_empty() {
-                links.reserve_exact(2);
-            }
-            links.push(Link { target, segment: self.segments });
+            self.vertices[index].links.push(Link { target, segment: self.segments });
         }
         self.segments += 1;
     }
