@@ -49,6 +49,25 @@ def test_richardson_lucy_sharpens_and_uses_asymmetric_psf_direction():
     assert image.getpixel((12, 0)) == pytest.approx(0.55)
 
 
+@pytest.mark.parametrize("width", [15, 16, 17, 33])
+def test_richardson_lucy_matches_independent_planes_with_changing_support(width):
+    data = np.random.default_rng(7).random((5, width, 4), dtype=np.float32)
+    data[0, 0, 1] = np.nan
+    data[-1, -1, 1] = np.inf
+    data[0, 1, 3] = -np.inf
+    psf = [[1, 2, 3], [0, 4, 5], [0, 1, 0]]
+    image = Image.fromarray(data, mode="RGBA;F")
+    actual = ImageFilter.richardson_lucy(image, psf, iterations=3).to_numpy()
+    for channel in range(3):
+        band = Image.fromarray(data[..., channel].copy())
+        expected = ImageFilter.richardson_lucy(band, psf, iterations=3).to_numpy()[..., 0]
+        np.testing.assert_array_equal(actual[..., channel], expected)
+    np.testing.assert_array_equal(actual[..., 3], data[..., 3])
+    data[-1, -1, 2] = -1.0
+    with pytest.raises(ValueError, match="nonnegative"):
+        ImageFilter.richardson_lucy(Image.fromarray(data, mode="RGBA;F"), psf)
+
+
 def test_richardson_lucy_preserves_nonfinite_samples_and_alpha():
     source = np.array([[[3, np.nan, 7, 0.25], [2, 5, np.inf, 0.5], [1, 4, -np.inf, 0.75]]], dtype=np.float32)
     image = Image.fromarray(source, mode="RGBA;F")
