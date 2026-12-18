@@ -2,6 +2,7 @@
 
 mod corners;
 
+use std::num::NonZeroUsize;
 use std::simd::Simd;
 use std::simd::cmp::SimdPartialOrd;
 
@@ -185,15 +186,15 @@ fn isolines<const VECTOR: bool>(field: &[f32], width: usize, height: usize, leve
     // Round up so f32 comparisons agree with a level between adjacent samples.
     let threshold = Simd::<f32, LANES>::splat(if f64::from(rounded) < level { rounded.next_up() } else { rounded });
     let mut graph = Graph::default();
-    let mut horizontal = vec![None; width - 1];
-    let mut emit = |index, above: &mut Option<usize>, left: &mut Option<usize>| {
+    let mut horizontal = vec![None::<NonZeroUsize>; width - 1];
+    let mut emit = |index, above: &mut Option<NonZeroUsize>, left: &mut Option<usize>| {
         let indices = [index, index + 1, index + width + 1, index + width];
         let values = indices.map(|i| f64::from(field[i]) - level);
         let high = values.map(|value| value >= 0.0);
         if high.iter().all(|&value| value == high[0]) {
             return;
         }
-        let mut sides = [above.take(), None, None, left.take()];
+        let mut sides = [above.take().map(|slot| slot.get() - 1), None, None, left.take()];
         let mut crossings = [0; 4];
         let mut count = 0;
         for (side, (a, b, vertical)) in sides.iter_mut().zip([(0, 1, false), (1, 2, true), (3, 2, false), (0, 3, true)]) {
@@ -209,7 +210,7 @@ fn isolines<const VECTOR: bool>(field: &[f32], width: usize, height: usize, leve
             });
             count += 1;
         }
-        *above = sides[2];
+        *above = sides[2].and_then(|index| NonZeroUsize::new(index + 1));
         *left = sides[1];
         if count == 2 {
             graph.connect(crossings[0], crossings[1]);
