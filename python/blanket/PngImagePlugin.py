@@ -296,14 +296,14 @@ def verify_png(data: bytes) -> None:
     view = memoryview(data)
     position = 8
     while position + 12 <= len(data):
-        length = int.from_bytes(view[position : position + 4], "big")
+        length, kind = struct.unpack_from(">I4s", data, position)
         end = position + 12 + length
         if end > len(data):
             raise OSError("truncated PNG chunk")
-        checksum = int.from_bytes(view[end - 4 : end], "big")
+        checksum = struct.unpack_from(">I", data, end - 4)[0]
         if zlib.crc32(view[position + 4 : end - 4]) != checksum:
             raise OSError("broken PNG chunk checksum")
-        if view[position + 4 : position + 8] == b"IEND":
+        if kind == b"IEND":
             if length != 0:
                 raise OSError("invalid PNG IEND chunk")
             return
