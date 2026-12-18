@@ -326,7 +326,7 @@ def read_tiff_metadata(data: bytes, count: int, *, decoded: bool = False) -> Ite
         yield info
 
 
-def _decompress(raw: bytes, maximum: int = _MAX_TEXT_BYTES) -> bytes:
+def _decompress(raw: bytes | memoryview, maximum: int = _MAX_TEXT_BYTES) -> bytes:
     """Decompress a complete PNG metadata stream within the text size limit."""
     decoder = zlib.decompressobj()
     maximum = min(maximum, _MAX_TEXT_BYTES)
@@ -341,22 +341,21 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
     from .PngImagePlugin import iTXt
 
     try:
-        key, raw = payload.split(b"\0", 1)
-        if not 1 <= len(key) <= 79 or len(key) + 1 > maximum:
+        separator = payload.find(b"\0", 0, 80)
+        if separator < 1 or separator + 1 > maximum:
             return 0
-        overhead = len(key) + 1
+        overhead = separator + 1
         maximum -= overhead
-        keyword = key.decode("latin-1")
-        if kind == b"iCCP":
-            if raw[:1] == b"\0":
-                value = _decompress(raw[1:], maximum)
-                info["icc_profile"] = value
-                return overhead + len(value)
-            return 0
-        if kind == b"zTXt":
-            if raw[:1] != b"\0":
+        keyword = payload[:separator].decode("latin-1")
+        if kind in (b"iCCP", b"zTXt"):
+            if not payload.startswith(b"\0", overhead):
                 return 0
-            raw = _decompress(raw[1:], maximum)
+            raw = _decompress(memoryview(payload)[overhead + 1 :], maximum)
+            if kind == b"iCCP":
+                info["icc_profile"] = raw
+                return overhead + len(raw)
+        else:
+            raw = payload[overhead:]
         if kind == b"iTXt":
             compressed, method = raw[:2]
             lang, tkey, raw = raw[2:].split(b"\0", 2)
