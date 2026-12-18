@@ -191,7 +191,9 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Datas
         } else {
             replacement
         };
-        let mut result = data.to_vec();
+        let extra = if replacement.len() <= 4 { 0 } else { replacement.len() + (data.len() & 1) };
+        let mut result = Vec::with_capacity(data.len() + extra);
+        result.extend_from_slice(data);
         let value = if replacement.len() <= 4 {
             let mut value = [0; 4];
             value[..replacement.len()].copy_from_slice(replacement);
