@@ -163,12 +163,15 @@ impl DonorSearch<'_> {
         let mut valid = u64::from(u16::MAX);
         for &(dx, dy, _) in self.missing {
             valid &= available(offset(dx, dy));
+            if valid == 0 {
+                return [f64::INFINITY; 16];
+            }
         }
         for Context { dx, dy, .. } in self.context {
             valid &= available(offset(*dx, *dy));
-        }
-        if valid == 0 {
-            return [f64::INFINITY; 16];
+            if valid == 0 {
+                return [f64::INFINITY; 16];
+            }
         }
         let mut error = Simd::<f64, 16>::splat(0.0);
         let mut eligible = Mask::<i64, 16>::from_bitmask(valid);
