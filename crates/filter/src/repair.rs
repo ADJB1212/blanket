@@ -1,6 +1,5 @@
 //! Patch-based hole filling and iterative float deconvolution.
 
-use std::collections::BTreeMap;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
 use std::simd::{Mask, Select, Simd};
@@ -11,6 +10,7 @@ use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rustc_hash::FxHashMap;
 
 const MAX_WORK: usize = 500_000_000;
 const MAX_HOLES: usize = 4096;
@@ -302,7 +302,8 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
         let offsets: Vec<_> = (-patch_radius..=patch_radius).flat_map(|dy| (-patch_radius..=patch_radius).map(move |dx| (dx, dy))).collect();
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
-        let mut donors = BTreeMap::new();
+        let mut donors = FxHashMap::default();
+        donors.reserve(holes.len());
         let mut context = Vec::with_capacity(offsets.len());
         let mut missing = Vec::with_capacity(offsets.len());
         let mut work = 0usize;
