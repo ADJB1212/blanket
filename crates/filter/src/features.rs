@@ -56,7 +56,8 @@ impl Graph {
     }
 
     fn trace(&self, start: usize, mut next: Link, visited: &mut [bool]) -> Vec<Point> {
-        let mut path = vec![self.vertices[start].point];
+        let mut path = Vec::with_capacity(4);
+        path.push(self.vertices[start].point);
         while !visited[next.segment] {
             visited[next.segment] = true;
             let vertex = &self.vertices[next.target];
