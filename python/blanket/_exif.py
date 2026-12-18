@@ -347,6 +347,11 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
         overhead = separator + 1
         maximum -= overhead
         keyword = payload[:separator].decode("latin-1")
+        if kind == b"tEXt":
+            if len(payload) - overhead > maximum:
+                return 0
+            info[keyword] = str(memoryview(payload)[overhead:], "latin-1")
+            return len(payload)
         if kind in (b"iCCP", b"zTXt"):
             if not payload.startswith(b"\0", overhead):
                 return 0
