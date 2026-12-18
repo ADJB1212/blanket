@@ -47,6 +47,22 @@ def test_frequency_planes_serialize_exif_once_and_keep_lists_independent(monkeyp
     assert second.info["items"] is not image.info["items"]
 
 
+def test_inpaint_self_mask_uses_one_independent_snapshot(monkeypatch):
+    image = Image.frombuffer("L", (65, 1), bytearray(65))
+    snapshot = type(image)._native
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        return snapshot.__get__(source)
+
+    monkeypatch.setattr(type(image), "_native", property(read))
+    result = ImageFilter.inpaint(image, image)
+    assert len(calls) == 1
+    result.putpixel((64, 0), 42)
+    assert image.getpixel((64, 0)) == 0
+
+
 def test_frequency_mask_removes_periodic_noise_and_checks_symmetry():
     x = np.arange(40)[None, :]
     y = np.arange(27)[:, None]

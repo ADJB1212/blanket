@@ -165,7 +165,7 @@ def inpaint(image: Image.Image, mask: Image.Image, *, patch_radius: int = 1, sea
 
     """
     source = _restore_image(image, load=True)
-    holes = _restore_image(mask, "mask", load=True)
+    holes = source if mask is image else _restore_image(mask, "mask", load=True)
     return _restored(image, filter_inpaint(source, holes, patch_radius, search_radius))
 
 
