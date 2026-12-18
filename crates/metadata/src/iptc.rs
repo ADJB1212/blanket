@@ -231,12 +231,13 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Datas
             let value = &raw[resource.payload..resource.payload + resource.length];
             found = Some(decode(value, replacement.is_none())?);
             if let Some(replacement) = replacement {
-                let mut payload = prefix.to_vec();
-                payload.extend_from_slice(&replace_resource(raw, &resource, replacement)?);
-                let length = u16::try_from(payload.len() + 2).map_err(|_| invalid("IPTC exceeds JPEG APP13 limit"))?;
-                let mut output = data[..segment.start].to_vec();
+                let payload = replace_resource(raw, &resource, replacement)?;
+                let length = u16::try_from(prefix.len() + payload.len() + 2).map_err(|_| invalid("IPTC exceeds JPEG APP13 limit"))?;
+                let mut output = Vec::with_capacity(data.len() - (segment.end - segment.start) + usize::from(length) + 2);
+                output.extend_from_slice(&data[..segment.start]);
                 output.extend_from_slice(&[255, 0xed]);
                 output.extend_from_slice(&length.to_be_bytes());
+                output.extend_from_slice(prefix);
                 output.extend_from_slice(&payload);
                 output.extend_from_slice(&data[segment.end..]);
                 edit = Some(output);
