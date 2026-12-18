@@ -28,6 +28,7 @@ _MAX_TEXT_BYTES = 1024 << 10
 _MAX_PNG_METADATA_BYTES = _MAX_TEXT_BYTES << 6
 _PNG_METADATA = frozenset((b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"iCCP", b"tRNS", *HDR_KEYS))
 _HDR_LENGTHS = {b"cICP": 4, b"mDCV": 24, b"cLLI": 8}
+_WEBP_KEYS = {b"EXIF": "exif", b"XMP ": "xmp", b"ICCP": "icc_profile"}
 _TIFF_MAGIC = 42
 _JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
 
@@ -240,10 +241,10 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
     elif format == "WEBP":
         pos = 12
         while pos + 8 <= len(data):
-            kind, length = data[pos : pos + 4], int.from_bytes(data[pos + 4 : pos + 8], "little")
+            kind, length = struct.unpack_from("<4sI", data, pos)
             if pos + 8 + length > len(data):
                 break
-            key = {b"EXIF": "exif", b"XMP ": "xmp", b"ICCP": "icc_profile"}.get(kind)
+            key = _WEBP_KEYS.get(kind)
             if key:
                 raw = data[pos + 8 : pos + 8 + length]
                 info[key] = b"Exif\0\0" + raw.removeprefix(b"Exif\0\0") if key == "exif" else raw
