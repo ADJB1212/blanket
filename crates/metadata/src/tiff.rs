@@ -164,18 +164,22 @@ impl<'a> Tiff<'a> {
         if self.little { value.to_le_bytes() } else { value.to_be_bytes() }
     }
 
-    fn offsets(&self, pos: usize) -> PyResult<Vec<usize>> {
+    fn offsets(&self, pos: usize) -> PyResult<impl ExactSizeIterator<Item = usize> + '_> {
         let width = match self.short(pos + 2)? {
             3 => 2,
             4 | 13 => 4,
             _ => return Err(invalid("invalid TIFF offset type")),
         };
         let data = self.value(pos)?;
-        let start = if data.len() <= 4 { pos + 8 } else { self.long(pos + 8)? as usize };
-        (start..start + data.len())
-            .step_by(width)
-            .map(|i| if width == 2 { self.short(i).map(usize::from) } else { self.long(i).map(|v| v as usize) })
-            .collect()
+        Ok(data.chunks_exact(width).map(|bytes| {
+            if width == 2 {
+                let pair = bytes.try_into().expect("two-byte offset");
+                usize::from(if self.little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+            } else {
+                let word = bytes.try_into().expect("four-byte offset");
+                (if self.little { u32::from_le_bytes(word) } else { u32::from_be_bytes(word) }) as usize
+            }
+        }))
     }
 
     // Keep live payloads at their original offsets so opaque MakerNotes stay valid.
@@ -224,7 +228,7 @@ impl<'a> Tiff<'a> {
                 if starts.len() != lengths.len() {
                     return Err(invalid("mismatched TIFF image byte counts"));
                 }
-                for (start, len) in starts.into_iter().zip(lengths) {
+                for (start, len) in starts.zip(lengths) {
                     keep(start, len)?;
                 }
             }
