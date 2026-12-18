@@ -237,14 +237,17 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
         let mut sensitivity = zeros(pixels)?;
         let stride = image.raw_bytes_per_pixel();
         for channel in 0..channels {
+            let mut scale = 0.0_f64;
+            let start = channel * 4;
             for (pixel, value) in data.chunks_exact(stride).zip(&mut observed) {
-                let start = channel * 4;
                 *value = f64::from(f32::from_le_bytes(pixel[start..start + 4].try_into().unwrap()));
+                if value.is_finite() {
+                    if *value < 0.0 {
+                        return Err(invalid("Richardson-Lucy requires nonnegative finite observations"));
+                    }
+                    scale = scale.max(*value);
+                }
             }
-            if observed.iter().any(|value| value.is_finite() && *value < 0.0) {
-                return Err(invalid("Richardson-Lucy requires nonnegative finite observations"));
-            }
-            let scale = observed.iter().copied().filter(|v| v.is_finite()).fold(0.0, f64::max);
             if scale == 0.0 {
                 continue;
             }
@@ -268,7 +271,6 @@ fn filter_richardson_lucy(py: Python<'_>, image: &Image, psf: Vec<Vec<f64>>, ite
             }
             for (((pixel, &value), measurement), &support) in result.chunks_exact_mut(stride).zip(&estimate).zip(&observed).zip(&sensitivity) {
                 if measurement.is_finite() && support > 0.0 {
-                    let start = channel * 4;
                     pixel[start..start + 4].copy_from_slice(&((value * scale) as f32).to_le_bytes());
                 }
             }
