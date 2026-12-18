@@ -237,6 +237,10 @@ fn classify(value: f32, low: f64, high: f64) -> u8 {
 }
 
 fn hysteresis(output: &mut [u8], width: usize, height: usize) -> PyResult<()> {
+    if !output.contains(&2) {
+        output.fill(0);
+        return Ok(());
+    }
     let mut stack = Vec::new();
     for i in 0..output.len() {
         if output[i] != 2 {
