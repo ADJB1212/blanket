@@ -341,19 +341,23 @@ fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width
     if width < 3 || height < 3 {
         return Ok(thinned);
     }
-    for y in 1..height - 1 {
-        let mut x = 1;
-        while VECTOR && x + SUPPRESSION_LANES < width {
-            let i = y * width + x;
-            thinned[i..i + SUPPRESSION_LANES].copy_from_slice(&suppress_block(gx, gy, magnitude, width, i).map(|v| classify(v, low, high)));
-            x += SUPPRESSION_LANES;
+    let rows = (16384 / width).max(1);
+    chunks_mut_above(&mut thinned[width..(height - 1) * width], rows * width, MIN_PARALLEL_BYTES, |band, part| {
+        for (row, dst) in part.chunks_exact_mut(width).enumerate() {
+            let y = 1 + band * rows + row;
+            let mut x = 1;
+            while VECTOR && x + SUPPRESSION_LANES < width {
+                let i = y * width + x;
+                dst[x..x + SUPPRESSION_LANES].copy_from_slice(&suppress_block(gx, gy, magnitude, width, i).map(|v| classify(v, low, high)));
+                x += SUPPRESSION_LANES;
+            }
+            let start = y * width + x;
+            let end = y * width + width - 1;
+            for (i, output) in (start..end).zip(&mut dst[x..width - 1]) {
+                *output = classify(suppress_at(gx, gy, magnitude, width, i), low, high);
+            }
         }
-        let start = y * width + x;
-        let end = y * width + width - 1;
-        for (i, output) in (start..end).zip(&mut thinned[start..end]) {
-            *output = classify(suppress_at(gx, gy, magnitude, width, i), low, high);
-        }
-    }
+    });
     Ok(thinned)
 }
 
