@@ -325,10 +325,12 @@ fn filter_inpaint(py: Python<'_>, image: &Image, mask: &Image, patch_radius: isi
             }
         }
         let grid = Grid { width: image.width() as usize, height: image.height() as usize };
-        let mut pixels = copy(source)?;
-        if holes.is_empty() {
-            return output(image, image.size(), pixels);
+        if holes.is_empty() && image.shared_pixels().is_none() {
+            let mut result = image.clone();
+            result.format = None;
+            return Ok(result);
         }
+        let mut pixels = copy(source)?;
         let offsets: Vec<_> = (-patch_radius..=patch_radius).flat_map(|dy| (-patch_radius..=patch_radius).map(move |dx| (dx, dy))).collect();
         let channels = image.pixel_mode().channels();
         let stride = image.raw_bytes_per_pixel();
