@@ -222,13 +222,12 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
     elif format == "JXL" and data.startswith(b"\0\0\0\x0cJXL "):
         pos = 0
         while pos + 8 <= len(data):
-            length = int.from_bytes(data[pos : pos + 4], "big")
-            kind = data[pos + 4 : pos + 8]
+            length, kind = struct.unpack_from(">I4s", data, pos)
             header = 8
             if length == 1:
                 if pos + 16 > len(data):
                     break
-                length = int.from_bytes(data[pos + 8 : pos + 16], "big")
+                length = struct.unpack_from(">Q", data, pos + 8)[0]
                 header = 16
             elif length == 0:
                 length = len(data) - pos
@@ -237,13 +236,12 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             if kind not in (b"Exif", b"xml "):
                 pos += length
                 continue
-            payload = data[pos + header : pos + length]
-            if kind == b"Exif" and len(payload) >= 4:
-                offset = int.from_bytes(payload[:4], "big")
-                if offset + 4 < len(payload):
-                    info["exif"] = b"Exif\0\0" + payload[4 + offset :]
+            if kind == b"Exif" and length >= header + 4:
+                start = pos + header + 4 + struct.unpack_from(">I", data, pos + header)[0]
+                if start < pos + length:
+                    info["exif"] = b"".join((b"Exif\0\0", memoryview(data)[start : pos + length]))
             elif kind == b"xml ":
-                info["xmp"] = payload
+                info["xmp"] = data[pos + header : pos + length]
             pos += length
     elif format == "WEBP":
         pos = 12
