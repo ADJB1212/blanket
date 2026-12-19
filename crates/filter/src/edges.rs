@@ -245,6 +245,12 @@ fn hysteresis(output: &mut [u8], width: usize, height: usize) -> PyResult<()> {
         output.fill(0);
         return Ok(());
     }
+    if !output.contains(&1) {
+        for value in output {
+            *value = if *value == 2 { 255 } else { 0 };
+        }
+        return Ok(());
+    }
     let mut stack = Vec::new();
     for i in 0..output.len() {
         if output[i] != 2 {
