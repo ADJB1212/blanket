@@ -27,9 +27,9 @@ def _point(channels: int, input_mode: str, /, lut: Sequence[float] | Callable[[i
             raise ValueError("wrong number of lut entries")
         return data
     if callable(lut):
-        values = [lut(sample) for sample in range(256)]
+        values = tuple(map(lut, range(256)))
     else:
-        values = list(lut)
+        values = tuple(lut)
         if len(values) != 256 * channels:
             raise ValueError("wrong number of lut entries")
     return _point_table(values)
