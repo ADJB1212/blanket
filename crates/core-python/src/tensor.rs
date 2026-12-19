@@ -34,10 +34,6 @@ pub(crate) fn tensor_export<'py>(
     let len = pixels.checked_mul(channels).and_then(|n| n.checked_mul(4)).ok_or_else(|| PyValueError::new_err("tensor dimensions are too large"))?;
     let divisor = if normalize { export_divisor(image) } else { 1.0 };
     let bytes = image.raw_bytes_per_pixel() / channels;
-    let interleaved_means: [Simd<f32, 16>; 4] =
-        std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| mean[(offset + lane) % channels])));
-    let interleaved_stds: [Simd<f32, 16>; 4] =
-        std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| std[(offset + lane) % channels])));
     let read = |index| samples.get(index);
     let data = PyByteArray::new_with(py, len, |output| {
         py.detach(|| {
@@ -51,6 +47,10 @@ pub(crate) fn tensor_export<'py>(
                 }
                 return;
             }
+            let interleaved_means: [Simd<f32, 16>; 4] =
+                std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| mean[(offset + lane) % channels])));
+            let interleaved_stds: [Simd<f32, 16>; 4] =
+                std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| std[(offset + lane) % channels])));
             const CHUNK: usize = 16384;
             blanket_kernels::parallel::chunks_mut(output, CHUNK * 4, |chunk, output| {
                 let start = chunk * CHUNK;
