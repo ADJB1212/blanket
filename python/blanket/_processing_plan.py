@@ -107,7 +107,7 @@ class ProcessingPlan:
         """
         if not isinstance(image, Image.Image):
             raise TypeError("a CPU processing plan requires a Blanket image")
-        image.load()
+        image._ensure_loaded()
         if image.mode != self.mode or image.bit_depth != 8:
             raise ValueError(f"this CPU processing plan requires an 8-bit {self.mode} image")
         if self._table is None:
