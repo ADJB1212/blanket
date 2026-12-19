@@ -69,8 +69,9 @@ def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | 
         ```
 
     """
-    sources = (image,) if isinstance(image, Image) else image
-    return [frame for source in sources for frame in _copy_frames(source, range(source.n_frames), func)]
+    if isinstance(image, Image):
+        return _copy_frames(image, range(image.n_frames), func)
+    return [frame for source in image for frame in _copy_frames(source, range(source.n_frames), func)]
 
 
 def _copy_frames(source: Image, positions: range, func: Callable[[Image], Image] | None = None) -> list[Image]:
@@ -116,8 +117,9 @@ def _validate_frames(frames: list[Image], *, matching_mode: bool = True) -> list
 
 
 def _playback_group(group: Image | Sequence[Image]) -> list[Image]:
-    sources = (group,) if isinstance(group, Image) else group
-    return [frame for source in sources for frame in _playback_frames(source, _playback_range(source))]
+    if isinstance(group, Image):
+        return _playback_frames(group, _playback_range(group))
+    return [frame for source in group for frame in _playback_frames(source, _playback_range(source))]
 
 
 def _edited_frames(frames: list[Image]) -> list[Image]:
