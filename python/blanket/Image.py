@@ -3241,7 +3241,7 @@ class Image:
             if not linear_light and source.mode not in ("RGB;F", "RGBA;F") and box[0] == int(box[0]) and box[1] == int(box[1]) and (box[2] - box[0], box[3] - box[1]) == size:
                 _checkpoint(report, 0)
                 if type(source) is Image and box == (0, 0, *source.size):
-                    result = source.copy()
+                    result = source if report is not None and type(self) is Image else source.copy()
                 else:
                     crop_box = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
                     if method != Resampling.NEAREST and source.mode in ("LA", "RGBA") and source.bit_depth == 8 and box != (0, 0, *source.size):
