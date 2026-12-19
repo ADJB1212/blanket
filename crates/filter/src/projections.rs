@@ -379,7 +379,10 @@ fn circle_perimeter_has_unique_symmetric_offsets() {
 }
 
 fn circle_votes(votes: &mut [u32], (width, height): (u32, u32), radius: i32, points: impl Iterator<Item = (i32, i32)>) {
-    let offsets: Vec<_> = perimeter(radius).collect();
+    let offsets: Vec<_> = perimeter(radius).filter(|&(dx, dy)| dx.unsigned_abs() < width && dy.unsigned_abs() < height).collect();
+    if offsets.is_empty() {
+        return;
+    }
     let (blocks, tail) = offsets.as_chunks::<8>();
     let blocks: Vec<_> = blocks.iter().map(|block| (Simd::from_array(block.map(|d| d.0)), Simd::from_array(block.map(|d| d.1)))).collect();
     for (x, y) in points {
