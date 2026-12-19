@@ -500,8 +500,8 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
             if "Raw profile type exif" in retained:
                 retained.pop("Raw profile type exif")
             text = PngInfo()
-            raw_xmp = retained.get("xmp")
-            if isinstance(raw_xmp, bytes) and raw_xmp:
+            raw_xmp = retained.get("XML:com.adobe.xmp")
+            if isinstance(raw_xmp, (str, bytes)) and raw_xmp:
                 text.add_itxt("XML:com.adobe.xmp", raw_xmp)
             for key, value in retained.items():
                 if isinstance(key, str) and isinstance(value, str) and key != "XML:com.adobe.xmp":

@@ -178,6 +178,23 @@ def test_png_text_categories_and_hdr_preservation():
     assert info["Unicode"] == "caf\u00e9" and "Author" not in info and info["xmp"] == XMP
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("policy", [ImageMetadata.MetadataPolicy(), ImageMetadata.MetadataPolicy(text=False), ImageMetadata.MetadataPolicy(location=False), ImageMetadata.MetadataPolicy(xmp=False)])
+def test_save_policy_handles_xmp_in_latin1_png_text(compressed, policy):
+    text = PngImagePlugin.PngInfo()
+    text.add_text("XML:com.adobe.xmp", '<root City="private" title="caf\xe9"/>', zip=compressed)
+    data = encode(pnginfo=text, metadata_policy=policy)
+    info = Image.inspect(BytesIO(data)).info
+    if not policy.xmp:
+        assert "XML:com.adobe.xmp" not in info and "xmp" not in info
+        return
+    expected = {"title": "caf\xe9"}
+    if policy.location:
+        expected["City"] = "private"
+    assert ET.fromstring(info["xmp"]).attrib == expected
+    assert PillowImage.open(BytesIO(data)).info["XML:com.adobe.xmp"] == info["xmp"].decode()
+
+
 def test_legacy_png_exif_is_independent_of_text_and_exposes_thumbnails():
     exif = exif_data(thumbnail=True)
     text = PngImagePlugin.PngInfo()
