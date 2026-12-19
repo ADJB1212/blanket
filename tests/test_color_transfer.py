@@ -18,6 +18,23 @@ def gray(values, mode="L", depth=8):
     return image
 
 
+@pytest.mark.parametrize("depth", [8, 12, 16])
+def test_large_color_partitions_match_repeated_rows(depth):
+    width = 517
+    raw = bytes((i * 51 + i // 7) % 256 for i in range(width * 4))
+    row = Image.frombytes("RGBA", (width, 1), raw).convert("RGBA", bit_depth=depth)
+    rows = 521
+    image = Image.frombytes("RGBA", (width, rows), row.tobytes() * rows, bit_depth=depth)
+    reference = Image.new("RGB", (1, 1), (50, 100, 200))
+    for operation in (
+        lambda im: ImageOps.match_histogram(im, reference),
+        lambda im: ImageOps.color_transfer(im, reference, mode="luminance"),
+        lambda im: ImageOps.auto_levels(im, cutoff=5),
+        lambda im: ImageOps.auto_white_balance(im, method="white-patch", cutoff=10),
+    ):
+        assert operation(image).tobytes() == operation(row).tobytes() * rows
+
+
 def test_histogram_uses_normalized_cdf_and_smallest_reaching_reference():
     source = gray([0, 0, 100, 200])
     reference = gray([10, 20, 30, 40, 50, 60, 70, 80])

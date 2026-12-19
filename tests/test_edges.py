@@ -11,6 +11,20 @@ from blanket import Image, ImageFilter, ImagePath
 
 
 @pytest.mark.parametrize("gradients", [ImageFilter.sobel, ImageFilter.scharr])
+def test_large_gradients_match_overlapping_strips(gradients):
+    width, height = 513, 269
+    data = bytes((i * 73 + i // 17) % 256 for i in range(width * height))
+    image = Image.frombytes("L", (width, height), data)
+    actual = gradients(image)
+    for top in range(0, height, 37):
+        bottom = min(height, top + 37)
+        start = max(0, top - 1)
+        strip = image.crop((0, start, width, min(height, bottom + 1)))
+        for full, part in zip(actual, gradients(strip), strict=True):
+            assert full.crop((0, top, width, bottom)).tobytes() == part.crop((0, top - start, width, bottom - start)).tobytes()
+
+
+@pytest.mark.parametrize("gradients", [ImageFilter.sobel, ImageFilter.scharr])
 def test_gradient_metadata_serializes_edits_once(gradients, monkeypatch):
     source = Image.new("L", (3, 3))
     source.info["items"] = [1, 2]
