@@ -136,7 +136,7 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
                 } else {
                     detector.project::<false>(&source, image.height() as usize, *angle, row);
                 }
-                for (target, &value) in output.as_chunks_mut::<4>().0.iter_mut().zip(&row) {
+                for (target, &value) in output.as_chunks_mut::<4>().0.iter_mut().zip(row.iter()) {
                     *target = (value as f32).to_le_bytes();
                 }
             }
