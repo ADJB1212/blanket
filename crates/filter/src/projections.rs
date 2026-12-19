@@ -61,10 +61,11 @@ impl Detector {
             for x in (0..end).step_by(16) {
                 let (values, mut active) = if BYTE {
                     let bytes = Simd::<u8, 16>::from_slice(&source.bytes()[start + x..]);
-                    if bytes == Simd::splat(0) {
+                    let active = bytes.simd_ne(Simd::splat(0)).to_bitmask();
+                    if active == 0 {
                         continue;
                     }
-                    (bytes.cast::<f64>(), u64::from(u16::MAX))
+                    (bytes.cast::<f64>(), active)
                 } else {
                     let values = source.band_f64(start + x, 0);
                     let active = values.is_finite() & values.simd_ne(Simd::splat(0.));
