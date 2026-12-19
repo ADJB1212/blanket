@@ -358,7 +358,7 @@ def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
         raise TypeError("speed must be a number")
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("speed must be finite and positive")
-    frames = concatenate(image)
+    frames = _edited_frames(_validate_frames(_playback_group(image)))
     for frame in frames:
         duration = frame.info.get("duration", 0)
         if isinstance(duration, bool) or not isinstance(duration, (int, float)):
