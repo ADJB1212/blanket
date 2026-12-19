@@ -84,6 +84,16 @@ def test_sheet_keeps_native_samples_across_row_bands(mode, depth):
             assert sheet.crop(box).tobytes() == image.tobytes()
 
 
+@pytest.mark.parametrize("columns", [1, 2, 4])
+@pytest.mark.parametrize("mode", ["1", "RGB", "I;16B", "F", "RGBA;F"])
+def test_packed_grid_copies_distinct_rows_and_last_band(columns, mode):
+    sources = [Image.frombytes("L", (17, 67), bytes((j + i * 60) % 256 for j in range(17 * 67))) for i in range(4)]
+    images = [(source.convert("RGBA") if mode == "RGBA;F" else source).convert(mode) for source in sources]
+    sheet, boxes = ImageOps.contact_sheet(images, columns)
+    for image, box in zip(images, boxes, strict=True):
+        assert sheet.crop(box).tobytes() == image.tobytes()
+
+
 def test_sheet_validation_and_limits():
     image = Image.new("L", (3, 2))
     closed = image.copy()

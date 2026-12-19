@@ -685,10 +685,7 @@ fn ops_linear_gradient(mode: &str) -> PyResult<Image> {
     }
 }
 
-/// Place the source on a filled canvas. Negative offsets clip the source.
-#[pyfunction]
-pub(crate) fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset: (i64, i64), fill: Vec<i64>) -> PyResult<Image> {
-    let source = image.raw_data()?;
+pub(crate) fn canvas_fill(image: &Image, fill: Vec<i64>) -> PyResult<Vec<u8>> {
     if fill.len() != image.pixel_mode().channels() * if image.pixel_mode().is_float() { 4 } else { 1 } {
         return Err(PyValueError::new_err("invalid fill color"));
     }
@@ -707,6 +704,14 @@ pub(crate) fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset
     } else {
         fill.into_iter().map(u8::try_from).collect::<Result<Vec<_>, _>>().map_err(|_| PyValueError::new_err("invalid fill color"))?
     };
+    Ok(fill)
+}
+
+/// Place the source on a filled canvas. Negative offsets clip the source.
+#[pyfunction]
+pub(crate) fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset: (i64, i64), fill: Vec<i64>) -> PyResult<Image> {
+    let source = image.raw_data()?;
+    let fill = canvas_fill(image, fill)?;
     if offset == (0, 0) && size == image.size() {
         return image.copy(py);
     }

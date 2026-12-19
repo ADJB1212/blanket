@@ -7,7 +7,7 @@ use blanket_core::parallel::chunks_mut_above;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::ops::ops_canvas;
+use crate::ops::{canvas_fill, ops_canvas};
 
 type Size = (u32, u32);
 type Rect = (u32, u32, u32, u32);
@@ -78,11 +78,32 @@ fn shelves(sizes: &[Size], max_width: Option<u32>, padding: u32) -> PyResult<(Si
     Ok(((width, height), boxes))
 }
 
+fn packed_grid(first: &Image, size: Size, sources: &[&[u8]]) -> PyResult<Image> {
+    let stride = first.raw_bytes_per_pixel();
+    let pitch = size.0 as usize * stride;
+    let tile_bytes = first.width() as usize * stride;
+    let height = first.height() as usize;
+    let columns = pitch / tile_bytes;
+    let len = pitch.checked_mul(size.1 as usize).ok_or_else(too_large)?;
+    let mut pixels = blanket_core::raster::alloc_pixels(len)?;
+    chunks_mut_above(&mut pixels, pitch.saturating_mul(32), 4 << 20, |band, rows| {
+        for (i, row) in rows.chunks_exact_mut(pitch).enumerate() {
+            let y = band * 32 + i;
+            let start = y % height * tile_bytes;
+            let tiles = &sources[y / height * columns..][..columns];
+            for (dst, tile) in row.chunks_exact_mut(tile_bytes).zip(tiles) {
+                dst.copy_from_slice(&tile[start..start + tile_bytes]);
+            }
+        }
+    });
+    blanket_core::buffers::output(first, size, pixels)
+}
+
 #[pyfunction]
 pub(crate) fn ops_assemble(
     py: Python<'_>, images: Vec<PyRef<'_, Image>>, fill: Vec<i64>, padding: u32, max_pixels: usize, layout: &str, extent: Option<u32>,
 ) -> PyResult<(Image, Vec<Rect>)> {
-    let first = images.first().ok_or_else(|| PyValueError::new_err("at least one image is required"))?;
+    let first: &Image = images.first().ok_or_else(|| PyValueError::new_err("at least one image is required"))?;
     let mut sizes = Vec::with_capacity(images.len());
     for image in &images {
         if image.width() == 0 || image.height() == 0 {
@@ -102,6 +123,17 @@ pub(crate) fn ops_assemble(
     drop(sizes);
     if size.0 as usize > max_pixels / size.1 as usize {
         return Err(PyValueError::new_err("sheet exceeds the image pixel limit"));
+    }
+    if layout == "grid"
+        && padding == 0
+        && images.len() > 1
+        && images.iter().all(|image| image.size() == first.size())
+        && images.len().is_multiple_of((size.0 / first.width()) as usize)
+    {
+        canvas_fill(first, fill)?;
+        let sources = images.iter().map(|image| image.raw_data()).collect::<PyResult<Vec<_>>>()?;
+        let sheet = py.detach(|| packed_grid(first, size, &sources))?;
+        return Ok((sheet, boxes));
     }
     let mut sheet = ops_canvas(py, first, size, (boxes[0].0.into(), boxes[0].1.into()), fill)?;
     if images.len() == 1 {
