@@ -21,7 +21,7 @@ _MODES = frozenset(("L", "LA", "La", "RGB", "RGBA", "RGBa", "RGBX", "HSV", "CMYK
 def _point(channels: int, input_mode: str, /, lut: Sequence[float] | Callable[[int], float], mode: str | None = None) -> bytes:
     if mode is not None and mode != input_mode:
         raise ValueError("point mode conversion is not supported")
-    if type(lut) in (bytes, bytearray):
+    if type(lut) is bytes or type(lut) is bytearray:
         data = bytes(lut)
         if len(data) != 256 * channels:
             raise ValueError("wrong number of lut entries")
