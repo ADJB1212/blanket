@@ -2587,7 +2587,7 @@ class Image:
         full_image = box == (0, 0, *self.size)
         if linear_light or self.mode == "RGBA;F" or blend_mode != "normal":
             if full_image and not self.readonly:
-                self.load()
+                self._ensure_loaded()
                 native = self._native
                 result = ops_color_composite(native, overlay._native, linear_light and transfer == "srgb", blend_mode)
                 native._replace_pixels(result)
@@ -3315,7 +3315,7 @@ class Image:
         if isinstance(fillcolor, (str, bytes, bytearray)):
             raise TypeError("fillcolor must be a number or sequence of numbers")
         self._ensure_loaded()
-        coordinates.load()
+        coordinates._ensure_loaded()
         channels = len(self.getbands())
         fill = [float(fillcolor)] * channels if isinstance(fillcolor, (int, float)) else [float(value) for value in fillcolor]
         result = Image(ops_remap(self._native, coordinates._native, resample, border, fill, premultiply_alpha, calibration))
