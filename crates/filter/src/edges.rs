@@ -399,7 +399,7 @@ fn filter_canny(py: Python<'_>, image: &Image, low: f64, high: f64, sigma: f64) 
     validate_canny(low, high, sigma)?;
     py.detach(|| {
         let source = luminance(image)?;
-        if image.width() < 3 || image.height() < 3 {
+        if image.width() < 3 || image.height() < 3 || source.iter().all(|&value| value == source[0]) {
             return Image::from_pixels(image.width(), image.height(), PixelMode::L, zeros(source.len())?, None);
         }
         let response = canny(source, image.width() as usize, image.height() as usize, low, high, sigma as f32)?;
