@@ -1,6 +1,6 @@
 //! Fused float32 tensor snapshots in contiguous HWC or CHW order.
 
-use std::simd::num::SimdUint;
+use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 use std::simd::{Simd, ToBytes};
 
 use blanket_core::samples::{SampleReader, export_divisor};
@@ -81,6 +81,13 @@ pub(crate) fn tensor_export<'py>(
                     let index = start + block * 16;
                     let values = if bytes == 1 && !matches!(image.pixel_mode(), PixelMode::One | PixelMode::Lab) {
                         Simd::<u8, 16>::from_slice(&source[index..]).cast::<f32>()
+                    } else if bytes == 4 {
+                        let block = Simd::<u8, 64>::from_slice(&source[index * 4..]);
+                        if image.pixel_mode().is_float() {
+                            Simd::<f32, 16>::from_le_bytes(block)
+                        } else {
+                            Simd::<i32, 16>::from_le_bytes(block).cast()
+                        }
                     } else if bytes == 2 {
                         let block = &source[index * 2..];
                         if image.pixel_mode().is_big_endian() {
