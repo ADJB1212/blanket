@@ -333,6 +333,25 @@ def test_resolution_rewrite_and_removal(format):
     assert result.dpi is None
 
 
+@pytest.mark.parametrize("format", ["WEBP", "JXL"])
+@pytest.mark.parametrize("tags", [frozenset({282, 296}), frozenset({283, 296}), frozenset({305})])
+def test_resolution_rewrite_rejects_policy_that_discards_density(format, tags):
+    original = encode(format)
+    output = BytesIO()
+    policy = ImageMetadata.MetadataPolicy(exif_tags=tags)
+    with pytest.raises(ValueError, match="DPI requires"):
+        ImageMetadata.rewrite(BytesIO(original), output, dpi=(300, 150), policy=policy)
+    assert output.getvalue() == b""
+
+
+@pytest.mark.parametrize("format", ["JPEG", "PNG", "WEBP", "JXL"])
+def test_resolution_rewrite_with_minimal_exif_tags(format):
+    tags = frozenset({282, 283}) if format in ("WEBP", "JXL") else frozenset()
+    policy = ImageMetadata.MetadataPolicy(exif_tags=tags)
+    data = ImageMetadata.rewrite(BytesIO(encode(format)), dpi=(300, 150), policy=policy)
+    assert ImageMetadata.get_resolution(BytesIO(data)).dpi == pytest.approx((300, 150), rel=1e-4)
+
+
 @pytest.mark.parametrize("format", ["JPEG", "PNG", "TIFF", "BMP"])
 def test_external_resolution_and_units(format):
     stream = image_buffer(PillowImage.new("RGB", (17, 9)), format, dpi=(254, 127))

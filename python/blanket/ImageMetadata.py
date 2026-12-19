@@ -345,6 +345,8 @@ def rewrite(
             for tag in (282, 283, 296):
                 values.pop(tag, None)
         else:
+            if format in ("WEBP", "JXL") and policy is not None and (not policy.exif or (policy.exif_tags is not None and not {282, 283} <= policy.exif_tags)):
+                raise ValueError(f"{format} DPI requires retaining EXIF XResolution and YResolution")
             values[282], values[283], values[296] = new_dpi[0], new_dpi[1], 2
         info["exif"] = values.tobytes() if values or values.thumbnail is not None else b""
     if policy is not None:
@@ -357,8 +359,6 @@ def rewrite(
             replace_text = not policy._keep_jpeg_comments
         elif format == "PNG":
             replace_text |= not policy.text or not policy.location or policy.text_keys is not None
-    if new_dpi is not None and format in ("WEBP", "JXL") and policy is not None and not policy.exif:
-        raise ValueError(f"{format} DPI requires retaining EXIF")
     exif_value = _bytes(info.get("exif"), "exif") if exif_changed else None
     xmp_value = _bytes(info.get("xmp", info.get("XML:com.adobe.xmp")), "xmp") if xmp_changed else None
     icc_value = _bytes(info.get("icc_profile"), "icc_profile") if icc_changed else None
