@@ -148,7 +148,7 @@ impl<'a> Raster<'a> {
         bins
     }
 
-    fn apply(&self, pixels: &mut [u8], tables: &[Vec<usize>], luminance: bool) {
+    fn apply(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         match self.channels {
             1 => self.apply_channels::<1>(pixels, tables, luminance),
             2 => self.apply_channels::<2>(pixels, tables, luminance),
@@ -158,7 +158,7 @@ impl<'a> Raster<'a> {
         }
     }
 
-    fn apply_channels<const C: usize>(&self, pixels: &mut [u8], tables: &[Vec<usize>], luminance: bool) {
+    fn apply_channels<const C: usize>(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         let stride = C * self.sample_bytes;
         let end = pixels.len() / (16 * stride) * (16 * stride);
         for offset in (0..end).step_by(16 * stride) {
@@ -166,7 +166,7 @@ impl<'a> Raster<'a> {
             let visible = if C == self.colors { Simd::splat(1).simd_ne(Simd::splat(0)) } else { values[self.colors].simd_ne(Simd::splat(0)) };
             let delta = if luminance {
                 let luma = self.luma_simd(&values);
-                Simd::<usize, 16>::gather_or_default(&tables[0], luma.cast()).cast::<i32>() - luma.cast::<i32>()
+                Simd::<u16, 16>::gather_or_default(&tables[0], luma.cast()).cast::<i32>() - luma.cast::<i32>()
             } else {
                 Simd::splat(0)
             };
@@ -175,7 +175,7 @@ impl<'a> Raster<'a> {
                 let mapped = if luminance {
                     (value.cast::<i32>() + delta).simd_clamp(Simd::splat(0), Simd::splat(self.maximum as i32)).cast::<u32>()
                 } else {
-                    Simd::<usize, 16>::gather_or_default(&tables[channel], value.cast()).cast::<u32>()
+                    Simd::<u16, 16>::gather_or_default(&tables[channel], value.cast()).cast::<u32>()
                 };
                 values[channel] = visible.select(mapped, value);
             }
@@ -184,7 +184,7 @@ impl<'a> Raster<'a> {
         self.apply_tail(&mut pixels[end..], tables, luminance);
     }
 
-    fn apply_tail(&self, pixels: &mut [u8], tables: &[Vec<usize>], luminance: bool) {
+    fn apply_tail(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         for pixel in pixels.chunks_exact_mut(self.channels * self.sample_bytes) {
             if !self.visible(pixel) {
                 continue;
@@ -195,7 +195,7 @@ impl<'a> Raster<'a> {
                 let mapped = if luminance {
                     (value as isize + tables[0][old_luma] as isize - old_luma as isize).clamp(0, self.maximum as isize) as usize
                 } else {
-                    tables[channel][value]
+                    usize::from(tables[channel][value])
                 };
                 let offset = channel * self.sample_bytes;
                 if self.sample_bytes == 1 {
@@ -215,7 +215,7 @@ fn moments(counts: &[u64], total: u64) -> (f64, f64) {
     (mean, variance.sqrt())
 }
 
-fn table(source: &[u64], reference: &[u64], transfer: Transfer) -> PyResult<Vec<usize>> {
+fn table(source: &[u64], reference: &[u64], transfer: Transfer) -> PyResult<Vec<u16>> {
     let source_total = source.iter().sum::<u64>();
     let reference_total = reference.iter().sum::<u64>();
     if source_total == 0 || reference_total == 0 {
@@ -238,7 +238,7 @@ fn table(source: &[u64], reference: &[u64], transfer: Transfer) -> PyResult<Vec<
                         target += 1;
                         target_cumulative += reference[target];
                     }
-                    (target as f64 * scale).round() as usize
+                    (target as f64 * scale).round() as u16
                 })
                 .collect()
         }
@@ -246,9 +246,7 @@ fn table(source: &[u64], reference: &[u64], transfer: Transfer) -> PyResult<Vec<
             let (source_mean, source_std) = moments(source, source_total);
             let (reference_mean, reference_std) = moments(reference, reference_total);
             let gain = if source_std == 0.0 { 0.0 } else { reference_std * scale / source_std };
-            (0..source.len())
-                .map(|value| ((value as f64 - source_mean) * gain + reference_mean * scale).round().clamp(0.0, maximum) as usize)
-                .collect()
+            (0..source.len()).map(|value| ((value as f64 - source_mean) * gain + reference_mean * scale).round().clamp(0.0, maximum) as u16).collect()
         }
     })
 }
@@ -278,15 +276,15 @@ fn endpoint(counts: impl Iterator<Item = u64>, mut skip: u64) -> usize {
         .expect("at least one sample retained")
 }
 
-fn levels_table(counts: &[u64], low: u64, high: u64) -> Vec<usize> {
+fn levels_table(counts: &[u64], low: u64, high: u64) -> Vec<u16> {
     let maximum = counts.len() - 1;
     let black = endpoint(counts.iter().copied(), low);
     let white = maximum - endpoint(counts.iter().rev().copied(), high);
     if black >= white {
-        return (0..=maximum).collect();
+        return (0..=maximum as u16).collect();
     }
     let span = white - black;
-    (0..=maximum).map(|value| ((value.clamp(black, white) - black) * maximum + span / 2) / span).collect()
+    (0..=maximum).map(|value| (((value.clamp(black, white) - black) * maximum + span / 2) / span) as u16).collect()
 }
 
 fn visible_count(counts: &[u64]) -> PyResult<u64> {
@@ -358,7 +356,7 @@ fn ops_auto_white_balance(py: Python<'_>, image: &Image, method: &str, cutoff: f
         if !estimates.contains(&0.0) {
             let target = if gray_world { estimates.iter().sum::<f64>() / 3.0 } else { estimates.into_iter().fold(0.0, f64::max) };
             let tables = estimates.map(|estimate| {
-                (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum)).collect()
+                (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum) as u16).collect()
             });
             source.apply(&mut pixels, &tables, false);
         }
@@ -423,7 +421,7 @@ mod tests {
                 let raster = Raster { bytes: &storage[1..storage.len() - 1], channels: 1, colors: 1, sample_bytes: 2, maximum: 65535, big_endian };
                 let bins = raster.histograms(false);
                 assert_eq!(bins[0].iter().sum::<u64>(), count as u64);
-                let identity: Vec<usize> = (0..=65535).collect();
+                let identity: Vec<u16> = (0..=65535).collect();
                 let mut result = storage.clone();
                 let end = result.len() - 1;
                 raster.apply(&mut result[1..end], &[identity], false);
@@ -460,8 +458,9 @@ mod tests {
                                 }
                             }
                             assert_eq!(raster.histograms(luminance), expected_bins);
-                            let tables: Vec<Vec<usize>> =
-                                (0..expected_bins.len()).map(|c| (0..=*maximum).map(|v| (maximum - v + c * 97) % (maximum + 1)).collect()).collect();
+                            let tables: Vec<Vec<u16>> = (0..expected_bins.len())
+                                .map(|c| (0..=*maximum).map(|v| ((maximum - v + c * 97) % (maximum + 1)) as u16).collect())
+                                .collect();
                             let mut expected = storage.clone();
                             raster.apply_tail(&mut expected[1..end], &tables, luminance);
                             let mut actual = storage.clone();
