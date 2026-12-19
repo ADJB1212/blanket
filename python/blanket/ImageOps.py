@@ -1314,7 +1314,7 @@ def deform(image: Image.Image, deformer: SupportsGetMesh, resample: int = Image.
         raise ZeroDivisionError("division by zero")
     if resample not in (0, 2, 3):
         raise ValueError(f"mesh transforms support NEAREST, BILINEAR and BICUBIC, got {resample!r}")
-    image.load()
+    image._ensure_loaded()
     return _result(image, ops_mesh(image._native, mesh, resample))
 
 
@@ -1378,7 +1378,7 @@ def expand(image: Image.Image, border: Border = 0, fill: str | float | tuple[flo
     size = (image.width + left + right, image.height + top + bottom)
     if min(size) < 0:
         raise ValueError(f"Width and height must be >= 0, got {size}")
-    image.load()
+    image._ensure_loaded()
     if image.mode == "P" and isinstance(fill, (str, tuple)):
         image = image.copy()
     color = _canvas_color(image, fill)
@@ -1688,7 +1688,7 @@ def exif_transpose(image: Image.Image, *, in_place: bool = False) -> Image.Image
 
     """
     _require_image(image)
-    image.load()
+    image._ensure_loaded()
     orientation, info = transpose_metadata(image._metadata_info())
     if orientation in range(2, 9):
         native = ops_transpose(image._native, orientation)
