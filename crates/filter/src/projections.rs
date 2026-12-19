@@ -301,15 +301,14 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
         let mut peaks = Vec::new();
         collect_peaks(&votes, 0, min_votes, &mut peaks);
         let mut peaks = BinaryHeap::from(peaks);
-        let mut selected = Vec::<usize>::new();
-        let mut result = Vec::new();
+        let mut result = Vec::<Line>::new();
         while let Some((vote, Reverse(i))) = peaks.pop() {
             let i = i as usize;
             let (angle, bin) = (i / bins, i % bins);
-            if selected.iter().any(|&peak| {
-                let (other_angle, other_bin) = (peak / bins, peak % bins);
-                let delta = (angles[angle] - angles[other_angle]).abs();
-                (delta <= 2. && bin.abs_diff(other_bin) <= 2) || (delta >= 178. && bin.abs_diff(bins - 1 - other_bin) <= 2)
+            let rho = bin as f64 - detector.radius as f64;
+            if result.iter().any(|&(other_rho, other_angle, _, _)| {
+                let delta = (angles[angle] - other_angle).abs();
+                (delta <= 2. && (rho - other_rho).abs() <= 2.) || (delta >= 178. && (rho + other_rho).abs() <= 2.)
             }) {
                 continue;
             }
@@ -323,7 +322,6 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
             } else {
                 (width, height, direction.1, direction.0, detector.cx, detector.cy)
             };
-            let rho = bin as f64 - detector.radius as f64;
             check_work(major, max_results.saturating_mul(4), cells)?;
             let mut support = 0usize;
             for m in 0..major {
@@ -336,7 +334,6 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
                     }
                 }
             }
-            selected.push(i);
             result.push((rho, angles[angle], vote, f64::from(vote) / support as f64));
             if result.len() == max_results {
                 break;
