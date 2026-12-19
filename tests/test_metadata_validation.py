@@ -40,6 +40,19 @@ def test_png_metadata_has_a_cumulative_budget(monkeypatch, kind: bytes, repeated
     assert all(b"C" not in value if isinstance(value, bytes) else "C" not in value for value in info.values())
 
 
+@pytest.mark.parametrize(("mode", "key"), [("L", 0), ("RGB", (0, 0, 0))])
+def test_png_full_text_budget_preserves_rendering_chunks(monkeypatch, mode, key):
+    text = b"Title\0example"
+    monkeypatch.setattr("blanket._exif._MAX_PNG_METADATA_BYTES", len(text))
+    data = Image.new(mode, (1, 1)).encode("PNG", transparency=key, cicp=(9, 16, 0, 1))
+    data = data[:33] + png_chunk(b"tEXt", text) + png_chunk(b"tEXt", b"more\0text") + data[33:]
+    info = Image.inspect(BytesIO(data)).info
+    assert info["Title"] == "example" and "more" not in info
+    assert info["transparency"] == key
+    assert info["cicp"] == (9, 16, 0, 1)
+    assert Image.decode(data).convert("RGBA").getpixel((0, 0)) == (0, 0, 0, 0)
+
+
 @pytest.mark.parametrize("kind", [b"zTXt", b"iTXt", b"iCCP"])
 def test_png_metadata_retains_per_chunk_expansion_limit(kind: bytes) -> None:
     raw = zlib.compress(b"x" * (1024 * 1024 + 1))

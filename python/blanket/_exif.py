@@ -214,10 +214,8 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
                 value = decode_chunk(kind, data[start : start + length])
                 if value is not None:
                     info[HDR_KEYS[kind]] = value
-            else:
+            elif remaining:
                 remaining -= _png_metadata(info, kind, data, remaining, start, start + length)
-            if remaining == 0:
-                break
             pos += length + 12
     elif format == "JXL" and data.startswith(b"\0\0\0\x0cJXL "):
         pos = 0
