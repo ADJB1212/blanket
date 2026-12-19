@@ -3245,7 +3245,7 @@ class Image:
                 else:
                     crop_box = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
                     if method != Resampling.NEAREST and source.mode in ("LA", "RGBA") and source.bit_depth == 8 and box != (0, 0, *source.size):
-                        result = source.convert("La" if source.mode == "LA" else "RGBa").crop(crop_box).convert(source.mode)
+                        result = source.crop(crop_box).convert("La" if source.mode == "LA" else "RGBa").convert(source.mode)
                     else:
                         result = source.crop(crop_box)
                 _checkpoint(report, 1)
