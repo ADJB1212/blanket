@@ -1630,15 +1630,16 @@ class Image:
         if raw is None and "Raw profile type exif" in info:
             raw = exif_source(info)
         if self._exif is None or raw != self._exif_source:
-            self._exif = Exif()
+            exif = Exif()
             if isinstance(raw, bytes):
-                self._exif.load(raw)
-            if 274 not in self._exif:
+                exif.load(raw)
+            if 274 not in exif:
                 xmp = info.get("xmp", info.get("XML:com.adobe.xmp", ""))
                 if isinstance(xmp, bytes):
                     xmp = xmp.decode("utf-8", "replace")
                 if isinstance(xmp, str) and (match := ORIENTATION_RE.search(xmp)):
-                    self._exif[274] = int(match[1] or match[2])
+                    exif[274] = int(match[1] or match[2])
+            self._exif = exif
             self._exif_source = raw
         return self._exif
 

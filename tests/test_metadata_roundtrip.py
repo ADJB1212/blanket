@@ -453,6 +453,23 @@ def test_exif_cache_tracks_metadata_replacement(profile: bool) -> None:
     assert_raises(ValueError, image.getexif, match="closed")
 
 
+@pytest.mark.parametrize("with_source", [False, True])
+def test_failed_exif_replacement_preserves_cached_edits(with_source):
+    image = Image.new("RGB", (2, 1))
+    if with_source:
+        image.info["exif"] = exif_tags().tobytes()
+    original = image.info.copy()
+    edited = image.getexif()
+    edited[305] = "edited"
+    image.info["exif"] = b"invalid"
+    with pytest.raises(ValueError, match="EXIF header"):
+        image.getexif()
+    image.info.clear()
+    image.info.update(original)
+    assert image.getexif() is edited
+    assert Image.decode(image.encode("PNG")).getexif()[305] == "edited"
+
+
 def test_jpeg_multisegment_icc_and_size_limits() -> None:
     image = Image.new("RGB", (2, 2))
     profile = bytes(range(256)) * 700
