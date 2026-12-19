@@ -129,13 +129,12 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
         check_work(source.sample_count(), angles.len(), cells)?;
         let mut output = blanket_core::raster::alloc_pixels(cells * 4)?;
         let group = CHUNK_PIXELS.div_ceil(source.sample_count());
-        let project = |(i, dst): (usize, &mut [u8])| {
-            let mut row = vec![0.; bins];
+        let project = |row: &mut Vec<f64>, (i, dst): (usize, &mut [u8])| {
             for (angle, output) in angles[i * group..].iter().zip(dst.chunks_exact_mut(bins * 4)) {
                 if image.pixel_mode() == PixelMode::L && image.bit_depth() == 8 {
-                    detector.project::<true>(&source, image.height() as usize, *angle, &mut row);
+                    detector.project::<true>(&source, image.height() as usize, *angle, row);
                 } else {
-                    detector.project::<false>(&source, image.height() as usize, *angle, &mut row);
+                    detector.project::<false>(&source, image.height() as usize, *angle, row);
                 }
                 for (target, &value) in output.as_chunks_mut::<4>().0.iter_mut().zip(&row) {
                     *target = (value as f32).to_le_bytes();
@@ -144,9 +143,9 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
         };
         let work = source.sample_count() * angles.len();
         if should_parallel(work, group * source.sample_count(), MIN_PARALLEL_BYTES) {
-            output.par_chunks_mut(group * bins * 4).enumerate().for_each(project);
+            output.par_chunks_mut(group * bins * 4).enumerate().for_each_init(|| vec![0.; bins], project);
         } else {
-            project((0, &mut output));
+            project(&mut vec![0.; bins], (0, &mut output));
         }
         Image::from_float_bytes(bins as u32, angles.len() as u32, output)
     })
