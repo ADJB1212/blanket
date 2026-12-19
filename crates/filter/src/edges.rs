@@ -257,7 +257,8 @@ fn hysteresis(output: &mut [u8], width: usize, height: usize) -> PyResult<()> {
             for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
                 for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
                     let neighbor = ny * width + nx;
-                    if matches!(output[neighbor], 1 | 2) {
+                    // Strong neighbors are already seeds in the outer scan.
+                    if output[neighbor] == 1 {
                         output[neighbor] = 255;
                         stack.try_reserve(1).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate edge stack"))?;
                         stack.push(neighbor);
