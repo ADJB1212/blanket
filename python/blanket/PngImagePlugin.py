@@ -409,7 +409,7 @@ class PngInfo:
             zip: Compress the value when true.
 
         Raises:
-            ValueError: ``key`` is empty, longer than 79 bytes, or contains a null.
+            ValueError: ``key`` is empty or longer than 79 bytes, or a keyword or language tag contains a null.
 
         Examples:
             ```python
@@ -422,6 +422,8 @@ class PngInfo:
             ```
 
         """
+        if "\0" in lang or "\0" in tkey:
+            raise ValueError("PNG language tag and translated keyword cannot contain null characters")
         raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
         fields = self._keyword(key) + b"\0" + bytes((int(zip), 0)) + lang.encode("ascii") + b"\0" + tkey.encode("utf-8") + b"\0"
         self.add(b"iTXt", fields + (zlib.compress(raw) if zip else raw))

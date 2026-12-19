@@ -7,7 +7,7 @@ from io import BytesIO
 import pytest
 from helpers import assert_raises, image_buffer, png_chunk
 
-from blanket import Image, ImageOps
+from blanket import Image, ImageOps, PngImagePlugin
 from blanket._exif import _orientation, _png_metadata, read_metadata, read_tiff_metadata, transpose_metadata
 from blanket._resolution import parse_resolution
 
@@ -95,6 +95,15 @@ def test_invalid_png_text_fields(kind: bytes, payload: bytes) -> None:
     info = {}
     _png_metadata(info, kind, payload)
     assert info == {}
+
+
+@pytest.mark.parametrize(("lang", "tkey"), [("en\0US", "Title"), ("en", "Tit\0le")])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_png_international_text_rejects_embedded_field_separators(lang, tkey, compressed):
+    metadata = PngImagePlugin.PngInfo()
+    with pytest.raises(ValueError, match="null"):
+        metadata.add_itxt("Title", "caption", lang=lang, tkey=tkey, zip=compressed)
+    assert metadata.chunks == []
 
 
 def test_raw_exif_profile_and_xmp_orientation() -> None:
