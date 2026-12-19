@@ -7,7 +7,7 @@ from operator import index
 from typing import TYPE_CHECKING
 
 from . import Image
-from ._blanket import _letterbox_tensor, _tile_export, _tile_stitch, tensor_export
+from ._blanket import _letterbox_tensor, _normalize_image, _tile_export, _tile_stitch
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -87,11 +87,10 @@ class Normalize:
 
     def __call__(self, image: Image.Image) -> Image.Image:
         """Return an independent normalized float image."""
-        mode = self._mode(image.mode)
+        self._mode(image.mode)
         image._ensure_loaded()
-        data = tensor_export(image._native, "HWC", True, self.mean, self.std)
-        result = Image.frombytes(mode, image.size, data)
-        result.info.update(image._metadata_info())
+        result = Image.Image(_normalize_image(image._native, self.mean, self.std))
+        result._info = image._metadata_info()
         return result
 
 

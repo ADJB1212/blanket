@@ -21,6 +21,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(io::_mapped_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(io::tobytes, module)?)?;
     module.add_function(wrap_pyfunction!(tensor::tensor_export, module)?)?;
+    module.add_function(wrap_pyfunction!(tensor::_normalize_image, module)?)?;
     module.add_function(wrap_pyfunction!(tiles::_tile_export, module)?)?;
     module.add_function(wrap_pyfunction!(tiles::_tile_stitch, module)?)?;
     module.add_function(wrap_pyfunction!(views::image_buffer_view, module)?)?;

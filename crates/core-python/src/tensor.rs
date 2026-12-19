@@ -23,18 +23,11 @@ pub(crate) fn tensor_export<'py>(
         "HW" if channels == 1 => false,
         _ => return Err(PyValueError::new_err("layout must be HWC, CHW, or HW for a single-band image")),
     };
-    let mean = parameters(mean, channels, 0.0, "mean")?;
-    let std = parameters(std, channels, 1.0, "std")?;
-    if std.iter().any(|&value| value <= 0.0) {
-        return Err(PyValueError::new_err("std values must be positive"));
-    }
-    let samples = SampleReader::new(image)?;
-    let divisor = if normalize { export_divisor(image) } else { 1.0 };
+    let input = TensorInput::new(image, normalize, mean, std)?;
     let element_size = if dtype == "float32" { 4 } else { 2 };
-    let len = samples.sample_count().checked_mul(element_size).ok_or_else(|| PyValueError::new_err("tensor dimensions are too large"))?;
+    let len = input.samples.sample_count().checked_mul(element_size).ok_or_else(|| PyValueError::new_err("tensor dimensions are too large"))?;
     PyByteArray::new_with(py, len, |output| {
         py.detach(|| {
-            let input = TensorInput { samples, mode: image.pixel_mode(), divisor, mean, std };
             if element_size == 4 {
                 input.write::<4>(output, planar);
             } else {
@@ -53,7 +46,40 @@ struct TensorInput<'a> {
     std: [f32; 4],
 }
 
-impl TensorInput<'_> {
+#[pyfunction]
+pub(crate) fn _normalize_image(py: Python<'_>, image: &Image, mean: Option<Vec<f32>>, std: Option<Vec<f32>>) -> PyResult<Image> {
+    let mode = match image.pixel_mode() {
+        PixelMode::L | PixelMode::F => PixelMode::F,
+        PixelMode::Rgb | PixelMode::RgbF => PixelMode::RgbF,
+        PixelMode::Rgba | PixelMode::RgbaF => PixelMode::RgbaF,
+        _ => return Err(PyValueError::new_err("unsupported normalization mode")),
+    };
+    py.detach(|| {
+        let input = TensorInput::new(image, true, mean, std)?;
+        let mut pixels = blanket_core::buffers::buffer(image.size(), 4 * mode.channels())?;
+        input.write::<4>(&mut pixels, false);
+        if cfg!(target_endian = "big") {
+            for word in pixels.as_chunks_mut::<4>().0 {
+                word.reverse();
+            }
+        }
+        Image::from_color_float_bytes(image.width(), image.height(), mode, pixels)
+    })
+}
+
+impl<'a> TensorInput<'a> {
+    fn new(image: &'a Image, normalize: bool, mean: Option<Vec<f32>>, std: Option<Vec<f32>>) -> PyResult<Self> {
+        let mode = image.pixel_mode();
+        let mean = parameters(mean, mode.channels(), 0.0, "mean")?;
+        let std = parameters(std, mode.channels(), 1.0, "std")?;
+        if std.iter().any(|&v| v <= 0.0) {
+            return Err(PyValueError::new_err("std values must be positive"));
+        }
+        let samples = SampleReader::new(image)?;
+        let divisor = if normalize { export_divisor(image) } else { 1.0 };
+        Ok(Self { samples, mode, divisor, mean, std })
+    }
+
     fn write<const N: usize>(&self, output: &mut [u8], planar: bool) {
         let Self { ref samples, mode, divisor, mean, std } = *self;
         let channels = mode.channels();
