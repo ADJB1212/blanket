@@ -352,7 +352,11 @@ def rewrite(
     exif_changed = not isinstance(exif, _Unchanged) or not isinstance(dpi, _Unchanged) or (policy is not None and (not policy.exif or not policy.location or not policy.previews or policy.exif_tags is not None))
     xmp_changed = not isinstance(xmp, _Unchanged) or (policy is not None and (not policy.xmp or not policy.location or policy.xmp_fields is not None))
     icc_changed = not isinstance(icc_profile, _Unchanged) or (policy is not None and not policy.icc_profile)
-    replace_text |= policy is not None and (not policy.text or not policy.location or policy.text_keys is not None)
+    if policy is not None:
+        if format == "JPEG":
+            replace_text = not policy._keep_jpeg_comments
+        elif format == "PNG":
+            replace_text |= not policy.text or not policy.location or policy.text_keys is not None
     if new_dpi is not None and format in ("WEBP", "JXL") and policy is not None and not policy.exif:
         raise ValueError(f"{format} DPI requires retaining EXIF")
     exif_value = _bytes(info.get("exif"), "exif") if exif_changed else None

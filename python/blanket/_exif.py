@@ -444,7 +444,7 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         if comment:
             if len(comment) > 65533:
                 raise ValueError("Comment is too long")
-            if policy is None or "comment" in policy.apply({"comment": comment}):
+            if policy is None or policy._keep_jpeg_comments:
                 chunks.append((b"COM", bytes(comment), False))
         dpi = options.pop("dpi", None)
         if dpi is not None:

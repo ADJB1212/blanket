@@ -436,6 +436,23 @@ def test_rewrite_preserves_unedited_container_bytes(format):
     assert ImageMetadata.rewrite(BytesIO(data)) == data
 
 
+@pytest.mark.parametrize(("policy", "expected"), [(ImageMetadata.MetadataPolicy(location=False), b"caption"), (ImageMetadata.MetadataPolicy(text=False), None), (ImageMetadata.MetadataPolicy(text_keys=frozenset({"comment"})), None)])
+def test_jpeg_comment_policy_matches_on_save_and_rewrite(policy, expected):
+    original = encode("JPEG", comment=b"caption")
+    rewritten = ImageMetadata.rewrite(BytesIO(original), policy=policy)
+    saved = encode("JPEG", comment=b"caption", metadata_policy=policy)
+    for data in (rewritten, saved):
+        assert Image.inspect(BytesIO(data)).info.get("comment") == expected
+    assert policy.apply({"comment": b"caption"}).get("comment") == expected
+
+
+def test_png_comment_keyword_is_selected_by_text_allowlist():
+    text = PngImagePlugin.PngInfo()
+    text.add_text("comment", "caption")
+    policy = ImageMetadata.MetadataPolicy(text_keys=frozenset({"comment"}))
+    assert Image.inspect(BytesIO(encode(pnginfo=text, metadata_policy=policy))).info["comment"] == "caption"
+
+
 def test_progressive_jpeg_and_indexed_png_interoperate():
     for mode, format, options in [("RGB", "JPEG", {"progressive": True}), ("P", "PNG", {"bits": 4, "transparency": 0})]:
         image = PillowImage.new(mode, (17, 9))

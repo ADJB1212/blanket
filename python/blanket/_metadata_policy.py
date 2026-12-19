@@ -103,6 +103,11 @@ class MetadataPolicy:
                 raise ValueError("EXIF tags must be between 0 and 65535")
             object.__setattr__(self, name, fields)
 
+    @property
+    def _keep_jpeg_comments(self) -> bool:
+        """JPEG comments have no keyword to match a PNG text allowlist."""
+        return self.text and self.text_keys is None
+
     def apply(self, info: Mapping[object, object]) -> dict[object, object]:
         """
         Return filtered metadata without changing the source mapping.
@@ -142,6 +147,9 @@ class MetadataPolicy:
         for key, value in list(result.items()):
             if key in (*_XMP_ALIASES, *_EXIF_ALIASES, "icc_profile"):
                 continue
-            if isinstance(key, str) and (isinstance(value, str) or key == "comment") and (not self.text or (self.text_keys is not None and key not in self.text_keys) or (not self.location and _location(key))):
+            if key == "comment" and not isinstance(value, str):
+                if not self._keep_jpeg_comments:
+                    del result[key]
+            elif isinstance(key, str) and isinstance(value, str) and (not self.text or (self.text_keys is not None and key not in self.text_keys) or (not self.location and _location(key))):
                 del result[key]
         return result
