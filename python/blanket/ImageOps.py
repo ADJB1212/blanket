@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 
 from . import Image, ImageChops
 from ._blanket import (
+    _max_image_pixels,
     ops_adaptive_threshold,
     ops_adjust_oklch,
     ops_apply_tone_table,
+    ops_assemble,
     ops_auto_levels,
     ops_auto_white_balance,
     ops_autocontrast,
@@ -81,6 +83,7 @@ __all__ = [
     "colorize",
     "colorize_scientific",
     "connected_components",
+    "contact_sheet",
     "contain",
     "cover",
     "crop",
@@ -111,6 +114,7 @@ __all__ = [
     "smart_crop",
     "solarize",
     "split_tone",
+    "sprite_atlas",
     "stitch",
     "trim_alpha",
     "trim_border",
@@ -119,11 +123,108 @@ __all__ = [
 
 Color = str | int | tuple[int, ...]
 Border = int | tuple[int, ...]
+type _Box = tuple[int, int, int, int]
+type _Background = str | float | tuple[float, ...] | None
 
 
 def _require_image(image: object, name: str = "image") -> None:
     if not isinstance(image, Image.Image):
         raise TypeError(f"{name} must be a Blanket Image")
+
+
+def _assemble(images: Iterable[Image.Image], layout: str, extent: int | None, padding: int, background: _Background) -> tuple[Image.Image, list[_Box]]:
+    padding = Image._bounded_int("padding", padding, 0, 0xFFFFFFFF)
+    sources = []
+    for image in images:
+        _require_image(image)
+        image._check_open()
+        if sources and image.bit_depth != sources[0].bit_depth:
+            raise ValueError("images must have matching sample depths")
+        # ImageSequence.Iterator advances the same image on every iteration.
+        sources.append(image.copy() if image.is_animated else image)
+    if not sources:
+        raise ValueError("at least one image is required")
+    first = sources[0]
+    modes = {source.mode for source in sources}
+    expand_alpha = any(source.mode in ("P", "PA") or "transparency" in source.info for source in sources)
+    if len(modes) > 1 or expand_alpha:
+        if first.bit_depth > 16 or any(mode.startswith("I") for mode in modes):
+            raise ValueError("integer and float images must have matching modes")
+        for i, source in enumerate(sources):
+            if source.mode == "La":
+                source = source.convert("LA")
+            if source.mode != "RGBA":
+                sources[i] = source.convert("RGBA", bit_depth=first.bit_depth)
+    fill = _canvas_color(sources[0], background)
+    sheet, boxes = ops_assemble([source._native for source in sources], fill, padding, _max_image_pixels(), layout, extent)
+    return Image.Image(sheet), boxes
+
+
+def contact_sheet(images: Iterable[Image.Image], columns: int | None = None, *, padding: int = 0, background: _Background = None) -> tuple[Image.Image, list[_Box]]:
+    """
+    Arrange current frames in a row-major grid without resizing.
+
+    Align each image to the top left of a cell as wide and tall as the
+    largest input dimensions. Preserve a common mode and depth, expanding
+    palettes, color keys and mixed color modes to RGBA.
+
+    Args:
+        images: Nonempty images of equal sample depth. Integer and float modes must match.
+        columns: Maximum images per row. Defaults to the square root of the count rounded up.
+        padding: Nonnegative gap between cells in pixels.
+        background: Fill for gaps and unused space. Defaults to zero in all channels.
+
+    Returns:
+        A new sheet and exclusive ``(left, top, right, bottom)`` crop boxes
+        in source order, excluding padding and unused cell space.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        images = [Image.new("RGB", (4, 3), color) for color in ("red", "blue")]
+        sheet, boxes = ImageOps.contact_sheet(images, columns=2, padding=1)
+        assert sheet.crop(boxes[1]).tobytes() == images[1].tobytes()
+        ```
+
+    """
+    if columns is not None:
+        columns = Image._bounded_int("columns", columns, 1, 0xFFFFFFFF)
+    return _assemble(images, "grid", columns, padding, background)
+
+
+def sprite_atlas(images: Iterable[Image.Image], max_width: int | None = None, *, padding: int = 0, background: _Background = None) -> tuple[Image.Image, list[_Box]]:
+    """
+    Pack sprites into horizontal shelves without rotating or resizing.
+
+    Place taller sprites first, retaining input order for ties. Start a new
+    shelf when the next sprite would exceed the width limit. Trim unused
+    space at the right and bottom edges of the atlas.
+
+    Args:
+        images: Current frames with the same mode and depth rules as ``contact_sheet``.
+        max_width: Width limit in pixels, at least the widest sprite.
+            Defaults to an estimate based on the total padded area.
+        padding: Nonnegative gap between sprites and shelves in pixels.
+        background: Fill for unused space. Defaults to zero in all channels.
+
+    Returns:
+        The atlas and exclusive ``(left, top, right, bottom)`` crop boxes
+        in original source order.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageOps
+
+        sprites = [Image.new("RGBA", size, "red") for size in ((3, 2), (4, 5))]
+        atlas, boxes = ImageOps.sprite_atlas(sprites, max_width=8, padding=1)
+        assert boxes == [(5, 0, 8, 2), (0, 0, 4, 5)]
+        ```
+
+    """
+    if max_width is not None:
+        max_width = Image._bounded_int("max_width", max_width, 1, 0xFFFFFFFF)
+    return _assemble(images, "shelf", max_width, padding, background)
 
 
 def erode(image: Image.Image, size: int = 3) -> Image.Image:

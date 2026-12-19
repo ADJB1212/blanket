@@ -1,14 +1,75 @@
-//! APNG frame selection and delta planning.
+//! Playback edits and APNG delta planning.
 
 use blanket_core::{Image, PixelMode};
 use blanket_image_ops::convert::{convert, convert_palette_alpha, convert_transparent_alpha};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt};
 
 type Bounds = (usize, usize, usize, usize);
 type PlannedFrame = (usize, Option<Bounds>, f64, u8, u8);
 type FramePlan = ((u32, u32), Vec<PlannedFrame>);
+
+fn frame_index(frame: i64, len: usize) -> PyResult<usize> {
+    let index = if frame < 0 { len as i64 + frame } else { frame };
+    if index < 0 || index as usize >= len {
+        return Err(PyIndexError::new_err("playback frame index out of range"));
+    }
+    Ok(index as usize)
+}
+
+fn validate_animation(images: &[PyRef<'_, Image>], matching_mode: bool) -> PyResult<()> {
+    let Some(first) = images.first() else {
+        return Err(PyValueError::new_err("the animation must contain at least one frame"));
+    };
+    if first.width() == 0 || first.height() == 0 || images.iter().any(|image| image.size() != first.size() || image.bit_depth() != first.bit_depth())
+    {
+        return Err(PyValueError::new_err("animation frames must have matching nonempty sizes and sample depths"));
+    }
+    if matching_mode && images.iter().any(|image| image.mode() != first.mode()) {
+        return Err(PyValueError::new_err("animation frames must have matching modes"));
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub(crate) fn _validate_animation(images: Vec<PyRef<'_, Image>>, matching_mode: bool) -> PyResult<()> {
+    validate_animation(&images, matching_mode)
+}
+
+/// Map output frames to their playback indices and optional duration overrides.
+#[pyfunction]
+#[pyo3(signature = (images, *, hold=None, duplicate=None, reverse=false))]
+pub(crate) fn _edit_frame_plan(
+    images: Vec<PyRef<'_, Image>>, hold: Option<(i64, f64)>, duplicate: Option<(i64, u32)>, reverse: bool,
+) -> PyResult<Vec<(usize, Option<f64>)>> {
+    validate_animation(&images, true)?;
+    let len = images.len();
+    let mut plan: Vec<_> = (0..len).map(|i| (i, None)).collect();
+    match (hold, duplicate, reverse) {
+        (Some((frame, duration)), None, false) => {
+            if !duration.is_finite() || duration < 0.0 {
+                return Err(PyValueError::new_err("duration must be finite and nonnegative"));
+            }
+            plan[frame_index(frame, len)?].1 = Some(duration);
+        }
+        (None, Some((frame, count)), false) => {
+            let index = frame_index(frame, len)?;
+            if count == 0 {
+                return Err(PyValueError::new_err("count must be positive"));
+            }
+            let total = len.saturating_add(count as usize);
+            let (width, height) = images[0].size();
+            if total > blanket_codec_common::max_image_pixels() / width as usize / height as usize {
+                return Err(PyValueError::new_err("duplicate exceeds the sequence pixel limit"));
+            }
+            plan.splice(index + 1..index + 1, std::iter::repeat_n((index, None), count as usize));
+        }
+        (None, None, true) => plan.reverse(),
+        _ => return Err(PyValueError::new_err("expected one playback edit")),
+    }
+    Ok(plan)
+}
 
 fn rgba(py: Python<'_>, image: &Image, transparency: Option<&Bound<'_, PyAny>>) -> PyResult<Image> {
     if image.palette().is_some() {

@@ -59,6 +59,9 @@ operation, and GPU results can differ from Pillow’s.
 
 - **Image operations.** Resize, crop, draw, filter, enhance, composite,
   quantize, and compute image statistics.
+- **Contact sheets and sprite atlases.** `ImageOps.contact_sheet()` arranges
+  images in a grid. `ImageOps.sprite_atlas()` packs them into shelves. Both
+  return the image and crop boxes in input order.
 - **Precision.** Selected operations preserve 10/12/16-bit samples and float
   color, with linear-light resizing and compositing where supported.
 - **Content-aware resizing.** Need a narrower photo without cropping out
@@ -101,7 +104,8 @@ operation, and GPU results can differ from Pillow’s.
 ### Files, color, and video
 
 - **Frames and pages.** Read GIF, WebP, APNG, and TIFF eagerly or on demand.
-  Write animations and multi-page PDFs.
+  Hold, duplicate, reverse, and retime frames or preview playback with
+  `ImageSequence.contact_sheet()`. Write animations and multi-page PDFs.
 - **TIFF layout.** Use `big_tiff=True` for 64-bit offsets and `tile_size` for
   tiled output. LZW and Deflate support horizontal prediction for integers
   and floating-point prediction for floats.

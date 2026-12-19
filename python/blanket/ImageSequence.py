@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+from ._blanket import _edit_frame_plan, _validate_animation
 from .Image import Image, _bounded_int
 
 
@@ -94,6 +95,9 @@ def _copy_frames(source: Image, positions: range, func: Callable[[Image], Image]
 
 def _playback_range(source: Image) -> range:
     """Return the frame indices that participate in playback."""
+    if not isinstance(source, Image):
+        raise TypeError("animation sources must be Blanket images")
+    source._check_open()
     return range(int(bool(source.info.get("default_image")) and source.is_animated), source.n_frames)
 
 
@@ -107,25 +111,24 @@ def _playback_frames(source: Image, positions: range) -> list[Image]:
 
 def _validate_frames(frames: list[Image], *, matching_mode: bool = True) -> list[Image]:
     """Require a nonempty sequence with compatible raster layouts."""
-    if not frames:
-        raise ValueError("the animation must contain at least one frame")
-    first = frames[0]
-    if 0 in first.size or any(frame.size != first.size or frame.bit_depth != first.bit_depth for frame in frames[1:]):
-        raise ValueError("animation frames must have matching nonempty sizes and sample depths")
-    if matching_mode and any(frame.mode != first.mode for frame in frames[1:]):
-        raise ValueError("animation frames must have matching modes")
+    _validate_animation([frame._native for frame in frames], matching_mode)
     return frames
+
+
+def _playback_group(group: Image | Sequence[Image]) -> list[Image]:
+    sources = (group,) if isinstance(group, Image) else group
+    return [frame for source in sources for frame in _playback_frames(source, _playback_range(source))]
 
 
 def _edited_frames(frames: list[Image]) -> list[Image]:
     """Clear playback controls already applied to the copied rasters."""
-    for frame in _validate_frames(frames):
+    for frame in frames:
         for key in ("default_image", "disposal", "blend"):
             frame.info.pop(key, None)
     return frames
 
 
-def trim(image: Image, start: int | None = None, stop: int | None = None) -> list[Image]:
+def trim(image: Image | Sequence[Image], start: int | None = None, stop: int | None = None) -> list[Image]:
     """
     Copy a slice of the playback frames.
 
@@ -133,7 +136,7 @@ def trim(image: Image, start: int | None = None, stop: int | None = None) -> lis
     Negative indices count from the end. The source position is preserved.
 
     Args:
-        image: Source image or animation.
+        image: Source image, animation, or sequence of images.
         start: First playback frame to include. Defaults to the beginning.
         stop: First playback frame to exclude. Defaults to the end.
 
@@ -152,7 +155,8 @@ def trim(image: Image, start: int | None = None, stop: int | None = None) -> lis
         ```
 
     """
-    return _edited_frames(_playback_frames(image, _playback_range(image)[slice(start, stop)]))
+    frames = _playback_frames(image, _playback_range(image)[start:stop]) if isinstance(image, Image) else _playback_group(image)[start:stop]
+    return _edited_frames(_validate_frames(frames))
 
 
 def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
@@ -182,8 +186,139 @@ def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
         ```
 
     """
-    frames = [frame for group in sources for source in ((group,) if isinstance(group, Image) else group) for frame in _playback_frames(source, _playback_range(source))]
-    return _edited_frames(frames)
+    frames = [frame for group in sources for frame in _playback_group(group)]
+    return _edited_frames(_validate_frames(frames))
+
+
+def _edit(image: Image | Sequence[Image], *, hold: tuple[int, float] | None = None, duplicate: tuple[int, int] | None = None, reverse: bool = False) -> list[Image]:
+    frames = _playback_group(image)
+    plan = _edit_frame_plan([frame._native for frame in frames], hold=hold, duplicate=duplicate, reverse=reverse)
+    result = []
+    previous = None
+    for index, duration in plan:
+        frame = frames[index]
+        if index == previous:
+            frame = frame.copy()
+        if duration is not None:
+            frame.info["duration"] = duration
+        result.append(frame)
+        previous = index
+    return _edited_frames(result)
+
+
+def hold(image: Image | Sequence[Image], frame: int, duration: float) -> list[Image]:
+    """
+    Set the playback duration of one frame without inserting copies.
+
+    Args:
+        image: Animation or images with matching nonempty sizes, modes and depths.
+        frame: Zero-based playback index. Negative indices count from the end.
+        duration: Finite, nonnegative display time in milliseconds.
+
+    Returns:
+        Independent playback frames with the selected duration replaced.
+
+    Raises:
+        IndexError: The frame is outside the playback sequence.
+        ValueError: The duration is invalid or the frames are incompatible.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        frames = ImageSequence.hold(Image.new("L", (2, 2)), 0, 500)
+        assert frames[0].info["duration"] == 500
+        ```
+
+    """
+    frame = _bounded_int("frame", frame, -(1 << 63), (1 << 63) - 1)
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        raise TypeError("duration must be a number")
+    return _edit(image, hold=(frame, duration))
+
+
+def duplicate(image: Image | Sequence[Image], frame: int, count: int = 1) -> list[Image]:
+    """
+    Insert independent copies immediately after a playback frame.
+
+    Args:
+        image: Animation or images with matching nonempty sizes, modes and depths.
+        frame: Zero-based playback index. Negative indices count from the end.
+        count: Positive number of extra copies, each retaining the frame duration.
+
+    Returns:
+        Independent playback frames, including the original occurrence.
+
+    Raises:
+        IndexError: The frame is outside the playback sequence.
+        ValueError: The frames or count are invalid, or the result exceeds the pixel limit.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        frames = ImageSequence.duplicate(Image.new("RGB", (2, 2)), 0, count=2)
+        assert len(frames) == 3
+        ```
+
+    """
+    frame = _bounded_int("frame", frame, -(1 << 63), (1 << 63) - 1)
+    count = _bounded_int("count", count, 1, 0xFFFFFFFF)
+    return _edit(image, duplicate=(frame, count))
+
+
+def reverse(image: Image | Sequence[Image]) -> list[Image]:
+    """
+    Reverse playback order, keeping durations with their frames.
+
+    Args:
+        image: Animation or images with matching nonempty sizes, modes and depths.
+
+    Returns:
+        Independent playback frames in reverse order. A separate APNG
+        fallback is excluded and the source position is preserved.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        frames = [Image.new("L", (1, 1), value) for value in (1, 2)]
+        assert ImageSequence.reverse(frames)[0].getpixel((0, 0)) == 2
+        ```
+
+    """
+    return _edit(image, reverse=True)
+
+
+def contact_sheet(image: Image | Sequence[Image], columns: int | None = None, *, padding: int = 0, background: str | float | tuple[float, ...] | None = None) -> tuple[Image, list[tuple[int, int, int, int]]]:
+    """
+    Arrange fully composited playback frames in a row-major grid.
+
+    Use the decoder's display canvas after applying prior disposal and
+    current blend. Skip separate APNG fallback images. Preserve source
+    positions and lazy cache contents.
+
+    Args:
+        image: Animation or sequence of images in playback order.
+        columns: Maximum frames per row. Defaults to the square root of the count rounded up.
+        padding: Nonnegative gap between cells in pixels.
+        background: Fill for unused space. Defaults to zero in all channels.
+
+    Returns:
+        A sheet and exclusive ``(left, top, right, bottom)`` crop boxes in playback order.
+
+    Examples:
+        ```python
+        from blanket import Image, ImageSequence
+
+        with Image.open("animation.png", lazy=True) as animation:
+            sheet, boxes = ImageSequence.contact_sheet(animation, columns=4)
+        ```
+
+    """
+    from . import ImageOps
+
+    return ImageOps.contact_sheet(_playback_group(image), columns, padding=padding, background=background)
 
 
 def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
@@ -285,4 +420,4 @@ def shared_palette(image: Image | Sequence[Image], colors: int = 256, *, alpha_t
     return _quantize_frames(_validate_frames(all_frames(image), matching_mode=False), colors, alpha_threshold)
 
 
-__all__ = ["Iterator", "all_frames", "concatenate", "retime", "shared_palette", "trim"]
+__all__ = ["Iterator", "all_frames", "concatenate", "contact_sheet", "duplicate", "hold", "retime", "reverse", "shared_palette", "trim"]

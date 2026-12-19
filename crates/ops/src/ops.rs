@@ -15,6 +15,7 @@ use rayon::prelude::*;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::alignment::register(module)?;
+    module.add_function(wrap_pyfunction!(crate::assembly::ops_assemble, module)?)?;
     crate::frequency::register(module)?;
     crate::bit_planes::register(module)?;
     crate::procedural::register(module)?;
@@ -686,7 +687,7 @@ fn ops_linear_gradient(mode: &str) -> PyResult<Image> {
 
 /// Place the source on a filled canvas. Negative offsets clip the source.
 #[pyfunction]
-fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset: (i64, i64), fill: Vec<i64>) -> PyResult<Image> {
+pub(crate) fn ops_canvas(py: Python<'_>, image: &Image, size: (u32, u32), offset: (i64, i64), fill: Vec<i64>) -> PyResult<Image> {
     let source = image.raw_data()?;
     if fill.len() != image.pixel_mode().channels() * if image.pixel_mode().is_float() { 4 } else { 1 } {
         return Err(PyValueError::new_err("invalid fill color"));

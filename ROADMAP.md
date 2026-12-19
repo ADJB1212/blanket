@@ -620,12 +620,15 @@ with new processing semantics exposed explicitly.
 
 #### Assembly and Sequences
 
-- [ ] **Contact sheets and sprite atlases** — grid or shelf-pack images and
-      return placement rectangles in source order
-- [ ] **Hold, duplicate, and reverse** — frame helpers that compose with trim,
-      concatenate, and retime, and that validate mode and size compatibility
-- [ ] **Animation contact sheets** — stamp frames after disposal and blend so
-      the sheet matches playback, not the stored deltas
+- [x] **Contact sheets and sprite atlases** — `ImageOps.contact_sheet` and
+      `sprite_atlas` arrange images in a grid or shelves and return crop
+      rectangles in source order
+- [x] **Hold, duplicate, and reverse** — `ImageSequence.hold`, `duplicate`,
+      and `reverse` compose with trim, concatenate, and retime and validate
+      frame modes, sizes, and sample depths
+- [x] **Animation contact sheets** — `ImageSequence.contact_sheet` stamps
+      composited playback frames after disposal and blend, skipping separate
+      APNG fallback images
 
 #### Metadata Ergonomics
 

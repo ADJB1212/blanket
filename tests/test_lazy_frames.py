@@ -223,6 +223,8 @@ def test_lazy_defers_bad_compressed_frame_and_preserves_position():
     image.info["custom"] = True
     for _ in range(2):
         assert_raises(CorruptImageError, lambda: image.seek(1))
+        assert_raises(CorruptImageError, lambda: ImageSequence.contact_sheet(image))
+        assert_raises(CorruptImageError, lambda: ImageSequence.reverse(image))
         assert image.tell() == 0
         assert image.tobytes() == original
         assert image.info["custom"] is True
@@ -254,6 +256,13 @@ def test_copying_and_saving_lazy_frames_preserves_cached_edits():
     image.seek(1)
     image.thumbnail((4, 3))
     cache = list(image._lazy_frames.cache)
+
+    sheet, boxes = ImageSequence.contact_sheet(image)
+    assert sheet.crop(boxes[0]).getpixel((0, 0)) == (17, 30, 47, 255)
+    assert sheet.crop(boxes[1]).tobytes() == image.tobytes()
+    assert_raises(ValueError, lambda: ImageSequence.duplicate(image, 0), match="matching")
+    assert image.tell() == 1
+    assert list(image._lazy_frames.cache) == cache
 
     frames = ImageSequence.all_frames(image)
     assert frames[0].getpixel((0, 0)) == (17, 30, 47, 255)
