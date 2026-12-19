@@ -187,6 +187,7 @@ impl<'a> Raster<'a> {
     }
 
     fn apply(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
+        let luminance = luminance && self.colors > 1;
         let chunk = CHUNK_PIXELS * self.channels * self.sample_bytes;
         chunks_mut(pixels, chunk, |i, pixels| {
             let source = &self.bytes[i * chunk..][..pixels.len()];
@@ -232,14 +233,16 @@ impl<'a> Raster<'a> {
             if !self.visible(pixel) {
                 continue;
             }
-            let old_luma = self.luminance(pixel);
+            let delta = if luminance {
+                let luma = self.luminance(pixel);
+                tables[0][luma] as isize - luma as isize
+            } else {
+                0
+            };
             for channel in 0..self.colors {
                 let value = self.sample(pixel, channel);
-                let mapped = if luminance {
-                    (value as isize + tables[0][old_luma] as isize - old_luma as isize).clamp(0, self.maximum as isize) as usize
-                } else {
-                    usize::from(tables[channel][value])
-                };
+                let mapped =
+                    if luminance { (value as isize + delta).clamp(0, self.maximum as isize) as usize } else { usize::from(tables[channel][value]) };
                 let offset = channel * self.sample_bytes;
                 if self.sample_bytes == 1 {
                     pixel[offset] = mapped as u8;
