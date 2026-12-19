@@ -53,12 +53,16 @@ fn shelves(sizes: &[Size], max_width: Option<u32>, padding: u32) -> PyResult<(Si
     if limit < widest {
         return Err(PyValueError::new_err("max_width must fit the widest sprite"));
     }
-    let mut order: Vec<_> = (0..sizes.len()).collect();
-    order.sort_by_key(|&i| Reverse(sizes[i].1));
+    let mut order = Vec::new();
+    if !sizes.is_sorted_by(|left, right| left.1 >= right.1) {
+        order.extend(0..sizes.len());
+        order.sort_by_key(|&i| Reverse(sizes[i].1));
+    }
     let mut boxes = vec![(0, 0, 0, 0); sizes.len()];
     let (mut width, mut height) = (0_u32, 0_u32);
     let (mut x, mut y) = (0_u32, 0_u32);
-    for i in order {
+    for position in 0..sizes.len() {
+        let i = order.get(position).copied().unwrap_or(position);
         let (w, h) = sizes[i];
         if w > limit - x {
             x = 0;
