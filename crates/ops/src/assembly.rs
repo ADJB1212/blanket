@@ -89,11 +89,13 @@ pub(crate) fn ops_assemble(
         }
         sizes.push(image.size());
     }
-    let (size, boxes) = match layout {
-        "grid" => grid(&sizes, extent, padding)?,
-        "shelf" => shelves(&sizes, extent, padding)?,
-        _ => return Err(PyValueError::new_err("unknown sheet layout")),
+    let compute = || match layout {
+        "grid" => grid(&sizes, extent, padding),
+        "shelf" => shelves(&sizes, extent, padding),
+        _ => Err(PyValueError::new_err("unknown sheet layout")),
     };
+    let (size, boxes) = if sizes.len() >= 256 { py.detach(compute) } else { compute() }?;
+    drop(sizes);
     if size.0 as usize > max_pixels / size.1 as usize {
         return Err(PyValueError::new_err("sheet exceeds the image pixel limit"));
     }
