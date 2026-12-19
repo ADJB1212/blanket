@@ -5,6 +5,7 @@ use std::simd::num::{SimdInt, SimdUint};
 use std::simd::{Select, Simd};
 
 use blanket_core::buffers::{copy, output};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
 use blanket_core::pixels::{load, load_sample_bytes, store, store_sample_bytes};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -149,13 +150,14 @@ impl<'a> Raster<'a> {
     }
 
     fn apply(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
-        match self.channels {
+        let chunk = CHUNK_PIXELS * self.channels * self.sample_bytes;
+        chunks_mut(pixels, chunk, |_, pixels| match self.channels {
             1 => self.apply_channels::<1>(pixels, tables, luminance),
             2 => self.apply_channels::<2>(pixels, tables, luminance),
             3 => self.apply_channels::<3>(pixels, tables, luminance),
             4 => self.apply_channels::<4>(pixels, tables, luminance),
             _ => unreachable!(),
-        }
+        });
     }
 
     fn apply_channels<const C: usize>(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
