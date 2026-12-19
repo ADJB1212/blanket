@@ -160,7 +160,7 @@ pub(crate) fn _png_frame_plan(
     for (position, frame) in images.iter().enumerate().skip(start) {
         let mut bbox = None;
         let (duration, disposal, blend) = (durations[position], disposals[position], blends[position]);
-        let replaces_pixels = blend == 0 || is_opaque(py, frame, transparencies[position].is_some())?;
+        let replaces_pixels = blend == 0 || (disposal != 1 && is_opaque(py, frame, transparencies[position].is_some())?);
         if let Some((base_index, clear)) = comparison_base
             && replaces_pixels
             && disposal != 1
