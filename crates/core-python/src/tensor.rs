@@ -47,6 +47,28 @@ pub(crate) fn tensor_export<'py>(
                 }
                 return;
             }
+            if planar {
+                if pixels == 0 {
+                    return;
+                }
+                for (channel, plane) in output.chunks_exact_mut(pixels * 4).enumerate() {
+                    let center = Simd::splat(mean[channel]);
+                    let scale = Simd::splat(std[channel]);
+                    blanket_kernels::parallel::chunks_mut(plane, CHUNK * 4, |chunk, output| {
+                        let start = chunk * CHUNK;
+                        let (blocks, tail) = output.as_chunks_mut::<64>();
+                        for (i, dst) in blocks.iter_mut().enumerate() {
+                            let values = samples.band(start + i * 16, channel);
+                            *dst = ((values / Simd::splat(divisor) - center) / scale).to_ne_bytes().to_array();
+                        }
+                        for (i, dst) in tail.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            let value = read((start + blocks.len() * 16 + i) * channels + channel);
+                            *dst = ((value / divisor - mean[channel]) / std[channel]).to_ne_bytes();
+                        }
+                    });
+                }
+                return;
+            }
             let interleaved_means: [Simd<f32, 16>; 4] =
                 std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| mean[(offset + lane) % channels])));
             let interleaved_stds: [Simd<f32, 16>; 4] =
@@ -54,31 +76,21 @@ pub(crate) fn tensor_export<'py>(
             const CHUNK: usize = 16384;
             blanket_kernels::parallel::chunks_mut(output, CHUNK * 4, |chunk, output| {
                 let start = chunk * CHUNK;
-                let location = |index: usize| {
-                    if planar { (index % pixels * channels + index / pixels, index / pixels) } else { (index, index % channels) }
-                };
                 let end = output.len() / 64 * 64;
                 for (block, dst) in output[..end].as_chunks_mut::<64>().0.iter_mut().enumerate() {
                     let index = start + block * 16;
-                    let (values, means, stds) = if !planar {
-                        let values = if bytes == 1 && !matches!(image.pixel_mode(), PixelMode::One | PixelMode::Lab) {
-                            Simd::<u8, 16>::from_slice(&source[index..]).cast::<f32>()
-                        } else {
-                            Simd::from_array(std::array::from_fn(|lane| read(index + lane)))
-                        };
-                        (values, interleaved_means[index % channels], interleaved_stds[index % channels])
+                    let values = if bytes == 1 && !matches!(image.pixel_mode(), PixelMode::One | PixelMode::Lab) {
+                        Simd::<u8, 16>::from_slice(&source[index..]).cast::<f32>()
                     } else {
-                        let locations: [_; 16] = std::array::from_fn(|lane| location(index + lane));
-                        (
-                            Simd::from_array(locations.map(|(index, _)| read(index))),
-                            Simd::from_array(locations.map(|(_, channel)| mean[channel])),
-                            Simd::from_array(locations.map(|(_, channel)| std[channel])),
-                        )
+                        Simd::from_array(std::array::from_fn(|lane| read(index + lane)))
                     };
+                    let means = interleaved_means[index % channels];
+                    let stds = interleaved_stds[index % channels];
                     *dst = ((values / Simd::splat(divisor) - means) / stds).to_ne_bytes().to_array();
                 }
                 for (offset, dst) in output[end..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let (index, channel) = location(start + end / 4 + offset);
+                    let index = start + end / 4 + offset;
+                    let channel = index % channels;
                     *dst = ((read(index) / divisor - mean[channel]) / std[channel]).to_ne_bytes();
                 }
             });
