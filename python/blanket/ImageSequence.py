@@ -291,7 +291,9 @@ def reverse(image: Image | Sequence[Image]) -> list[Image]:
         ```
 
     """
-    return _edit(image, reverse=True)
+    frames = _validate_frames(_playback_group(image))
+    frames.reverse()
+    return _edited_frames(frames)
 
 
 def contact_sheet(image: Image | Sequence[Image], columns: int | None = None, *, padding: int = 0, background: str | float | tuple[float, ...] | None = None) -> tuple[Image, list[tuple[int, int, int, int]]]:
