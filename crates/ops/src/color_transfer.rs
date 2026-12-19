@@ -172,6 +172,19 @@ impl<'a> Raster<'a> {
         bins
     }
 
+    fn mapped(&self, bins: &[Vec<u64>], tables: &[Vec<u16>], luminance: bool) -> PyResult<Option<Vec<u8>>> {
+        if bins
+            .iter()
+            .zip(tables)
+            .all(|(counts, table)| counts.iter().zip(table).enumerate().all(|(value, (&count, &mapped))| count == 0 || value == usize::from(mapped)))
+        {
+            return Ok(None);
+        }
+        let mut pixels = copy(self.bytes)?;
+        self.apply(&mut pixels, tables, luminance);
+        Ok(Some(pixels))
+    }
+
     fn apply(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         let chunk = CHUNK_PIXELS * self.channels * self.sample_bytes;
         chunks_mut(pixels, chunk, |_, pixels| match self.channels {
@@ -334,11 +347,12 @@ fn ops_auto_levels(py: Python<'_>, image: &Image, mode: &str, cutoff: (f64, f64)
         let low = tail_size(total, low);
         let high = tail_size(total, high);
         let tables: Vec<_> = bins.iter().map(|counts| levels_table(counts, low, high)).collect();
-        let mut pixels = copy(source.bytes)?;
-        source.apply(&mut pixels, &tables, luminance);
-        Ok::<_, PyErr>(pixels)
+        source.mapped(&bins, &tables, luminance)
     })?;
-    output(image, image.size(), pixels)
+    match pixels {
+        Some(pixels) => output(image, image.size(), pixels),
+        None => image.copy(py),
+    }
 }
 
 fn trimmed_mean(counts: &[u64], keep: u64) -> f64 {
@@ -417,11 +431,12 @@ fn ops_reference_transfer(py: Python<'_>, image: &Image, reference: &Image, mode
             .zip(reference_bins.as_ref().unwrap_or(&source_bins))
             .map(|(src, dst)| table(src, dst, transfer))
             .collect::<PyResult<Vec<_>>>()?;
-        let mut pixels = copy(source.bytes)?;
-        source.apply(&mut pixels, &tables, luminance);
-        Ok::<_, PyErr>(pixels)
+        source.mapped(&source_bins, &tables, luminance)
     })?;
-    output(image, image.size(), pixels)
+    match pixels {
+        Some(pixels) => output(image, image.size(), pixels),
+        None => image.copy(py),
+    }
 }
 
 #[cfg(test)]
