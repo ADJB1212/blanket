@@ -151,14 +151,23 @@ impl<'a> Raster<'a> {
         let end = self.bytes.len() / (16 * stride) * (16 * stride);
         for offset in (0..end).step_by(16 * stride) {
             let values = self.load::<C>(&self.bytes[offset..]);
-            let visible = if C == self.colors { [true; 16] } else { values[self.colors].simd_ne(Simd::splat(0)).to_array() };
+            let visible = if C == self.colors { u64::from(u16::MAX) } else { values[self.colors].simd_ne(Simd::splat(0)).to_bitmask() };
+            if visible == 0 {
+                continue;
+            }
             let luma = if luminance { self.luma_simd(&values) } else { Simd::splat(0) };
             for (channel, counts) in bins.iter_mut().enumerate() {
                 let samples = if luminance { luma } else { values[channel] }.to_array();
                 // Repeated bins must accumulate sequentially; SIMD scatter would lose counts.
-                for (value, visible) in samples.into_iter().zip(visible) {
-                    if visible {
+                if visible == u64::from(u16::MAX) {
+                    for value in samples {
                         counts[value as usize] += 1;
+                    }
+                } else {
+                    let mut active = visible;
+                    while active != 0 {
+                        counts[samples[active.trailing_zeros() as usize] as usize] += 1;
+                        active &= active - 1;
                     }
                 }
             }
