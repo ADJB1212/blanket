@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-from ._blanket import _edit_frame_plan, _validate_animation
+from ._blanket import _validate_animation, _validate_frame_edit
 from .Image import Image, _bounded_int
 
 
@@ -194,22 +194,6 @@ def concatenate(*sources: Image | Sequence[Image]) -> list[Image]:
     return _edited_frames(_validate_frames(frames))
 
 
-def _edit(image: Image | Sequence[Image], *, hold: tuple[int, float] | None = None, duplicate: tuple[int, int] | None = None, reverse: bool = False) -> list[Image]:
-    frames = _playback_group(image)
-    plan = _edit_frame_plan([frame._native for frame in frames], hold=hold, duplicate=duplicate, reverse=reverse)
-    result = []
-    previous = None
-    for index, duration in plan:
-        frame = frames[index]
-        if index == previous:
-            frame = frame.copy()
-        if duration is not None:
-            frame.info["duration"] = duration
-        result.append(frame)
-        previous = index
-    return _edited_frames(result)
-
-
 def hold(image: Image | Sequence[Image], frame: int, duration: float) -> list[Image]:
     """
     Set the playback duration of one frame without inserting copies.
@@ -238,7 +222,11 @@ def hold(image: Image | Sequence[Image], frame: int, duration: float) -> list[Im
     frame = _bounded_int("frame", frame, -(1 << 63), (1 << 63) - 1)
     if isinstance(duration, bool) or not isinstance(duration, (int, float)):
         raise TypeError("duration must be a number")
-    return _edit(image, hold=(frame, duration))
+    frames = _playback_group(image)
+    milliseconds = float(duration)
+    position = _validate_frame_edit([item._native for item in frames], frame, duration=milliseconds)
+    frames[position].info["duration"] = milliseconds
+    return _edited_frames(frames)
 
 
 def duplicate(image: Image | Sequence[Image], frame: int, count: int = 1) -> list[Image]:
@@ -268,7 +256,11 @@ def duplicate(image: Image | Sequence[Image], frame: int, count: int = 1) -> lis
     """
     frame = _bounded_int("frame", frame, -(1 << 63), (1 << 63) - 1)
     count = _bounded_int("count", count, 1, 0xFFFFFFFF)
-    return _edit(image, duplicate=(frame, count))
+    frames = _playback_group(image)
+    position = _validate_frame_edit([item._native for item in frames], frame, count=count)
+    source = frames[position]
+    frames[position + 1 : position + 1] = [source.copy() for _ in range(count)]
+    return _edited_frames(frames)
 
 
 def reverse(image: Image | Sequence[Image]) -> list[Image]:

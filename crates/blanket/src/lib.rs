@@ -86,7 +86,7 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(blanket_codecs::codecs::_index_sequence, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::codecs::_encode_sequence, module)?)?;
     module.add_function(wrap_pyfunction!(sequence::_png_frame_plan, module)?)?;
-    module.add_function(wrap_pyfunction!(sequence::_edit_frame_plan, module)?)?;
+    module.add_function(wrap_pyfunction!(sequence::_validate_frame_edit, module)?)?;
     module.add_function(wrap_pyfunction!(sequence::_validate_animation, module)?)?;
     module.add_function(wrap_pyfunction!(encode::_encode, module)?)?;
     module.add_function(wrap_pyfunction!(blanket_codecs::metadata::_write_metadata, module)?)?;

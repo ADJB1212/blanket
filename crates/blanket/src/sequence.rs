@@ -37,38 +37,28 @@ pub(crate) fn _validate_animation(images: Vec<PyRef<'_, Image>>, matching_mode: 
     validate_animation(&images, matching_mode)
 }
 
-/// Map output frames to their playback indices and optional duration overrides.
+/// Validate one edit without constructing an entry for every output frame.
 #[pyfunction]
-#[pyo3(signature = (images, *, hold=None, duplicate=None, reverse=false))]
-pub(crate) fn _edit_frame_plan(
-    images: Vec<PyRef<'_, Image>>, hold: Option<(i64, f64)>, duplicate: Option<(i64, u32)>, reverse: bool,
-) -> PyResult<Vec<(usize, Option<f64>)>> {
+#[pyo3(signature = (images, frame, *, duration=None, count=None))]
+pub(crate) fn _validate_frame_edit(images: Vec<PyRef<'_, Image>>, frame: i64, duration: Option<f64>, count: Option<u32>) -> PyResult<usize> {
     validate_animation(&images, true)?;
-    let len = images.len();
-    let mut plan: Vec<_> = (0..len).map(|i| (i, None)).collect();
-    match (hold, duplicate, reverse) {
-        (Some((frame, duration)), None, false) => {
-            if !duration.is_finite() || duration < 0.0 {
-                return Err(PyValueError::new_err("duration must be finite and nonnegative"));
-            }
-            plan[frame_index(frame, len)?].1 = Some(duration);
-        }
-        (None, Some((frame, count)), false) => {
-            let index = frame_index(frame, len)?;
-            if count == 0 {
-                return Err(PyValueError::new_err("count must be positive"));
-            }
-            let total = len.saturating_add(count as usize);
-            let (width, height) = images[0].size();
-            if total > blanket_codec_common::max_image_pixels() / width as usize / height as usize {
-                return Err(PyValueError::new_err("duplicate exceeds the sequence pixel limit"));
-            }
-            plan.splice(index + 1..index + 1, std::iter::repeat_n((index, None), count as usize));
-        }
-        (None, None, true) => plan.reverse(),
-        _ => return Err(PyValueError::new_err("expected one playback edit")),
+    if let Some(duration) = duration
+        && (!duration.is_finite() || duration < 0.0)
+    {
+        return Err(PyValueError::new_err("duration must be finite and nonnegative"));
     }
-    Ok(plan)
+    let index = frame_index(frame, images.len())?;
+    if let Some(count) = count {
+        if count == 0 {
+            return Err(PyValueError::new_err("count must be positive"));
+        }
+        let total = images.len().saturating_add(count as usize);
+        let (width, height) = images[0].size();
+        if total > blanket_codec_common::max_image_pixels() / width as usize / height as usize {
+            return Err(PyValueError::new_err("duplicate exceeds the sequence pixel limit"));
+        }
+    }
+    Ok(index)
 }
 
 fn rgba(py: Python<'_>, image: &Image, transparency: Option<&Bound<'_, PyAny>>) -> PyResult<Image> {
