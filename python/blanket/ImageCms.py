@@ -595,7 +595,7 @@ class ImageCmsTransform:
             return self.apply_in_place(image)
         try:
             if imOut is not None:
-                imOut.load()
+                imOut._ensure_loaded()
                 if imOut.mode != self.output_mode or imOut.size != image.size:
                     raise PyCMSError("output image must match transform mode, dimensions, and sample depth")
             native = self.transform.apply(image._native)
