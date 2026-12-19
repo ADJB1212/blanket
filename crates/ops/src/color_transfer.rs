@@ -377,17 +377,21 @@ fn ops_auto_white_balance(py: Python<'_>, image: &Image, method: &str, cutoff: f
             let counts = &bins[channel];
             if gray_world { trimmed_mean(counts, total - skip) } else { (source.maximum - endpoint(counts.iter().rev().copied(), skip)) as f64 }
         });
-        let mut pixels = copy(source.bytes)?;
-        if !estimates.contains(&0.0) {
-            let target = if gray_world { estimates.iter().sum::<f64>() / 3.0 } else { estimates.into_iter().fold(0.0, f64::max) };
-            let tables = estimates.map(|estimate| {
-                (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum) as u16).collect()
-            });
-            source.apply(&mut pixels, &tables, false);
+        if estimates.contains(&0.0) || estimates[0] == estimates[1] && estimates[1] == estimates[2] {
+            return Ok::<_, PyErr>(None);
         }
-        Ok::<_, PyErr>(pixels)
+        let target = if gray_world { estimates.iter().sum::<f64>() / 3.0 } else { estimates.into_iter().fold(0.0, f64::max) };
+        let tables = estimates.map(|estimate| {
+            (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum) as u16).collect()
+        });
+        let mut pixels = copy(source.bytes)?;
+        source.apply(&mut pixels, &tables, false);
+        Ok(Some(pixels))
     })?;
-    output(image, image.size(), pixels)
+    match pixels {
+        Some(pixels) => output(image, image.size(), pixels),
+        None => image.copy(py),
+    }
 }
 
 #[pyfunction]
