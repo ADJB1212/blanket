@@ -81,6 +81,13 @@ pub(crate) fn tensor_export<'py>(
                     let index = start + block * 16;
                     let values = if bytes == 1 && !matches!(image.pixel_mode(), PixelMode::One | PixelMode::Lab) {
                         Simd::<u8, 16>::from_slice(&source[index..]).cast::<f32>()
+                    } else if bytes == 2 {
+                        let block = &source[index * 2..];
+                        if image.pixel_mode().is_big_endian() {
+                            blanket_core::pixels::load_u16::<true>(block).cast()
+                        } else {
+                            blanket_core::pixels::load_u16::<false>(block).cast()
+                        }
                     } else {
                         Simd::from_array(std::array::from_fn(|lane| read(index + lane)))
                     };
