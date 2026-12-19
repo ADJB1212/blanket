@@ -1238,7 +1238,7 @@ class Image:
 
                 verify_png(self._encoded)
             return
-        self.load()
+        self._ensure_loaded()
 
     def load_djpeg(self) -> None:
         """
