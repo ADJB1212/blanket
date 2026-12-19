@@ -357,21 +357,24 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
         if kind != b"iCCP" and keyword in info and not isinstance(info[keyword], str):
             # A text keyword must not override a typed chunk such as tRNS.
             return 0
-        text_type = _PngText if keyword in _PROFILE_KEYS else str
-        if kind == b"tEXt":
-            if stop - body > maximum:
-                return 0
-            info[keyword] = text_type(memoryview(payload)[body:stop], "latin-1")
-            return stop - start
-        if kind in (b"iCCP", b"zTXt"):
-            if not payload.startswith(b"\0", body, stop):
-                return 0
-            raw = _decompress(memoryview(payload)[body + 1 : stop], maximum)
-            if kind == b"iCCP":
-                info["icc_profile"] = raw
+        if kind in (b"tEXt", b"zTXt", b"iCCP"):
+            if kind == b"tEXt":
+                if stop - body > maximum:
+                    return 0
+                field = memoryview(payload)[body:stop]
             else:
-                info[keyword] = text_type(raw, "latin-1")
-            return body - start + len(raw)
+                if not payload.startswith(b"\0", body, stop):
+                    return 0
+                field = _decompress(memoryview(payload)[body + 1 : stop], maximum)
+                if kind == b"iCCP":
+                    info["icc_profile"] = field
+                    return body - start + len(field)
+            text_type = _PngText if keyword in _PROFILE_KEYS else str
+            value = text_type(field, "latin-1")
+            info[keyword] = value
+            if keyword == "XML:com.adobe.xmp":
+                info["xmp"] = value.encode("utf-8")
+            return body - start + len(field)
         if kind == b"iTXt" and body + 2 <= stop:
             compressed, method = payload[body : body + 2]
             if compressed not in (0, 1) or method != 0:

@@ -195,6 +195,19 @@ def test_save_policy_handles_xmp_in_latin1_png_text(compressed, policy):
     assert PillowImage.open(BytesIO(data)).info["XML:com.adobe.xmp"] == info["xmp"].decode()
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+def test_png_latin1_xmp_is_visible_before_resaving(compressed):
+    packet = "<root><title>caf\xe9</title></root>"
+    text = PngImagePlugin.PngInfo()
+    text.add_text("XML:com.adobe.xmp", packet, zip=compressed)
+    data = encode(pnginfo=text)
+    image = Image.decode(data)
+    assert image.getxmp() == {"root": {"title": "caf\xe9"}}
+    assert image.info["XML:com.adobe.xmp"] == packet
+    assert Image.inspect(BytesIO(data)).info["xmp"] == packet.encode()
+    assert Image.decode(image.encode("PNG")).getxmp() == image.getxmp()
+
+
 @pytest.mark.parametrize("kind", ["tEXt", "zTXt", "iTXt"])
 def test_png_text_cannot_replace_embedded_profiles_or_transparency(kind):
     text = PngImagePlugin.PngInfo()
