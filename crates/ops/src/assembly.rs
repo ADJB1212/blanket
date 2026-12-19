@@ -116,7 +116,8 @@ pub(crate) fn ops_assemble(
             let rows = &mut pixels[top as usize * pitch..bottom as usize * pitch];
             let row_bytes = (right - left) as usize * stride;
             let offset = left as usize * stride;
-            chunks_mut_above(rows, pitch * 32, 4 << 20, |band, rows| {
+            let threshold = if source.len() < 4 << 20 { usize::MAX } else { 4 << 20 };
+            chunks_mut_above(rows, pitch.saturating_mul(32), threshold, |band, rows| {
                 for (i, row) in rows.chunks_exact_mut(pitch).enumerate() {
                     let start = (band * 32 + i) * row_bytes;
                     row[offset..offset + row_bytes].copy_from_slice(&source[start..start + row_bytes]);
