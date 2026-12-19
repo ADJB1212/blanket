@@ -195,6 +195,27 @@ def test_save_policy_handles_xmp_in_latin1_png_text(compressed, policy):
     assert PillowImage.open(BytesIO(data)).info["XML:com.adobe.xmp"] == info["xmp"].decode()
 
 
+@pytest.mark.parametrize("kind", ["tEXt", "zTXt", "iTXt"])
+def test_png_text_cannot_replace_embedded_profiles_or_transparency(kind):
+    text = PngImagePlugin.PngInfo()
+    for key in ("exif", "xmp", "icc_profile", "transparency", "cicp", "Title"):
+        if kind == "iTXt":
+            text.add_itxt(key, "caption")
+        else:
+            text.add_text(key, "caption", zip=kind == "zTXt")
+    text.chunks = [(cid, raw, True) for cid, raw, _ in text.chunks]
+    profile = ImageCms.createProfile("sRGB").tobytes()
+    data = encode(pnginfo=text, exif=exif_data(), xmp=XMP, icc_profile=profile, transparency=(0, 0, 0), cicp=(9, 16, 0, 1))
+    info = Image.inspect(BytesIO(data)).info
+    assert info["Title"] == "caption"
+    assert info["exif"] == exif_data().tobytes()
+    assert info["xmp"] == XMP
+    assert info["icc_profile"] == profile
+    assert info["transparency"] == (0, 0, 0)
+    assert info["cicp"] == (9, 16, 0, 1)
+    assert Image.decode(data).convert("RGBA").getpixel((0, 0)) == (0, 0, 0, 0)
+
+
 def test_legacy_png_exif_is_independent_of_text_and_exposes_thumbnails():
     exif = exif_data(thumbnail=True)
     text = PngImagePlugin.PngInfo()

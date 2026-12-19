@@ -347,6 +347,9 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
         body = separator + 1
         maximum -= body - start
         keyword = payload[start:separator].decode("latin-1")
+        if kind != b"iCCP" and keyword in info and not isinstance(info[keyword], str):
+            # A text keyword must not override a typed chunk such as tRNS.
+            return 0
         if kind == b"tEXt":
             if stop - body > maximum:
                 return 0
