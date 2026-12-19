@@ -22,11 +22,13 @@ fn validate_animation(images: &[PyRef<'_, Image>], matching_mode: bool) -> PyRes
     let Some(first) = images.first() else {
         return Err(PyValueError::new_err("the animation must contain at least one frame"));
     };
-    if first.width() == 0 || first.height() == 0 || images.iter().any(|image| image.size() != first.size() || image.bit_depth() != first.bit_depth())
+    if first.width() == 0
+        || first.height() == 0
+        || images[1..].iter().any(|image| image.size() != first.size() || image.bit_depth() != first.bit_depth())
     {
         return Err(PyValueError::new_err("animation frames must have matching nonempty sizes and sample depths"));
     }
-    if matching_mode && images.iter().any(|image| image.mode() != first.mode()) {
+    if matching_mode && images[1..].iter().any(|image| image.pixel_mode() != first.pixel_mode()) {
         return Err(PyValueError::new_err("animation frames must have matching modes"));
     }
     Ok(())
