@@ -264,12 +264,16 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
     check_detection(min_votes, max_results)?;
     let detector = Detector::new(image)?;
     py.detach(|| {
-        let mut angles = angles.unwrap_or_else(|| (0..180).map(f64::from).collect());
-        if angles.is_empty() || angles.iter().any(|angle| !(0.0..180.0).contains(angle)) {
-            return Err(invalid("line angles must be in [0, 180) degrees"));
-        }
-        angles.sort_unstable_by(f64::total_cmp);
-        angles.dedup();
+        let angles = if let Some(mut angles) = angles {
+            if angles.is_empty() || angles.iter().any(|angle| !(0.0..180.0).contains(angle)) {
+                return Err(invalid("line angles must be in [0, 180) degrees"));
+            }
+            angles.sort_unstable_by(f64::total_cmp);
+            angles.dedup();
+            angles
+        } else {
+            (0..180).map(f64::from).collect()
+        };
         let bins = detector.bins();
         let cells = bins.saturating_mul(angles.len());
         let mask = edge_mask(image)?;
