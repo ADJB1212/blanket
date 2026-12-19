@@ -4,9 +4,10 @@ use std::simd::cmp::{SimdOrd, SimdPartialEq};
 use std::simd::num::{SimdInt, SimdUint};
 use std::simd::{Select, Simd};
 
-use blanket_core::buffers::{copy, output};
+use blanket_core::buffers::output;
 use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut, should_parallel};
 use blanket_core::pixels::{load, load_sample_bytes, store, store_sample_bytes};
+use blanket_core::raster::alloc_pixels;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -180,27 +181,30 @@ impl<'a> Raster<'a> {
         {
             return Ok(None);
         }
-        let mut pixels = copy(self.bytes)?;
+        let mut pixels = alloc_pixels(self.bytes.len())?;
         self.apply(&mut pixels, tables, luminance);
         Ok(Some(pixels))
     }
 
     fn apply(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         let chunk = CHUNK_PIXELS * self.channels * self.sample_bytes;
-        chunks_mut(pixels, chunk, |_, pixels| match self.channels {
-            1 => self.apply_channels::<1>(pixels, tables, luminance),
-            2 => self.apply_channels::<2>(pixels, tables, luminance),
-            3 => self.apply_channels::<3>(pixels, tables, luminance),
-            4 => self.apply_channels::<4>(pixels, tables, luminance),
-            _ => unreachable!(),
+        chunks_mut(pixels, chunk, |i, pixels| {
+            let source = &self.bytes[i * chunk..][..pixels.len()];
+            match self.channels {
+                1 => self.apply_channels::<1>(source, pixels, tables, luminance),
+                2 => self.apply_channels::<2>(source, pixels, tables, luminance),
+                3 => self.apply_channels::<3>(source, pixels, tables, luminance),
+                4 => self.apply_channels::<4>(source, pixels, tables, luminance),
+                _ => unreachable!(),
+            }
         });
     }
 
-    fn apply_channels<const C: usize>(&self, pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
+    fn apply_channels<const C: usize>(&self, source: &[u8], pixels: &mut [u8], tables: &[Vec<u16>], luminance: bool) {
         let stride = C * self.sample_bytes;
         let end = pixels.len() / (16 * stride) * (16 * stride);
         for offset in (0..end).step_by(16 * stride) {
-            let mut values = self.load::<C>(&pixels[offset..]);
+            let mut values = self.load::<C>(&source[offset..]);
             let visible = if C == self.colors { Simd::splat(1).simd_ne(Simd::splat(0)) } else { values[self.colors].simd_ne(Simd::splat(0)) };
             let delta = if luminance {
                 let luma = self.luma_simd(&values);
@@ -219,6 +223,7 @@ impl<'a> Raster<'a> {
             }
             self.store::<C>(&mut pixels[offset..], values);
         }
+        pixels[end..].copy_from_slice(&source[end..]);
         self.apply_tail(&mut pixels[end..], tables, luminance);
     }
 
@@ -398,7 +403,7 @@ fn ops_auto_white_balance(py: Python<'_>, image: &Image, method: &str, cutoff: f
         let tables = estimates.map(|estimate| {
             (0..=source.maximum).map(|value| ((value as f64 * target / estimate).round() as usize).min(source.maximum) as u16).collect()
         });
-        let mut pixels = copy(source.bytes)?;
+        let mut pixels = alloc_pixels(source.bytes.len())?;
         source.apply(&mut pixels, &tables, false);
         Ok(Some(pixels))
     })?;
@@ -513,7 +518,7 @@ mod tests {
                                 .collect();
                             let mut expected = storage.clone();
                             raster.apply_tail(&mut expected[1..end], &tables, luminance);
-                            let mut actual = storage.clone();
+                            let mut actual = vec![173; storage.len()];
                             raster.apply(&mut actual[1..end], &tables, luminance);
                             assert_eq!(actual, expected, "channels={channels} bytes={sample_bytes} count={count} luminance={luminance}");
                             assert_eq!(actual[0], 173);
