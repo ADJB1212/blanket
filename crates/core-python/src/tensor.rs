@@ -27,13 +27,18 @@ pub(crate) fn tensor_export<'py>(
     let element_size = if dtype == "float32" { 4 } else { 2 };
     let len = input.samples.sample_count().checked_mul(element_size).ok_or_else(|| PyValueError::new_err("tensor dimensions are too large"))?;
     PyByteArray::new_with(py, len, |output| {
-        py.detach(|| {
+        let mut write = || {
             if element_size == 4 {
                 input.write::<4>(output, planar);
             } else {
                 input.write::<2>(output, planar);
             }
-        });
+        };
+        if len < 1024 {
+            write();
+        } else {
+            py.detach(write);
+        }
         Ok(())
     })
 }
