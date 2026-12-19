@@ -126,7 +126,7 @@ class ProcessingPlan:
             return image.copy()
         native, key = ops_apply_tone_table(image._native, self._table, image._lut_transparency())
         result = Image.Image(native)
-        result.info.update(image._metadata_info())
+        result._info = image._metadata_info()
         result._set_lut_transparency(key)
         return result
 
