@@ -398,6 +398,7 @@ fn ops_reference_transfer(py: Python<'_>, image: &Image, reference: &Image, mode
         "moments" => Transfer::Moments,
         _ => return Err(PyValueError::new_err("unknown reference transfer method")),
     };
+    let shared_mode = image.pixel_mode() == reference.pixel_mode() && image.bit_depth() == reference.bit_depth();
     let source = Raster::new(image)?;
     let reference = Raster::new(reference)?;
     if !luminance && source.colors != reference.colors {
@@ -405,8 +406,13 @@ fn ops_reference_transfer(py: Python<'_>, image: &Image, reference: &Image, mode
     }
     let pixels = py.detach(|| {
         let source_bins = source.histograms(luminance);
-        let reference_bins = reference.histograms(luminance);
-        let tables = source_bins.iter().zip(&reference_bins).map(|(src, dst)| table(src, dst, transfer)).collect::<PyResult<Vec<_>>>()?;
+        let distinct = !(shared_mode && std::ptr::eq(source.bytes, reference.bytes));
+        let reference_bins = distinct.then(|| reference.histograms(luminance));
+        let tables = source_bins
+            .iter()
+            .zip(reference_bins.as_ref().unwrap_or(&source_bins))
+            .map(|(src, dst)| table(src, dst, transfer))
+            .collect::<PyResult<Vec<_>>>()?;
         let mut pixels = copy(source.bytes)?;
         source.apply(&mut pixels, &tables, luminance);
         Ok::<_, PyErr>(pixels)
