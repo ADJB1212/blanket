@@ -248,16 +248,15 @@ impl<'a> Raster<'a> {
             } else {
                 0
             };
-            for channel in 0..self.colors {
-                let value = self.sample(pixel, channel);
+            for (channel, sample) in pixel.chunks_exact_mut(self.sample_bytes).take(self.colors).enumerate() {
+                let value = self.sample(sample, 0);
                 let mapped =
                     if luminance { (value as isize + delta).clamp(0, self.maximum as isize) as usize } else { usize::from(tables[channel][value]) };
-                let offset = channel * self.sample_bytes;
                 if self.sample_bytes == 1 {
-                    pixel[offset] = mapped as u8;
+                    sample[0] = mapped as u8;
                 } else {
                     let value = mapped as u16;
-                    pixel[offset..offset + 2].copy_from_slice(&if self.big_endian { value.to_be_bytes() } else { value.to_le_bytes() });
+                    sample.copy_from_slice(&if self.big_endian { value.to_be_bytes() } else { value.to_le_bytes() });
                 }
             }
         }
