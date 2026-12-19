@@ -74,6 +74,8 @@ def _clean_xmp_parts(parts: tuple[bytes, ...]) -> tuple[bytes, ...]:
 
 def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, object]]:
     """Return the orientation and a metadata copy with applied orientation removed."""
+    if not info:
+        return 1, {}
     result = info.copy()
     raw = info.get("exif")
     profile = False
@@ -83,7 +85,7 @@ def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, ob
     orientation, cleaned = _orientation(raw) if isinstance(raw, bytes) else (None, b"")
     if orientation is None:
         for key in ("XML:com.adobe.xmp", "xmp"):
-            xmp = info.get(key, b"")
+            xmp = info.get(key)
             if isinstance(xmp, tuple):
                 xmp = b"".join(xmp)
             if isinstance(xmp, bytes):
