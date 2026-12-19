@@ -5,11 +5,12 @@ use std::simd::num::{SimdInt, SimdUint};
 use std::simd::{Select, Simd};
 
 use blanket_core::buffers::{copy, output};
-use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut, should_parallel};
 use blanket_core::pixels::{load, load_sample_bytes, store, store_sample_bytes};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ops_auto_levels, module)?)?;
@@ -79,6 +80,28 @@ impl<'a> Raster<'a> {
     }
 
     fn histograms(&self, luminance: bool) -> Vec<Vec<u64>> {
+        let stride = self.channels * self.sample_bytes;
+        let pixels = self.bytes.len() / stride;
+        // Bound private histograms to eight copies, even on large thread pools.
+        let chunk = pixels.div_ceil(8).max((self.maximum + 1) * 2).max(CHUNK_PIXELS);
+        if !should_parallel(pixels, chunk, 4 * CHUNK_PIXELS) {
+            return self.histogram_part(luminance);
+        }
+        self.bytes
+            .par_chunks(chunk * stride)
+            .map(|bytes| Self { bytes, ..*self }.histogram_part(luminance))
+            .reduce_with(|mut left, right| {
+                for (a, b) in left.iter_mut().zip(right) {
+                    for (count, add) in a.iter_mut().zip(b) {
+                        *count += add;
+                    }
+                }
+                left
+            })
+            .expect("nonempty parallel raster")
+    }
+
+    fn histogram_part(&self, luminance: bool) -> Vec<Vec<u64>> {
         match self.channels {
             1 => self.histograms_channels::<1>(luminance),
             2 => self.histograms_channels::<2>(luminance),
