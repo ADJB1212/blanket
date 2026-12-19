@@ -106,6 +106,16 @@ def test_png_international_text_rejects_embedded_field_separators(lang, tkey, co
     assert metadata.chunks == []
 
 
+def test_split_xmp_orientation_is_removed_after_transpose():
+    image = Image.new("L", (2, 1))
+    image.info["xmp"] = (b"prefix tiff:Orient", b'ation="6" suffix')
+    result = ImageOps.exif_transpose(image)
+    assert result.size == (1, 2)
+    assert b"".join(result.info["xmp"]) == b"prefix  suffix"
+    assert ImageOps.exif_transpose(result).size == result.size
+    assert image.info["xmp"][0] == b"prefix tiff:Orient"
+
+
 def test_raw_exif_profile_and_xmp_orientation() -> None:
     exif = Image.Exif()
     exif.load(b"")

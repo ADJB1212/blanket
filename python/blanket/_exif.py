@@ -49,6 +49,29 @@ ORIENTATION_REMOVE_RE = re.compile(r'tiff:Orientation="[0-9]"|<tiff:Orientation>
 ORIENTATION_REMOVE_BYTES_RE = re.compile(ORIENTATION_REMOVE_RE.pattern.encode())
 
 
+def _clean_xmp_parts(parts: tuple[bytes, ...]) -> tuple[bytes, ...]:
+    """Remove orientation tags while retaining the original fragment boundaries."""
+    spans = ORIENTATION_REMOVE_BYTES_RE.finditer(b"".join(parts))
+    match = next(spans, None)
+    cleaned = []
+    start = 0
+    for part in parts:
+        end = start + len(part)
+        keep = start
+        pieces = []
+        while match is not None and match.start() < end:
+            if match.start() > keep:
+                pieces.append(part[keep - start : match.start() - start])
+            keep = match.end()
+            if keep > end:
+                break
+            match = next(spans, None)
+        pieces.append(part[keep - start :])
+        cleaned.append(b"".join(pieces))
+        start = end
+    return tuple(cleaned)
+
+
 def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, object]]:
     """Return the orientation and a metadata copy with applied orientation removed."""
     result = info.copy()
@@ -84,7 +107,7 @@ def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, ob
             elif isinstance(value, bytes):
                 result[key] = ORIENTATION_REMOVE_BYTES_RE.sub(b"", value)
             elif isinstance(value, tuple):
-                result[key] = tuple(ORIENTATION_REMOVE_BYTES_RE.sub(b"", v) for v in value)
+                result[key] = _clean_xmp_parts(value)
     return orientation, result
 
 
