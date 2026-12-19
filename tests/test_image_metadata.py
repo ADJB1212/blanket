@@ -216,6 +216,42 @@ def test_png_text_cannot_replace_embedded_profiles_or_transparency(kind):
     assert Image.decode(data).convert("RGBA").getpixel((0, 0)) == (0, 0, 0, 0)
 
 
+@pytest.mark.parametrize("policy", [ImageMetadata.MetadataPolicy(text=False), ImageMetadata.MetadataPolicy(text_keys=frozenset({"Title"}))])
+@pytest.mark.parametrize("operation", ["save", "rewrite", "resave", "copy", "apply"])
+def test_png_text_policy_applies_to_keywords_named_like_profiles(policy, operation):
+    text = PngImagePlugin.PngInfo()
+    text.add_text("exif", "private")
+    text.add_text("icc_profile", "private", zip=True)
+    text.add_itxt("xmp", "private")
+    text.add_text("Title", "caption")
+    expected = {"Title": "caption"} if policy.text else {}
+    if operation == "rewrite":
+        data = ImageMetadata.rewrite(BytesIO(encode(pnginfo=text)), policy=policy)
+    elif operation == "save":
+        data = encode(pnginfo=text, metadata_policy=policy)
+    else:
+        image = Image.decode(encode(pnginfo=text))
+        if operation == "apply":
+            assert policy.apply(image.info) == expected
+            return
+        if operation == "copy":
+            image = image.copy()
+        data = image.encode("PNG", metadata_policy=policy)
+    assert PillowImage.open(BytesIO(data)).text == expected
+
+
+def test_png_text_named_like_profiles_survives_profile_removal():
+    text = PngImagePlugin.PngInfo()
+    text.add_text("exif", "caption")
+    text.add_text("icc_profile", "caption", zip=True)
+    text.add_itxt("xmp", "caption")
+    data = encode(pnginfo=text)
+    policy = ImageMetadata.MetadataPolicy(exif=False, xmp=False, icc_profile=False)
+    expected = dict.fromkeys(("exif", "icc_profile", "xmp"), "caption")
+    for result in (ImageMetadata.rewrite(BytesIO(data), policy=policy), Image.decode(data).copy().encode("PNG", metadata_policy=policy)):
+        assert PillowImage.open(BytesIO(result)).text == expected
+
+
 def test_legacy_png_exif_is_independent_of_text_and_exposes_thumbnails():
     exif = exif_data(thumbnail=True)
     text = PngImagePlugin.PngInfo()

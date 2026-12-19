@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 from ._blanket import _filter_xmp, _metadata_location as _location
+from ._exif import _PROFILE_KEYS, _PngText
 from ._ifd import Exif
 
 _POINTERS = (34665, 34853, 40965)
@@ -108,6 +109,10 @@ class MetadataPolicy:
         """JPEG comments have no keyword to match a PNG text allowlist."""
         return self.text and self.text_keys is None
 
+    def _keep_png_text(self, key: str) -> bool:
+        """Check a PNG keyword independently of profile names."""
+        return self.text and (self.text_keys is None or key in self.text_keys) and (self.location or not _location(key))
+
     def apply(self, info: Mapping[object, object]) -> dict[object, object]:
         """
         Return filtered metadata without changing the source mapping.
@@ -121,6 +126,7 @@ class MetadataPolicy:
 
         """
         result = dict(info)
+        text = {key: result.pop(key) for key in _PROFILE_KEYS if isinstance(result.get(key), _PngText)}
         for key in _EXIF_ALIASES:
             raw = result.get(key)
             if not self.exif:
@@ -150,6 +156,7 @@ class MetadataPolicy:
             if key == "comment" and not isinstance(value, str):
                 if not self._keep_jpeg_comments:
                     del result[key]
-            elif isinstance(key, str) and isinstance(value, str) and (not self.text or (self.text_keys is not None and key not in self.text_keys) or (not self.location and _location(key))):
+            elif isinstance(key, str) and isinstance(value, str) and not self._keep_png_text(key):
                 del result[key]
+        result.update((key, value) for key, value in text.items() if self._keep_png_text(key))
         return result

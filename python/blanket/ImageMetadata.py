@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 from . import Image
 from ._blanket import _container_auxiliary, _container_previews, _get_c2pa, _get_geometry, _get_iptc, _inspect, _read_xmp_sidecar, _rewrite_iptc, _rewrite_metadata, _write_xmp_sidecar
 from ._capture import GPS, get_capture_time, get_gps, set_capture_time, set_gps
-from ._exif import exif_source, read_metadata, tiff_header
+from ._exif import _PROFILE_KEYS, _PngText, exif_source, read_metadata, tiff_header
 from ._ifd import Exif
 from ._io import read_bytes, write_bytes
 from ._metadata_policy import MetadataPolicy
@@ -359,12 +359,17 @@ def rewrite(
             replace_text = not policy._keep_jpeg_comments
         elif format == "PNG":
             replace_text |= not policy.text or not policy.location or policy.text_keys is not None
+    chunks = _text(info) if replace_text else None
+    if format == "PNG":
+        for key in _PROFILE_KEYS:
+            if isinstance(info.get(key), _PngText):
+                del info[key]
     exif_value = _bytes(info.get("exif"), "exif") if exif_changed else None
     xmp_value = _bytes(info.get("xmp", info.get("XML:com.adobe.xmp")), "xmp") if xmp_changed else None
     icc_value = _bytes(info.get("icc_profile"), "icc_profile") if icc_changed else None
     if format == "JXL" and icc_changed and icc_value == original_icc:
         icc_value = None
-    encoded = _rewrite_metadata(data, format, exif_value, xmp_value, icc_value, _text(info) if replace_text else None, new_dpi, remove_resolution)
+    encoded = _rewrite_metadata(data, format, exif_value, xmp_value, icc_value, chunks, new_dpi, remove_resolution)
     if output is not None:
         write_bytes(output, encoded)
     return encoded

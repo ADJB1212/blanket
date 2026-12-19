@@ -31,6 +31,13 @@ _HDR_LENGTHS = {b"cICP": 4, b"mDCV": 24, b"cLLI": 8}
 _WEBP_KEYS = {b"EXIF": "exif", b"XMP ": "xmp", b"ICCP": "icc_profile"}
 _TIFF_MAGIC = 42
 _JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
+_PROFILE_KEYS = ("exif", "xmp", "icc_profile")
+
+
+class _PngText(str):
+    """Distinguish a PNG text value from a profile with the same name."""
+
+    __slots__ = ()
 
 
 ORIENTATION_RE = re.compile(r'tiff:Orientation="([0-9])"|<tiff:Orientation>([0-9])</tiff:Orientation>')
@@ -350,10 +357,11 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
         if kind != b"iCCP" and keyword in info and not isinstance(info[keyword], str):
             # A text keyword must not override a typed chunk such as tRNS.
             return 0
+        text_type = _PngText if keyword in _PROFILE_KEYS else str
         if kind == b"tEXt":
             if stop - body > maximum:
                 return 0
-            info[keyword] = str(memoryview(payload)[body:stop], "latin-1")
+            info[keyword] = text_type(memoryview(payload)[body:stop], "latin-1")
             return stop - start
         if kind in (b"iCCP", b"zTXt"):
             if not payload.startswith(b"\0", body, stop):
@@ -362,7 +370,7 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
             if kind == b"iCCP":
                 info["icc_profile"] = raw
             else:
-                info[keyword] = raw.decode("latin-1")
+                info[keyword] = text_type(raw, "latin-1")
             return body - start + len(raw)
         if kind == b"iTXt" and body + 2 <= stop:
             compressed, method = payload[body : body + 2]
@@ -417,8 +425,11 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         if isinstance(dpi_val, (tuple, list)) and len(dpi_val) == 2 and not all(round(v) for v in dpi_val) and not exif_supplied:
             options["exif"] = b""
     values = []
-    for key in ("exif", "xmp", "icc_profile"):
+    for key in _PROFILE_KEYS:
         value = options.pop(key) if key in options else b"" if format == "JPEG" and key == "xmp" else image._metadata_value(key)
+        if isinstance(value, _PngText) and key not in keys and key in image.info:
+            # A literal PNG text keyword is saved through PngInfo below.
+            value = None
         tobytes = getattr(value, "tobytes", None) if key == "exif" else None
         if callable(tobytes):
             value = tobytes()
@@ -485,8 +496,8 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         if b"mDCV" in seen and b"cICP" not in seen:
             raise ValueError("mastering_display requires cicp metadata")
     if policy is not None:
-        info = policy.apply(dict(zip(("exif", "xmp", "icc_profile"), values, strict=True)))
-        values = [cast("bytes", info.get(key, b"")) for key in ("exif", "xmp", "icc_profile")]
+        info = policy.apply(dict(zip(_PROFILE_KEYS, values, strict=True)))
+        values = [cast("bytes", info.get(key, b"")) for key in _PROFILE_KEYS]
         filtered = []
         for kind, payload, after_idat in chunks:
             if kind not in (b"tEXt", b"zTXt", b"iTXt"):

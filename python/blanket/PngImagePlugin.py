@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from ._typing import Writable
 
 from ._blanket import _max_image_pixels
+from ._exif import _PngText
 from ._io import write_all
 from ._plugin import PluginImage
 
@@ -315,7 +316,7 @@ def verify_png(data: bytes) -> None:
     raise OSError("truncated PNG file")
 
 
-class iTXt(str):
+class iTXt(_PngText):
     """International text with its language and translated keyword."""
 
     lang: str
