@@ -125,12 +125,15 @@ fn planar_bytes<const C: usize>(source: &[u8], output: &mut [u8], divisor: f32, 
     }
 }
 
-pub(crate) fn parameters(values: Option<Vec<f32>>, channels: usize, default: f32, name: &str) -> PyResult<Vec<f32>> {
-    let values = values.unwrap_or_else(|| vec![default; channels]);
-    if values.len() != channels || values.iter().any(|value| !value.is_finite()) {
-        return Err(PyValueError::new_err(format!("{name} must contain {channels} finite float32 values")));
+pub(crate) fn parameters(values: Option<Vec<f32>>, channels: usize, default: f32, name: &str) -> PyResult<[f32; 4]> {
+    let mut result = [default; 4];
+    if let Some(values) = values {
+        if values.len() != channels || values.iter().any(|value| !value.is_finite()) {
+            return Err(PyValueError::new_err(format!("{name} must contain {channels} finite float32 values")));
+        }
+        result[..channels].copy_from_slice(&values);
     }
-    Ok(values)
+    Ok(result)
 }
 
 #[cfg(test)]
