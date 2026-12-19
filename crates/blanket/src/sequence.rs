@@ -155,7 +155,7 @@ pub(crate) fn _png_frame_plan(
         let records = (start..images.len()).map(|i| (i, None, durations[i], disposals[i], blends[i])).collect();
         return Ok((canvas, records));
     }
-    let mut records: Vec<PlannedFrame> = Vec::new();
+    let mut records: Vec<PlannedFrame> = Vec::with_capacity(images.len() - start);
     let mut comparison_base: Option<(usize, Option<Bounds>)> = None;
     for (position, frame) in images.iter().enumerate().skip(start) {
         let mut bbox = None;
