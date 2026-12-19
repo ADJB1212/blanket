@@ -88,7 +88,7 @@ class Normalize:
     def __call__(self, image: Image.Image) -> Image.Image:
         """Return an independent normalized float image."""
         mode = self._mode(image.mode)
-        image.load()
+        image._ensure_loaded()
         data = tensor_export(image._native, "HWC", True, self.mean, self.std)
         result = Image.frombytes(mode, image.size, data)
         result.info.update(image._metadata_info())
@@ -188,7 +188,7 @@ class Letterbox:
         fill = (self.fill,) * channels if isinstance(self.fill, (int, float)) else self.fill
         mean = (0.0,) * channels if self.mean is None else self.mean
         std = (1.0,) * channels if self.std is None else self.std
-        image.load()
+        image._ensure_loaded()
         data, box = _letterbox_tensor(image._native, self.size, self.resample, self.mode, (fill, mean, std))
         return data, (channels, height, width), LetterboxGeometry(image.size, box)
 
@@ -319,7 +319,7 @@ class TilePlan:
                 yield x * sx, y * sy
 
     def _export(self, image: Image.Image, normalize: bool, mean: Sequence[float] | None, std: Sequence[float] | None, fill: float) -> tuple[bytearray, tuple[int, int, int, int]]:
-        image.load()
+        image._ensure_loaded()
         columns, rows = self.grid_size
         width, height = self.padded_size
         data = _tile_export(image._native, self._geometry(), normalize, mean, std, fill)
