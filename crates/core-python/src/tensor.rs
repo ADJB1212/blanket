@@ -1,7 +1,8 @@
 //! Fused float32 and float16 tensor snapshots in contiguous HWC or CHW order.
 
+use std::simd::cmp::SimdPartialEq;
 use std::simd::num::{SimdInt, SimdUint};
-use std::simd::{Simd, ToBytes};
+use std::simd::{Select, Simd, ToBytes};
 
 use blanket_core::samples::{SampleReader, export_divisor};
 use blanket_core::{Image, PixelMode};
@@ -124,6 +125,8 @@ impl<'a> TensorInput<'a> {
             }
             return;
         }
+        let lab_masks: [Simd<u8, 16>; 3] =
+            std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| if (lane + offset).is_multiple_of(3) { 0 } else { 128 })));
         let interleaved_means: [Simd<f32, 16>; 4] =
             std::array::from_fn(|offset| Simd::from_array(std::array::from_fn(|lane| mean[(offset + lane) % channels])));
         let interleaved_stds: [Simd<f32, 16>; 4] =
@@ -147,7 +150,12 @@ impl<'a> TensorInput<'a> {
                         blanket_core::pixels::load_u16::<false>(block).cast()
                     }
                 } else {
-                    Simd::from_array(std::array::from_fn(|lane| read(index + lane)))
+                    let packed = Simd::<u8, 16>::from_slice(&source[index..]);
+                    if mode == PixelMode::One {
+                        packed.simd_ne(Simd::splat(0)).select(Simd::splat(255.0), Simd::splat(0.0))
+                    } else {
+                        (packed ^ lab_masks[index % 3]).cast()
+                    }
                 };
                 let means = interleaved_means[index % channels];
                 let stds = interleaved_stds[index % channels];

@@ -76,6 +76,21 @@ def test_other_bands(mode):
     np.testing.assert_array_equal(image.to_numpy(), expected)
 
 
+@pytest.mark.parametrize("mode", ["1", "LAB", "I;16B", "RGB;F", "RGBA"])
+@pytest.mark.parametrize("layout", ["HWC", "CHW"])
+@pytest.mark.parametrize("width", [0, 15, 16, 17, 16385])
+def test_half_precision_matches_rounded_float32(mode, layout, width):
+    image = Image.new(mode, (width, 1))
+    channels = len(image.getbands())
+    if width:
+        image.putpixel((width - 1, 0), 197 if channels == 1 else tuple(range(1, channels + 1)))
+    mean = tuple(i / 7 for i in range(channels))
+    full = image.to_numpy(layout=layout, mean=mean)
+    half = image.to_numpy(layout=layout, mean=mean, dtype="float16")
+    assert half.dtype == np.float16
+    np.testing.assert_array_equal(half, full.astype(np.float16))
+
+
 @pytest.mark.parametrize("export", ["to_numpy", "to_torch"])
 def test_ownership(export):
     image = Image.new("RGB", (3, 2), (10, 20, 30))
