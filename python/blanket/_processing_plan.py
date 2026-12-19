@@ -93,8 +93,15 @@ class ProcessingPlan:
             if name not in compile_table:
                 raise ValueError(f"unsupported CPU processing plan operation {name!r} for mode {mode}")
             table = compile_table[name](**arguments)
+            if len(table) == 256 and (tables is None or len(tables) == 1):
+                tables = (table if tables is None else tables[0].translate(table),)
+                continue
             bands = (table,) * channels if len(table) == 256 else tuple(table[start : start + 256] for start in range(0, len(table), 256))
-            tables = bands if tables is None else tuple(current.translate(next_band) for current, next_band in zip(tables, bands, strict=True))
+            if tables is None:
+                tables = bands
+            else:
+                current = tables * channels if len(tables) == 1 else tables
+                tables = tuple(a.translate(b) for a, b in zip(current, bands, strict=True))
         fused = None
         if tables is not None:
             fused = tables[0] if all(table == tables[0] for table in tables) else b"".join(tables)
