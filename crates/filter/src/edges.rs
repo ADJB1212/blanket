@@ -5,12 +5,13 @@ use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd};
 
 use blanket_core::buffers::reserved;
-use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above, should_parallel};
 use blanket_core::pixels::load;
 use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(filter_gradients, module)?)?;
@@ -118,7 +119,7 @@ pub(super) fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height
     let scale = 2.0 * (2.0 * outer + middle);
     let mut gx = zeros(source.len())?;
     let mut gy = zeros(source.len())?;
-    for y in 0..height {
+    let process = |(y, (gx, gy)): (usize, (&mut [f32], &mut [f32]))| {
         let above = &source[y.saturating_sub(1) * width..][..width];
         let row = &source[y * width..][..width];
         let below = &source[(y + 1).min(height - 1) * width..][..width];
@@ -135,19 +136,22 @@ pub(super) fn gradients<const VECTOR: bool>(source: &[f32], width: usize, height
                         / Simd::splat(scale);
                 let dy = ((bl - tl) * Simd::splat(outer) + (load(below, x) - load(above, x)) * Simd::splat(middle) + (br - tr) * Simd::splat(outer))
                     / Simd::splat(scale);
-                dx.copy_to_slice(&mut gx[y * width + x..]);
-                dy.copy_to_slice(&mut gy[y * width + x..]);
+                dx.copy_to_slice(&mut gx[x..]);
+                dy.copy_to_slice(&mut gy[x..]);
                 x += 8;
             }
         }
         for x in std::iter::once(0).chain(x..width) {
             let left = x.saturating_sub(1);
             let right = (x + 1).min(width - 1);
-            gx[y * width + x] =
-                ((above[right] - above[left]) * outer + (row[right] - row[left]) * middle + (below[right] - below[left]) * outer) / scale;
-            gy[y * width + x] =
-                ((below[left] - above[left]) * outer + (below[x] - above[x]) * middle + (below[right] - above[right]) * outer) / scale;
+            gx[x] = ((above[right] - above[left]) * outer + (row[right] - row[left]) * middle + (below[right] - below[left]) * outer) / scale;
+            gy[x] = ((below[left] - above[left]) * outer + (below[x] - above[x]) * middle + (below[right] - above[right]) * outer) / scale;
         }
+    };
+    if should_parallel(source.len(), width, 4 * CHUNK_PIXELS) {
+        gx.par_chunks_exact_mut(width).zip(gy.par_chunks_exact_mut(width)).enumerate().with_min_len(CHUNK_PIXELS.div_ceil(width)).for_each(process);
+    } else {
+        gx.chunks_exact_mut(width).zip(gy.chunks_exact_mut(width)).enumerate().for_each(process);
     }
     Ok((gx, gy))
 }
