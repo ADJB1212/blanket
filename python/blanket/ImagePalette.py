@@ -422,9 +422,9 @@ def _ramp(channels: int, reverse: bool) -> tuple[int, ...]:
 
 
 def _ramp_palette(mode: str, reverse: bool) -> ImagePalette:
-    palette = ImagePalette(mode)
-    palette.palette = list(_ramp(len(mode), reverse))
-    return palette
+    if mode not in ("RGB", "RGBA", "CMYK"):
+        raise ValueError("unsupported palette mode")
+    return ImagePalette(mode, list(_ramp(len(mode), reverse)))
 
 
 def negative(mode: str = "RGB") -> ImagePalette:
