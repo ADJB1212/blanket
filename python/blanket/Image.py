@@ -1954,14 +1954,16 @@ class Image:
         self._ensure_loaded()
         if self.mode not in ("L", "P"):
             raise ValueError("illegal image mode")
-        positions = [index(value) for value in dest_map]
         invalid = "dest_map must contain unique palette indices from 0 through 255"
-        if len(positions) > 256 or len(set(positions)) != len(positions):
-            raise ValueError(invalid)
+        positions = dest_map if type(dest_map) in (bytes, bytearray, range) else [index(value) for value in dest_map]
         try:
+            if len(positions) > 256:
+                raise ValueError(invalid)
             indices = bytes(positions)
         except (ValueError, OverflowError):
             raise ValueError(invalid) from None
+        if type(positions) is not range and len(set(indices)) != len(indices):
+            raise ValueError(invalid)
         palette_mode = self.palette.mode if self.mode == "P" and self.palette is not None else "RGB"
         if source_palette is None:
             entries = self.palette.tobytes() if self.mode == "P" and self.palette is not None else _GRAY_PALETTE
@@ -1974,14 +1976,14 @@ class Image:
         result._info = self._metadata_info()
         old_transparency = self.info.get("transparency")
         if isinstance(old_transparency, int):
-            if old_transparency in positions:
+            if 0 <= old_transparency < 256 and old_transparency in indices:
                 result.info["transparency"] = mapping[old_transparency]
             else:
                 result.info.pop("transparency", None)
         elif type(old_transparency) is bytes:
             result.info["transparency"] = indices.translate(old_transparency[:256].ljust(256, b"\xff"))
         elif isinstance(old_transparency, bytes):
-            result.info["transparency"] = bytes(old_transparency[slot] if slot < len(old_transparency) else 255 for slot in positions)
+            result.info["transparency"] = bytes(old_transparency[slot] if slot < len(old_transparency) else 255 for slot in indices)
         return result
 
     def putpixel(self, xy: tuple[int, int], value: float | tuple[int, ...]) -> None:
