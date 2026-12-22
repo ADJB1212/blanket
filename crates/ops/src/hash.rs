@@ -150,6 +150,18 @@ fn hash_pixels(pixels: &[u8], size: usize, side: usize, algorithm: &str) -> PyRe
             let threshold = (sum / pixels.len()) as u8;
             pack(pixels.iter().map(|&v| v > threshold))
         }
+        "difference" if size.is_multiple_of(8) => {
+            use std::simd::cmp::SimdPartialOrd;
+
+            let mut result = Vec::with_capacity(size * size / 8);
+            for row in pixels.chunks_exact(width) {
+                for (left, right) in row.as_chunks::<8>().0.iter().zip(row[1..].as_chunks::<8>().0) {
+                    let bits = Simd::from_array(*right).simd_gt(Simd::from_array(*left)).to_bitmask();
+                    result.push((bits as u8).reverse_bits());
+                }
+            }
+            result
+        }
         "difference" => pack_bits(size * size, pixels.chunks_exact(width).flat_map(|row| row.windows(2).map(|pair| pair[1] > pair[0]))),
         _ => phash(pixels, size, side),
     })
