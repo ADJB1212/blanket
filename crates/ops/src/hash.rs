@@ -64,7 +64,8 @@ fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Ve
         return pack((0..size * size).map(|i| i == 0 && pixels[0] != 0));
     }
     let cosines = cosine_basis(size, side);
-    let mut rows = vec![0.0; side * size];
+    let mut workspace = vec![0.0; (side + size) * size];
+    let (rows, coefficients) = workspace.split_at_mut(side * size);
     for (y, row) in pixels.chunks_exact(side).enumerate() {
         let end = if VECTOR { size / 4 * 4 } else { 0 };
         for k in (0..end).step_by(4) {
@@ -79,7 +80,6 @@ fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Ve
             rows[y * size + k] = row.iter().enumerate().map(|(x, &v)| (f64::from(v) - mean) * cosines[x * size + k]).sum();
         }
     }
-    let mut coefficients = vec![0.0; size * size];
     for ky in 0..size {
         let end = if VECTOR { size / 4 * 4 } else { 0 };
         for kx in (0..end).step_by(4) {
@@ -102,7 +102,7 @@ fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Ve
         }
     }
     let scratch = &mut rows[..coefficients.len()];
-    scratch.copy_from_slice(&coefficients);
+    scratch.copy_from_slice(coefficients);
     let median = median(scratch);
     pack(coefficients.iter().map(|&value| value > median))
 }
