@@ -76,6 +76,8 @@ def all_frames(image: Image | Sequence[Image], func: Callable[[Image], Image] | 
 
 def _copy_frames(source: Image, positions: range, func: Callable[[Image], Image] | None = None) -> list[Image]:
     """Copy selected frames without changing the source position or lazy cache."""
+    if type(source) is Image and func is None and source.n_frames == 1 and positions == range(1):
+        return [source.copy()]
     position = source.tell()
     frames = []
     try:
