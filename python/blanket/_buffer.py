@@ -238,6 +238,11 @@ class MappedImage(Image):
         return super().load(progress=progress, show_progress=show_progress)
 
     @override
+    def _ensure_loaded(self) -> None:
+        if self._mapping is None or type(self) is not MappedImage:
+            super()._ensure_loaded()
+
+    @override
     def _sync_palette(self) -> None:
         if self._mapping is None:
             super()._sync_palette()
