@@ -57,6 +57,15 @@ def test_color_tracks_color_and_ignores_layout_and_proportional_replication() ->
     assert green - blue >= 16
 
 
+@pytest.mark.parametrize("mode", ["RGBA", "RGBX"])
+def test_parallel_color_bins_match_packed_rgb(mode):
+    pixels = np.random.default_rng(42).integers(0, 256, (257, 513, 4), dtype=np.uint8)
+    image = Image.frombytes(mode, (513, 257), pixels.tobytes())
+    reference = Image.frombytes("RGB", image.size, pixels[:, :, :3].tobytes())
+    for size in (3, 8, 17):
+        assert ImageHash.colorhash(image, size) == ImageHash.colorhash(reference, size)
+
+
 def test_color_quantization_boundaries() -> None:
     assert ImageHash.colorhash(Image.new("RGB", (1, 1), (0, 64, 128))) == ImageHash.colorhash(Image.new("RGB", (1, 1), (63, 127, 191)))
     assert ImageHash.colorhash(Image.new("RGB", (1, 1), (64, 64, 128))) != ImageHash.colorhash(Image.new("RGB", (1, 1), (63, 64, 128)))
