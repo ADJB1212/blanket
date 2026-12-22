@@ -316,6 +316,13 @@ impl Image {
             let Some(counts) = py.detach(|| super::queries::byte_counts(data, maxcolors)) else { return Ok(None) };
             return Ok(Some(PyList::new(py, counts.into_iter().enumerate().filter(|&(_, n)| n != 0).map(|(v, n)| (n, v)))?.unbind()));
         }
+        if data.len() >= 4096 && py.detach(|| data[stride..] == data[..data.len() - stride]) {
+            if maxcolors == 0 {
+                return Ok(None);
+            }
+            let pixel = self.pixel_at(py, data, 0)?;
+            return Ok(Some(PyList::new(py, [(data.len() / stride, pixel)])?.unbind()));
+        }
         if maxcolors <= 256 && stride <= 8 {
             // A bounded open-addressed table avoids hashing a byte slice and
             // allocating a map entry for each distinct small pixel value.
