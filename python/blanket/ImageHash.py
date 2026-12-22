@@ -361,7 +361,7 @@ def _histogram_hash(image: Image.Image, hash_size: int, algorithm: str, mode: st
     image._ensure_loaded()
     if 0 in image.size:
         raise ValueError("cannot hash an empty image")
-    if image.mode == mode and image.bit_depth == 8:
+    if (image.mode == mode or (algorithm == "color" and image.mode in ("RGBA", "RGBX"))) and image.bit_depth == 8:
         packed = image_histogram_hash_native(image._native, size, algorithm)
         return ImageHash(int.from_bytes(packed, "big"), size)
     with ExitStack() as cleanup:

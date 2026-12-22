@@ -46,20 +46,21 @@ fn combine<const N: usize>(mut left: [u64; N], right: [u64; N]) -> [u64; N] {
     left
 }
 
-fn color_counts(pixels: &[u8]) -> [u64; 64] {
+fn color_counts<const C: usize>(pixels: &[u8]) -> [u64; 64] {
     use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
     use rayon::prelude::*;
 
-    let chunk = CHUNK_PIXELS * 3;
+    let chunk = CHUNK_PIXELS * C;
     if should_parallel(pixels.len(), chunk, MIN_PARALLEL_BYTES) {
-        return pixels.par_chunks(chunk).map(color_block).reduce(|| [0; 64], combine);
+        return pixels.par_chunks(chunk).map(color_block::<C>).reduce(|| [0; 64], combine);
     }
-    color_block(pixels)
+    color_block::<C>(pixels)
 }
 
-fn color_block(pixels: &[u8]) -> [u64; 64] {
+fn color_block<const C: usize>(pixels: &[u8]) -> [u64; 64] {
     let mut counts = [0; 64];
-    for &[r, g, b] in pixels.as_chunks::<3>().0 {
+    for pixel in pixels.as_chunks::<C>().0 {
+        let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
         let bin = usize::from(r >> 6) * 16 + usize::from(g >> 6) * 4 + usize::from(b >> 6);
         counts[bin] += 1;
     }
@@ -125,7 +126,7 @@ pub(super) fn image_histogram_hash_native<'py>(py: Python<'py>, image: &Image, s
         return Err(PyValueError::new_err("histogram hashes require nonempty 8-bit pixels"));
     }
     match algorithm {
-        "color" if image.pixel_mode() == PixelMode::Rgb => {}
+        "color" if matches!(image.pixel_mode(), PixelMode::Rgb | PixelMode::Rgba | PixelMode::Rgbx) => {}
         "crop-resistant" if image.pixel_mode() == PixelMode::L => {
             if image.width() < 3 || image.height() < 3 {
                 return Err(PyValueError::new_err("crop-resistant hashes require dimensions of at least 3x3"));
@@ -135,7 +136,8 @@ pub(super) fn image_histogram_hash_native<'py>(py: Python<'py>, image: &Image, s
     }
     let pixels = image.pixel_data()?;
     let packed = py.detach(|| match algorithm {
-        "color" => project(&color_counts(pixels), size * size),
+        "color" if image.pixel_mode() == PixelMode::Rgb => project(&color_counts::<3>(pixels), size * size),
+        "color" => project(&color_counts::<4>(pixels), size * size),
         _ => project(&texture_counts(pixels, image.width() as usize, image.height() as usize), size * size),
     });
     Ok(PyBytes::new(py, &packed))
@@ -155,14 +157,14 @@ mod tests {
 
     #[test]
     fn color_bins_include_endpoints_and_ignore_order() {
-        assert_eq!(color_counts(&[0, 0, 0, 255, 255, 255, 64, 128, 192, 63, 127, 191]), {
+        assert_eq!(color_counts::<3>(&[0, 0, 0, 255, 255, 255, 64, 128, 192, 63, 127, 191]), {
             let mut expected = [0; 64];
             for bin in [0, 63, 27, 6] {
                 expected[bin] = 1;
             }
             expected
         });
-        assert_eq!(color_counts(&[0, 255, 0, 255, 0, 0]), color_counts(&[255, 0, 0, 0, 255, 0]));
+        assert_eq!(color_counts::<3>(&[0, 255, 0, 255, 0, 0]), color_counts::<3>(&[255, 0, 0, 0, 255, 0]));
     }
 
     #[test]
@@ -204,7 +206,7 @@ mod tests {
         for (i, value) in storage[3..3 + 3 * 65].iter_mut().enumerate() {
             *value = (i * 37) as u8;
         }
-        let counts = color_counts(&storage[3..3 + 3 * 65]);
+        let counts = color_counts::<3>(&storage[3..3 + 3 * 65]);
         let scaled = counts.map(|count| count * 4);
         for size in [2, 3, 8, 9, 64] {
             assert_eq!(project(&counts, size * size), project(&scaled, size * size));
