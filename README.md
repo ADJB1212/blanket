@@ -202,6 +202,8 @@ config.set_max_image_pixels("10M")
 config.set_max_gpu_pixels(50_000_000)
 config.set_max_decoded_bytes("2GiB")
 config.set_decode_profile("strict")
+config.set_lazy_loading(True)
+config.set_frame_cache_size(4)
 ```
 
 | Setting        | Behavior                                                                                                                                                                                              |

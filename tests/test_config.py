@@ -7,7 +7,7 @@ import pytest
 from helpers import encode_image, png_chunk
 from PIL import Image as PillowImage
 
-from blanket import CodecResourceLimitError, CorruptImageError, Image, ImageFile, ImageGpu, ImagePalette, Video, _blanket, config
+from blanket import CodecResourceLimitError, CorruptImageError, Image, ImageFile, ImageGpu, ImagePalette, UnsupportedCodecError, Video, _blanket, config
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -119,6 +119,102 @@ def test_strict_animation(fmt, lazy):
         config.set_decode_profile("permissive")
         with pytest.warns(UserWarning, match="Invalid APNG"):
             assert Image.decode(invalid, lazy=lazy).n_frames == 1
+
+
+@pytest.mark.parametrize("fmt", ["GIF", "PNG", "WEBP", "TIFF"])
+@pytest.mark.parametrize("open_file", [False, True])
+def test_sequence_defaults(fmt, open_file):
+    frames = [PillowImage.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
+    data = encode_image(frames[0], fmt, save_all=True, append_images=frames[1:], duration=100)
+
+    def read(**options):
+        return Image.open(BytesIO(data), **options) if open_file else Image.decode(data, **options)
+
+    config.set_lazy_loading(True)
+    config.set_frame_cache_size(2)
+    assert config.get_lazy_loading()
+    assert config.get_frame_cache_size() == 2
+    with read(lazy=False) as image:
+        assert image._lazy_frames is None
+    with read(frame_cache_size=1) as image:
+        image.info["edit"] = True
+        image.seek(1)
+        image.seek(0)
+        assert "edit" not in image.info
+    with read() as image:
+        config.reset()
+        assert not config.get_lazy_loading()
+        assert config.get_frame_cache_size() == 1
+        image.info["edit"] = True
+        image.seek(1)
+        image.seek(0)
+        assert image.info["edit"]
+        image.seek(2)
+        image.seek(1)
+        image.seek(0)
+        assert "edit" not in image.info
+    with read() as image:
+        assert image._lazy_frames is None
+
+
+def test_explicit_lazy_uses_cache_default():
+    config.set_frame_cache_size(3)
+    data = Image.new("RGB", (8, 8)).encode("PNG")
+    with Image.decode(data, lazy=True) as image:
+        assert image._lazy_frames.capacity == 3
+
+
+def test_lazy_default_without_pixel_warning(monkeypatch):
+    config.set_lazy_loading(True)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", None)
+    first = Image.new("RGB", (8, 8), "red")
+    data = first.encode("PNG", save_all=True, append_images=[Image.new("RGB", first.size, "blue")])
+    with Image.decode(data) as image:
+        assert image._lazy_frames is not None
+
+
+def test_lazy_default_keeps_other_formats_readable():
+    config.set_lazy_loading(True)
+    data = Image.new("RGB", (8, 8), "red").encode("JPEG")
+    with Image.open(BytesIO(data)) as image, Image.decode(data) as decoded:
+        assert image.tobytes() == decoded.tobytes()
+    with pytest.raises(UnsupportedCodecError):
+        Image.decode(data, lazy=True)
+
+
+def test_truncated_jpeg_setting():
+    data = Image.new("RGB", (8, 8), "red").encode("JPEG")[:-2]
+    with Image.decode(data) as image:
+        with pytest.raises(OSError, match="broken data stream"):
+            image.load()
+        config.set_load_truncated_images(True)
+        assert ImageFile.LOAD_TRUNCATED_IMAGES
+        image.load()
+    config.set_decode_profile("strict")
+    with pytest.raises(CorruptImageError):
+        Image.open(BytesIO(data))
+    config.reset()
+    assert not ImageFile.LOAD_TRUNCATED_IMAGES
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    assert config.get_load_truncated_images()
+
+
+@pytest.mark.parametrize("value", [1, None, "false"])
+def test_invalid_decode_flags(value):
+    with pytest.raises(TypeError):
+        config.set_lazy_loading(value)
+    with pytest.raises(TypeError):
+        config.set_load_truncated_images(value)
+    assert not config.get_lazy_loading()
+    assert not config.get_load_truncated_images()
+
+
+@pytest.mark.parametrize("value,error", [(True, TypeError), (1.5, TypeError), ("2", TypeError), (None, TypeError), (0, ValueError), (-1, ValueError)])
+def test_invalid_frame_cache_size(value, error):
+    config.set_frame_cache_size(3)
+    with pytest.raises(error):
+        config.set_frame_cache_size(value)
+    assert config.get_frame_cache_size() == 3
 
 
 def test_toggle_determinism() -> None:

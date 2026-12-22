@@ -1,7 +1,7 @@
 """
 Configure process-wide Blanket settings before starting work.
 
-Decode profiles, resource limits, and CPU determinism apply across threads.
+Decode defaults, resource limits, and CPU determinism apply across threads.
 Call `reset()` to restore all import-time settings. To change only the decode
 profile, save its name with `get_decode_profile()` and pass it back to
 `set_decode_profile()` when finished.
@@ -11,10 +11,27 @@ __lazy_modules__ = {"re", "sys"}
 
 import re
 import sys
+from operator import index
 
-from . import Image, Video, _blanket
+from . import Image, ImageFile, Video, _blanket
 
-__all__ = ["disable_determinism", "enable_determinism", "get_decode_profile", "is_deterministic", "reset", "set_decode_profile", "set_max_decoded_bytes", "set_max_gpu_pixels", "set_max_image_pixels"]
+__all__ = [
+    "disable_determinism",
+    "enable_determinism",
+    "get_decode_profile",
+    "get_frame_cache_size",
+    "get_lazy_loading",
+    "get_load_truncated_images",
+    "is_deterministic",
+    "reset",
+    "set_decode_profile",
+    "set_frame_cache_size",
+    "set_lazy_loading",
+    "set_load_truncated_images",
+    "set_max_decoded_bytes",
+    "set_max_gpu_pixels",
+    "set_max_image_pixels",
+]
 
 _DEFAULT_IMAGE_PIXELS = _blanket._max_image_pixels()
 _DEFAULT_WARNING = Image.MAX_IMAGE_PIXELS
@@ -22,7 +39,12 @@ _DEFAULT_GPU_PIXELS = _blanket._max_gpu_pixels()
 _DEFAULT_BYTES = Video.MAX_DECODED_BYTES
 _DEFAULT_DETERMINISM = _blanket._deterministic_seed() is not None
 _DEFAULT_PROFILE = "permissive"
+_DEFAULT_LAZY_LOADING = False
+_DEFAULT_FRAME_CACHE_SIZE = 1
+_DEFAULT_LOAD_TRUNCATED_IMAGES = ImageFile.LOAD_TRUNCATED_IMAGES
 _decode_profile = _DEFAULT_PROFILE
+_lazy_loading = _DEFAULT_LAZY_LOADING
+_frame_cache_size = _DEFAULT_FRAME_CACHE_SIZE
 
 _COUNTS = {"": 1, "K": 10**3, "M": 10**6, "B": 10**9, "G": 10**9, "T": 10**12}
 _BYTES = {**_COUNTS, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12, "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3, "TIB": 1024**4}
@@ -93,6 +115,87 @@ def get_decode_profile() -> str:
 
     """
     return _decode_profile
+
+
+def set_lazy_loading(enabled: bool) -> None:
+    """
+    Choose whether to load sequence frames on demand by default.
+
+    Applies to GIF, PNG/APNG, WebP, and TIFF in `Image.open()` and
+    `Image.decode()`. Explicit `lazy` arguments override this setting.
+    Other formats keep their usual loading behavior.
+
+    Args:
+        enabled: Set to True to decode later frames on first access.
+
+    Raises:
+        TypeError: The value is not a boolean.
+    """
+    global _lazy_loading
+    if not isinstance(enabled, bool):
+        raise TypeError("lazy loading must be a bool")
+    _lazy_loading = enabled
+
+
+def get_lazy_loading() -> bool:
+    """Check whether new sequences load frames on demand by default (initially False)."""
+    return _lazy_loading
+
+
+def _validate_frame_cache_size(value: int) -> int:
+    if isinstance(value, bool):
+        raise TypeError("frame_cache_size must be an integer")
+    size = index(value)
+    if size < 1:
+        raise ValueError("frame_cache_size must be positive")
+    return size
+
+
+def set_frame_cache_size(value: int) -> None:
+    """
+    Set the default number of decoded frames retained per lazy image.
+
+    Eviction discards edits to a frame. An explicit `frame_cache_size` in
+    `Image.open()` or `Image.decode()` overrides this setting. Changing the
+    default leaves existing caches untouched.
+
+    Args:
+        value: Positive frame count including the current frame.
+
+    Raises:
+        TypeError: The value is a boolean or does not support integer indexing.
+        ValueError: The count is less than one.
+    """
+    global _frame_cache_size
+    _frame_cache_size = _validate_frame_cache_size(value)
+
+
+def get_frame_cache_size() -> int:
+    """Read the default capacity of each new lazy frame cache (initially one)."""
+    return _frame_cache_size
+
+
+def set_load_truncated_images(enabled: bool) -> None:
+    """
+    Control pixel access for recovered JPEGs via `ImageFile.LOAD_TRUNCATED_IMAGES`.
+
+    The permissive profile checks this flag at pixel access, even for an
+    already opened JPEG. Strict decoding always rejects missing end markers.
+
+    Args:
+        enabled: Set to True to allow loading a recovered JPEG.
+
+    Raises:
+        TypeError: The value is not a boolean.
+    """
+    if not isinstance(enabled, bool):
+        raise TypeError("load_truncated_images must be a bool")
+    ImageFile.LOAD_TRUNCATED_IMAGES = enabled
+
+
+def get_load_truncated_images() -> bool:
+    """Read the current `ImageFile.LOAD_TRUNCATED_IMAGES` flag (initially False)."""
+    return ImageFile.LOAD_TRUNCATED_IMAGES
 
 
 def enable_determinism() -> None:
@@ -245,8 +348,8 @@ def reset() -> None:
     """
     Restore all process-wide configuration settings to their import-time values.
 
-    This selects the permissive decode profile and restores CPU determinism,
-    the image pixel warning threshold, and the image, GPU, and video limits.
+    This restores the decode profile, lazy loading, frame cache size, truncated
+    JPEG policy, CPU determinism, pixel warning threshold, and resource limits.
     Use `set_decode_profile("permissive")` to change only the profile.
 
     Examples:
@@ -260,6 +363,9 @@ def reset() -> None:
 
     """
     set_decode_profile(_DEFAULT_PROFILE)
+    set_lazy_loading(_DEFAULT_LAZY_LOADING)
+    set_frame_cache_size(_DEFAULT_FRAME_CACHE_SIZE)
+    set_load_truncated_images(_DEFAULT_LOAD_TRUNCATED_IMAGES)
     _blanket._set_deterministic(_DEFAULT_DETERMINISM)
     _blanket._set_max_image_pixels(_DEFAULT_IMAGE_PIXELS)
     Image.MAX_IMAGE_PIXELS = _DEFAULT_WARNING

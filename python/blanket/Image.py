@@ -4412,8 +4412,8 @@ def open(
     mode: str = "r",
     formats: list[str] | tuple[str, ...] | None = None,
     *,
-    lazy: bool = False,
-    frame_cache_size: int = 1,
+    lazy: bool | None = None,
+    frame_cache_size: int | None = None,
     svg_size: tuple[int, int] | None = None,
     svg_dpi: float | None = None,
     progress: ProgressCallback | None = None,
@@ -4444,8 +4444,10 @@ def open(
         formats: Optional allowlist of format names to attempt.
         lazy: Decode GIF, WebP, PNG/APNG, or TIFF frames on demand. Frame zero
             is decoded immediately; encoded input is retained until close.
+            None uses `config.get_lazy_loading()` for supported formats.
         frame_cache_size: Maximum cached decoded frames, including the current
-            frame. Positive integer, used only with lazy=True. Edits to pixels,
+            frame. None uses `config.get_frame_cache_size()` (initially one).
+            Only used for lazy sequences. Edits to pixels,
             palettes, and metadata survive only while a frame remains cached.
             Animation cache misses replay original preceding frames; edits do
             not affect composition of other frames.
@@ -4491,9 +4493,10 @@ def open(
     from . import config
 
     validate_progress(progress, show_progress=show_progress)
-    frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
+    lazy, frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
     svg_size, svg_dpi = _svg_options(svg_size, svg_dpi)
     data = _read_bytes(fp)
+    header = None
     with progress_display(progress, show_progress=show_progress, description="Decoding") as report:
         if svg_size is None and svg_dpi is None:
             header = _checked_header(data, formats)
@@ -4503,7 +4506,7 @@ def open(
                     if not hasattr(fp, "read"):
                         image.filename = os.fspath(cast("FilePath", fp))
                     return image
-        image = _decode(data, formats, lazy, frame_cache_size, svg_size, svg_dpi, report)
+        image = _decode(data, formats, _use_lazy_frames(lazy, header), frame_cache_size, svg_size, svg_dpi, report)
     if not hasattr(fp, "read"):
         image.filename = os.fspath(cast("FilePath", fp))
     return image
@@ -4588,8 +4591,8 @@ def decode(
     data: Buffer,
     formats: list[str] | tuple[str, ...] | None = None,
     *,
-    lazy: bool = False,
-    frame_cache_size: int = 1,
+    lazy: bool | None = None,
+    frame_cache_size: int | None = None,
     svg_size: tuple[int, int] | None = None,
     svg_dpi: float | None = None,
     progress: ProgressCallback | None = None,
@@ -4607,8 +4610,10 @@ def decode(
     Args:
         data: Bytes or another buffer containing an encoded image.
         formats: Optional format allowlist, as in open().
-        lazy: Decode sequence frames on demand, as in open().
-        frame_cache_size: Maximum cached frames for lazy decoding.
+        lazy: Decode sequence frames on demand. None uses the configured
+            default for supported formats, as in open().
+        frame_cache_size: Maximum cached frames for lazy decoding. None
+            uses `config.get_frame_cache_size()`.
         svg_size: Exact SVG raster dimensions, as in open().
         svg_dpi: SVG physical-unit resolution, as in open(); exclusive with svg_size.
         progress: Callable receiving consecutive checkpoint numbers starting
@@ -4643,17 +4648,18 @@ def decode(
 
     """
     validate_progress(progress, show_progress=show_progress)
-    frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
+    lazy, frame_cache_size = _decode_options(formats, lazy, frame_cache_size)
     svg_size, svg_dpi = _svg_options(svg_size, svg_dpi)
     if not isinstance(data, bytes):
         try:
             data = _encoded_snapshot(data)
         except TypeError as error:
             raise TypeError("data must be a bytes-like object") from error
-    if svg_size is None and svg_dpi is None and MAX_IMAGE_PIXELS is not None:
-        _checked_header(data, formats)
+    header = None
+    if svg_size is None and svg_dpi is None and (MAX_IMAGE_PIXELS is not None or lazy is None):
+        header = _checked_header(data, formats)
     with progress_display(progress, show_progress=show_progress, description="Decoding") as report:
-        return _decode(data, formats, lazy, frame_cache_size, svg_size, svg_dpi, report)
+        return _decode(data, formats, _use_lazy_frames(lazy, header), frame_cache_size, svg_size, svg_dpi, report)
 
 
 def _svg_options(size: tuple[int, int] | None, dpi: float | None) -> tuple[tuple[int, int] | None, float | None]:
@@ -4681,18 +4687,26 @@ def _svg_options(size: tuple[int, int] | None, dpi: float | None) -> tuple[tuple
     return size, dpi
 
 
-def _decode_options(formats: list[str] | tuple[str, ...] | None, lazy: bool, frame_cache_size: int) -> int:
-    """Validate shared byte and file decoder options."""
+def _decode_options(formats: list[str] | tuple[str, ...] | None, lazy: bool | None, frame_cache_size: int | None) -> tuple[bool | None, int]:
+    """Resolve defaults, leaving lazy unset only when it depends on the format."""
+    from . import config
+
     if formats is not None and not isinstance(formats, (list, tuple)):
         raise TypeError("formats must be a list or tuple")
-    if not isinstance(lazy, bool):
+    if lazy is None:
+        if not config.get_lazy_loading():
+            lazy = False
+    elif not isinstance(lazy, bool):
         raise TypeError("lazy must be a bool")
-    if isinstance(frame_cache_size, bool):
-        raise TypeError("frame_cache_size must be an integer")
-    frame_cache_size = index(frame_cache_size)
-    if frame_cache_size < 1:
-        raise ValueError("frame_cache_size must be positive")
-    return frame_cache_size
+    size = config.get_frame_cache_size() if frame_cache_size is None else config._validate_frame_cache_size(frame_cache_size)
+    return lazy, size
+
+
+def _use_lazy_frames(lazy: bool | None, header: ImageHeader | None) -> bool:
+    """Apply the configured default only to formats with a frame index."""
+    if lazy is not None:
+        return lazy
+    return header is not None and header.format in ("GIF", "PNG", "WEBP", "TIFF")
 
 
 def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool, frame_cache_size: int, svg_size: tuple[int, int] | None = None, svg_dpi: float | None = None, progress: ProgressCallback | None = None) -> Image:

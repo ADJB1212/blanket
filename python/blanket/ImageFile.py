@@ -19,7 +19,7 @@ from ._blanket import PngStreamWriter, StreamingDecoder, UnidentifiedImageError
 from .Image import Image, _encoded_snapshot
 
 MAXBLOCK = 65536
-LOAD_TRUNCATED_IMAGES = False
+LOAD_TRUNCATED_IMAGES: bool = False
 
 if TYPE_CHECKING:
     import os
