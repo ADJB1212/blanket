@@ -89,9 +89,15 @@ fn update(raw: &[u8], pointer: u16, changes: Option<Vec<(u16, Option<Field>)>>) 
     };
     let root = tiff.append_directory(&mut output, tiff.root, &[(pointer, value)])?;
     output[4..8].copy_from_slice(&tiff.put_long(root));
-    let mut result = b"Exif\0\0".to_vec();
-    result.extend_from_slice(&output);
-    Ok(result)
+    Ok(output)
+}
+
+fn exif_bytes<'py>(py: Python<'py>, tiff: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    PyBytes::new_with(py, 6 + tiff.len(), |output| {
+        output[..6].copy_from_slice(b"Exif\0\0");
+        output[6..].copy_from_slice(tiff);
+        Ok(())
+    })
 }
 
 fn rational(tiff: &Tiff<'_>, value: f64) -> PyResult<[u8; 8]> {
@@ -143,7 +149,7 @@ fn set_gps(raw: &[u8], value: Option<Gps>) -> PyResult<Vec<u8>> {
 #[pyfunction]
 pub fn _set_gps<'py>(py: Python<'py>, raw: &[u8], value: Option<Gps>) -> PyResult<Bound<'py, PyBytes>> {
     let output = py.detach(|| set_gps(raw, value))?;
-    Ok(PyBytes::new(py, &output))
+    exif_bytes(py, &output)
 }
 
 fn validate_time(value: CaptureTime) -> PyResult<CaptureTime> {
@@ -243,7 +249,7 @@ fn set_capture_time(raw: &[u8], value: Option<CaptureTime>) -> PyResult<Vec<u8>>
 #[pyfunction]
 pub fn _set_capture_time<'py>(py: Python<'py>, raw: &[u8], value: Option<CaptureTime>) -> PyResult<Bound<'py, PyBytes>> {
     let output = py.detach(|| set_capture_time(raw, value))?;
-    Ok(PyBytes::new(py, &output))
+    exif_bytes(py, &output)
 }
 
 #[cfg(test)]
