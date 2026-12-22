@@ -322,6 +322,9 @@ fn decode_animation<T: CanvasSample>(
                 }
             }
         }
+        if terminal {
+            drop(std::mem::take(&mut buffer));
+        }
         if target.is_none_or(|target| target == frame_index as usize) {
             let indexed_with_clear = indexed_canvas && transparent_index.is_none() && canvas.iter().any(|pixel| pixel[3].into() == 0);
             let needs_alpha = bytes == 1
