@@ -36,6 +36,14 @@ def test_constant_color_budget_and_last_pixel(mode):
     assert sorted(image.getcolors(2)) == [(1, color[::-1]), (513 * 513 - 1, color)]
 
 
+def test_split_bands_have_independent_metadata_lists():
+    image = Image.new("RGB", (1, 1))
+    image.info["tags"] = ["a"]
+    red, green, blue = image.split()
+    red.info["tags"].append("b")
+    assert image.info["tags"] == green.info["tags"] == blue.info["tags"] == ["a"]
+
+
 def test_grayscale_snapshots_return_all_byte_values():
     raw = bytes(range(256)) * 5
     image = Image.frombytes("L", (256, 5), raw)

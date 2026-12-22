@@ -2669,11 +2669,13 @@ class Image:
         if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
             return (self.copy(),)
         bands = tuple(Image(native) for native in ops_split(self._native))
-        info = self._metadata_info()
-        if len(bands) > 1:
-            info.pop("transparency", None)
-        for band in bands:
-            band.info.update(info)
+        if bands:
+            first = bands[0]
+            first._info = self._metadata_info()
+            if len(bands) > 1:
+                first._info.pop("transparency", None)
+            for band in bands[1:]:
+                band._info = first._metadata_info()
         return bands
 
     def getbands(self) -> tuple[str, ...]:
