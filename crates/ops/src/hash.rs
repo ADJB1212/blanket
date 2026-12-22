@@ -57,7 +57,9 @@ fn cosine_basis(size: usize, side: usize) -> Arc<[f64]> {
 }
 
 fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Vec<u8> {
-    let mean = pixels.iter().map(|&v| f64::from(v)).sum::<f64>() / pixels.len() as f64;
+    // At most 256 * 256 bytes, so the sum is exact in both u32 and f64.
+    let sum: u32 = pixels.iter().map(|&v| u32::from(v)).sum();
+    let mean = f64::from(sum) / pixels.len() as f64;
     let cosines = cosine_basis(size, side);
     let mut rows = vec![0.0; side * size];
     for (y, row) in pixels.chunks_exact(side).enumerate() {
