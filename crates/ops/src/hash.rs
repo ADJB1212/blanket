@@ -60,6 +60,9 @@ fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Ve
     // At most 256 * 256 bytes, so the sum is exact in both u32 and f64.
     let sum: u32 = pixels.iter().map(|&v| u32::from(v)).sum();
     let mean = f64::from(sum) / pixels.len() as f64;
+    if pixels.iter().all(|&v| v == pixels[0]) {
+        return pack((0..size * size).map(|i| i == 0 && pixels[0] != 0));
+    }
     let cosines = cosine_basis(size, side);
     let mut rows = vec![0.0; side * size];
     for (y, row) in pixels.chunks_exact(side).enumerate() {
