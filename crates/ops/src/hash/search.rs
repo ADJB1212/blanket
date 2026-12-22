@@ -50,6 +50,9 @@ fn distance_within<const EARLY_EXIT: bool>(left: &[u8], right: &[u8], limit: usi
 pub(super) fn hash_nearest_neighbors(py: Python<'_>, query: &[u8], packed: &[u8], max_distance: usize) -> PyResult<Vec<(usize, usize)>> {
     let hashes = hash_chunks(packed, query.len())?;
     Ok(py.detach(|| {
+        if max_distance == 0 {
+            return hashes.enumerate().filter(|&(_, hash)| hash == query).map(|(i, _)| (i, 0)).collect();
+        }
         if query.len() == 8 && hashes.len() >= 256 {
             let word = u64::from_ne_bytes(query.try_into().unwrap());
             nearest_words(word, packed.as_chunks::<8>().0, max_distance)
