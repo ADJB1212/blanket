@@ -53,10 +53,9 @@ fn gps(tiff: &Tiff<'_>) -> PyResult<Option<Gps>> {
             if !value.is_finite() || *value < 0.0 {
                 return Err(invalid("invalid GPS altitude"));
             }
-            let reference = tiff.numbers(offset, 5)?.unwrap_or_else(|| vec![0.0]);
-            Some(match reference.as_slice() {
-                [0.0] => *value,
-                [1.0] => -*value,
+            Some(match tiff.numbers(offset, 5)?.as_deref() {
+                None | Some([0.0]) => *value,
+                Some([1.0]) => -*value,
                 _ => return Err(invalid("invalid GPS altitude reference")),
             })
         }
