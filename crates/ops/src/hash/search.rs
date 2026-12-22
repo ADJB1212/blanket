@@ -51,6 +51,9 @@ pub(super) fn hash_nearest_neighbors(py: Python<'_>, query: &[u8], packed: &[u8]
     let hashes = hash_chunks(packed, query.len())?;
     Ok(py.detach(|| {
         if max_distance == 0 {
+            if let Ok(word) = <&[u8; 8]>::try_from(query) {
+                return packed.as_chunks::<8>().0.iter().enumerate().filter(|&(_, hash)| hash == word).map(|(i, _)| (i, 0)).collect();
+            }
             return hashes.enumerate().filter(|&(_, hash)| hash == query).map(|(i, _)| (i, 0)).collect();
         }
         if query.len() == 8 && hashes.len() >= 256 {
