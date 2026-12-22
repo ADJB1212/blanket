@@ -5,7 +5,6 @@ use pyo3::types::PyBytes;
 
 use super::tiff::{Tiff, invalid, slice};
 
-type Dataset = (u8, u8, Vec<u8>);
 type DatasetRef<'a> = (u8, u8, &'a [u8]);
 type PyDataset<'py> = (u8, u8, Bound<'py, PyBytes>);
 
@@ -98,14 +97,16 @@ fn decode(raw: &[u8], collect: bool) -> PyResult<Vec<DatasetRef<'_>>> {
     Ok(result)
 }
 
-fn encode(datasets: &[Dataset]) -> PyResult<Vec<u8>> {
+fn encode<T: AsRef<[u8]>>(datasets: &[(u8, u8, T)]) -> PyResult<Vec<u8>> {
     let capacity = datasets.iter().try_fold(0_usize, |total, (_, _, bytes)| {
+        let bytes = bytes.as_ref();
         let length = u32::try_from(bytes.len()).map_err(|_| invalid("IPTC IIM dataset exceeds 4 GiB"))?;
         let header = if length < 0x8000 { 5 } else { 9 };
         total.checked_add(header).and_then(|n| n.checked_add(bytes.len())).ok_or_else(|| invalid("IPTC record size overflow"))
     })?;
     let mut result = blanket_core::buffers::reserved(capacity)?;
     for (record, dataset, bytes) in datasets {
+        let bytes = bytes.as_ref();
         let length = bytes.len() as u32;
         result.extend_from_slice(&[0x1c, *record, *dataset]);
         if length < 0x8000 {
@@ -271,9 +272,10 @@ pub fn _get_iptc<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Vec<PyDataset<'p
 }
 
 #[pyfunction]
-pub fn _rewrite_iptc<'py>(py: Python<'py>, data: &[u8], datasets: Vec<Dataset>) -> PyResult<Bound<'py, PyBytes>> {
+pub fn _rewrite_iptc<'py>(py: Python<'py>, data: &[u8], datasets: Vec<PyDataset<'py>>) -> PyResult<Bound<'py, PyBytes>> {
+    let fields: Vec<_> = datasets.iter().map(|(record, tag, payload)| (*record, *tag, payload.as_bytes())).collect();
     let output = py.detach(|| -> PyResult<Vec<u8>> {
-        let replacement = encode(&datasets)?;
+        let replacement = encode(&fields)?;
         Ok(record(data, Some(&replacement))?.1)
     })?;
     Ok(PyBytes::new(py, &output))
