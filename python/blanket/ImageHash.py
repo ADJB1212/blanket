@@ -282,9 +282,14 @@ def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metr
     if metric == "ssimulacra2" and min_score > 100:
         raise ValueError("min_score for SSIMULACRA2 must be at most 100")
 
+    from ._buffer import MappedImage
+
     rasters = []
     fingerprints = bytearray()
     for image in images:
+        if isinstance(image, MappedImage):
+            # Hash and score the same snapshot of live external storage.
+            image = image.copy()
         fingerprints.extend(_hash_bytes(image, 8, 32, "perceptual"))
         rasters.append(image._native)
     return hash_cluster_images(rasters, bytes(fingerprints), min(max_distance, 64), metric, min_score)

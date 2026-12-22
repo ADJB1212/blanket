@@ -183,6 +183,27 @@ def test_group_hashes_connects_transitive_matches_in_input_order() -> None:
     assert ImageHash.group_hashes([], 1) == []
 
 
+def test_cluster_images_uses_one_mapped_snapshot(monkeypatch):
+    from blanket._buffer import BufferMap
+
+    raw = bytearray([40] * 1024)
+    image = Image.frombuffer("L", (32, 32), raw)
+    reference = Image.new("L", image.size, 40)
+    snapshot = BufferMap.snapshot
+    calls = []
+
+    def read(mapping, palette):
+        result = snapshot(mapping, palette)
+        calls.append(mapping.mode)
+        raw[:] = bytes([200] * 1024)
+        return result
+
+    monkeypatch.setattr(BufferMap, "snapshot", read)
+    assert ImageHash.cluster_images([image, reference]) == [[0, 1]]
+    assert calls == ["L"]
+    assert image.getpixel((0, 0)) == 200
+
+
 def test_cluster_images_verifies_collision_and_groups_transitive_matches() -> None:
     a, bridge, b, unrelated = (Image.new("RGB", (32, 24), (value,) * 3) for value in (80, 100, 120, 230))
     other_size = Image.new("RGB", (24, 32), (80,) * 3)
