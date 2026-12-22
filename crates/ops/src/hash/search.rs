@@ -322,6 +322,9 @@ fn connect<E>(mut remaining: Vec<usize>, representatives: &mut [usize], mut matc
                     unmatched += 1;
                 }
             }
+            if unmatched == 0 {
+                return Ok(());
+            }
             remaining.truncate(unmatched);
         }
     }
