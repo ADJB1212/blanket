@@ -16,6 +16,53 @@ use super::validation::expected_len;
 use super::{Image, PixelMode};
 
 impl Image {
+    fn put_wide_bytes(&mut self, py: Python<'_>, source: &[u8], scale: f64, offset: f64) -> PyResult<()> {
+        let mode = self.mode;
+        let stride = self.raw_bytes_per_pixel();
+        let depth = self.bit_depth;
+        let length = source.len();
+        if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|pixels| Arc::strong_count(pixels) > 1) {
+            self.pixels = Some(Arc::new(super::alloc_pixels(length * stride)?));
+            self.shared_pixels = None;
+        } else {
+            self.ensure_owned()?;
+        }
+        let target = &mut self.write_pixels(py)?[..length * stride];
+        let mut write = || {
+            let convert = |v: u8| {
+                let value = f64::from(v) * scale + offset;
+                match mode {
+                    PixelMode::F => (value as f32).to_le_bytes(),
+                    PixelMode::L => (value.clamp(0.0, f64::from((1_u32 << depth) - 1)) as u32).to_le_bytes(),
+                    _ => integer_bytes(mode, value as i64),
+                }
+            };
+            if length < 512 {
+                for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {
+                    dst.copy_from_slice(&convert(v)[..stride]);
+                }
+                return;
+            }
+            let table: [[u8; 4]; 256] = std::array::from_fn(|i| convert(i as u8));
+            if stride == 4 {
+                for (dst, &v) in target.as_chunks_mut::<4>().0.iter_mut().zip(source) {
+                    *dst = table[usize::from(v)];
+                }
+            } else {
+                for (dst, &v) in target.as_chunks_mut::<2>().0.iter_mut().zip(source) {
+                    let [a, b, ..] = table[usize::from(v)];
+                    *dst = [a, b];
+                }
+            }
+        };
+        if length < 512 {
+            write();
+        } else {
+            py.detach(write);
+        }
+        Ok(())
+    }
+
     pub(super) fn pixel_at(&self, py: Python<'_>, pixels: &[u8], index: usize) -> PyResult<Py<PyAny>> {
         let channels = self.mode.channels();
         let offset = index * channels;
@@ -429,45 +476,7 @@ impl Image {
         if (self.mode.is_integer() || self.mode == PixelMode::F || self.mode == PixelMode::L && self.bit_depth > 8)
             && let Ok(bytes) = data.cast_exact::<PyBytes>()
         {
-            let mode = self.mode;
-            let stride = self.raw_bytes_per_pixel();
-            let depth = self.bit_depth;
-            let source = bytes.as_bytes();
-            if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|pixels| Arc::strong_count(pixels) > 1) {
-                self.pixels = Some(Arc::new(super::alloc_pixels(length * stride)?));
-                self.shared_pixels = None;
-            } else {
-                self.ensure_owned()?;
-            }
-            let target = &mut self.write_pixels(data.py())?[..length * stride];
-            data.py().detach(|| {
-                let convert = |v: u8| {
-                    let value = f64::from(v) * scale + offset;
-                    match mode {
-                        PixelMode::F => (value as f32).to_le_bytes(),
-                        PixelMode::L => (value.clamp(0.0, f64::from((1_u32 << depth) - 1)) as u32).to_le_bytes(),
-                        _ => integer_bytes(mode, value as i64),
-                    }
-                };
-                if length < 512 {
-                    for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {
-                        dst.copy_from_slice(&convert(v)[..stride]);
-                    }
-                    return;
-                }
-                let table: [[u8; 4]; 256] = std::array::from_fn(|i| convert(i as u8));
-                if stride == 4 {
-                    for (dst, &v) in target.as_chunks_mut::<4>().0.iter_mut().zip(source) {
-                        *dst = table[usize::from(v)];
-                    }
-                } else {
-                    for (dst, &v) in target.as_chunks_mut::<2>().0.iter_mut().zip(source) {
-                        let [a, b, ..] = table[usize::from(v)];
-                        *dst = [a, b];
-                    }
-                }
-            });
-            return Ok(());
+            return self.put_wide_bytes(data.py(), bytes.as_bytes(), scale, offset);
         }
         self.ensure_owned()?;
         if crate::samples::supported(self) && !self.mode.is_integer() {
