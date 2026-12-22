@@ -304,22 +304,18 @@ impl Image {
 
     pub fn getcolors(&self, py: Python<'_>, maxcolors: usize) -> PyResult<Option<Py<PyList>>> {
         let data = self.raw_data()?;
-        let stride = self.mode.channels()
-            * if self.mode.is_wide_scalar() {
-                self.mode.sample_bytes()
-            } else if self.bit_depth == 8 {
-                1
-            } else {
-                2
-            };
+        if data.is_empty() {
+            return Ok(Some(PyList::empty(py).unbind()));
+        }
+        if maxcolors == 0 {
+            return Ok(None);
+        }
+        let stride = self.raw_bytes_per_pixel();
         if stride == 1 {
             let Some(counts) = py.detach(|| super::queries::byte_counts(data, maxcolors)) else { return Ok(None) };
             return Ok(Some(PyList::new(py, counts.into_iter().enumerate().filter(|&(_, n)| n != 0).map(|(v, n)| (n, v)))?.unbind()));
         }
         if data.len() >= 4096 && py.detach(|| data[stride..] == data[..data.len() - stride]) {
-            if maxcolors == 0 {
-                return Ok(None);
-            }
             let pixel = self.pixel_at(py, data, 0)?;
             return Ok(Some(PyList::new(py, [(data.len() / stride, pixel)])?.unbind()));
         }
