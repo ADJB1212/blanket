@@ -15,7 +15,10 @@ fn gps(tiff: &Tiff<'_>) -> PyResult<Option<Gps>> {
     }
     let mut present = false;
     for tag in 1..=4 {
-        present |= tiff.find(offset, tag)?.is_some();
+        if tiff.find(offset, tag)?.is_some() {
+            present = true;
+            break;
+        }
     }
     if !present {
         return Ok(None);
