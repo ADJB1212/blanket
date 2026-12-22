@@ -273,10 +273,15 @@ class ImagePalette:
         colors = self._colors
         if colors is None:
             colors = self.colors
-        try:
-            return colors[color]
-        except KeyError as error:
-            slot = self._new_color_index(image, error)
+        if type(colors) is dict:
+            if (existing := colors.get(color)) is not None:
+                return existing
+            slot = self._new_color_index(image)
+        else:
+            try:
+                return colors[color]
+            except KeyError as error:
+                slot = self._new_color_index(image, error)
         if not isinstance(self._palette, bytearray):
             raise TypeError("color allocation requires a bytearray palette")
         offset = slot * len(self.mode)
