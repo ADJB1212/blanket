@@ -455,6 +455,12 @@ impl Image {
                     for (c, value) in values.iter_mut().enumerate() {
                         *value = tuple.get_borrowed_item(c)?.extract::<f64>()?;
                     }
+                } else if let Ok(list) = item.cast_exact::<PyList>()
+                    && list.len() == channels
+                {
+                    for (c, value) in values.iter_mut().enumerate() {
+                        *value = list.get_item(c)?.extract::<f64>()?;
+                    }
                 } else {
                     let samples: Vec<f64> = item.extract()?;
                     if samples.len() != channels {
