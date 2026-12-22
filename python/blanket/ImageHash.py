@@ -285,14 +285,17 @@ def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metr
     rasters = []
     fingerprints = bytearray()
     for image in images:
-        fingerprint = phash(image)
-        fingerprints.extend(int.to_bytes(fingerprint.value, 8, "big"))
+        fingerprints.extend(_hash_bytes(image, 8, 32, "perceptual"))
         rasters.append(image._native)
     return hash_cluster_images(rasters, bytes(fingerprints), min(max_distance, 64), metric, min_score)
 
 
 def _hash(image: Image.Image, hash_size: int, side: int, algorithm: str) -> ImageHash:
     """Compute an image hash with the given algorithm and dimensions."""
+    return ImageHash(int.from_bytes(_hash_bytes(image, hash_size, side, algorithm), "big"), hash_size)
+
+
+def _hash_bytes(image: Image.Image, hash_size: int, side: int, algorithm: str) -> bytes:
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a Blanket Image")
     size = image.size
@@ -300,15 +303,13 @@ def _hash(image: Image.Image, hash_size: int, side: int, algorithm: str) -> Imag
         raise ValueError("cannot hash an empty image")
     width, height = (hash_size + 1, hash_size) if algorithm == "difference" else (side, side)
     if size == (width, height) and image.mode == "L" and image.bit_depth == 8:
-        packed = image_hash_native(image._native, hash_size, side, algorithm)
-        return ImageHash(int.from_bytes(packed, "big"), hash_size)
+        return image_hash_native(image._native, hash_size, side, algorithm)
     with ExitStack() as cleanup:
         thumbnail = _hash_raster(image, "L", cleanup)
         if thumbnail.size != (width, height):
             thumbnail = thumbnail.resize((width, height), Image.Resampling.LANCZOS)
             cleanup.callback(thumbnail.close)
-        packed = image_hash_native(thumbnail._native, hash_size, side, algorithm)
-    return ImageHash(int.from_bytes(packed, "big"), hash_size)
+        return image_hash_native(thumbnail._native, hash_size, side, algorithm)
 
 
 def average_hash(image: Image.Image, hash_size: int = 8) -> ImageHash:
