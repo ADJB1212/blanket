@@ -258,6 +258,10 @@ fn decode_animation<T: CanvasSample>(
         }
         let terminal = frame_index + 1 == count || target == Some(frame_index as usize);
         let restore_previous = control.is_some_and(|c| c.dispose_op == png::DisposeOp::Previous) && !terminal;
+        // Decoding still validates the stream. Indexed frames can promote the canvas.
+        if !indexed && restore_previous && target.is_some() && !(default_image && frame_index == 0) {
+            continue;
+        }
         if terminal {
             drop(std::mem::take(&mut previous));
         }
