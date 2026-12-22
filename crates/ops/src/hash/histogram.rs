@@ -82,9 +82,28 @@ fn texture_counts(pixels: &[u8], width: usize, height: usize) -> [u64; 256] {
 }
 
 fn texture_rows(pixels: &[u8], width: usize, rows: std::ops::Range<usize>) -> [u64; 256] {
+    use std::simd::Select;
+    use std::simd::cmp::SimdPartialOrd;
+
+    use blanket_core::pixels::Bytes;
+
     let mut counts = [0; 256];
+    let end = 1 + (width - 2) / 16 * 16;
     for y in rows {
-        for x in 1..width - 1 {
+        for x in (1..end).step_by(16) {
+            let i = y * width + x;
+            let center = Bytes::from_slice(&pixels[i..]);
+            let neighbors = [i - width - 1, i - width, i - width + 1, i + 1, i + width + 1, i + width, i + width - 1, i - 1];
+            let mut bins = Bytes::splat(0);
+            for (bit, index) in neighbors.into_iter().enumerate() {
+                let mask = Bytes::from_slice(&pixels[index..]).simd_ge(center);
+                bins |= mask.select(Bytes::splat(1 << bit), Bytes::splat(0));
+            }
+            for bin in bins.to_array() {
+                counts[usize::from(bin)] += 1;
+            }
+        }
+        for x in end..width - 1 {
             let i = y * width + x;
             let neighbors = [i - width - 1, i - width, i - width + 1, i + 1, i + width + 1, i + width, i + width - 1, i - 1];
             let mut bin = 0;
@@ -144,6 +163,29 @@ mod tests {
             expected
         });
         assert_eq!(color_counts(&[0, 255, 0, 255, 0, 0]), color_counts(&[255, 0, 0, 0, 255, 0]));
+    }
+
+    #[test]
+    fn texture_blocks_match_scalar_counts() {
+        for (width, height) in [(17, 4), (18, 5), (19, 7), (34, 4), (513, 521)] {
+            let len = width * height;
+            let storage: Vec<_> = (0..len + 2).map(|i| (i * 73 + i / 17) as u8).collect();
+            let pixels = &storage[1..=len];
+            let mut expected = [0; 256];
+            for y in 1..height - 1 {
+                for x in 1..width - 1 {
+                    let i = y * width + x;
+                    let above = i - width;
+                    let below = i + width;
+                    let mut bin = 0;
+                    for pos in [i - 1, below - 1, below, below + 1, i + 1, above + 1, above, above - 1] {
+                        bin = 2 * bin + usize::from(pixels[pos] >= pixels[i]);
+                    }
+                    expected[bin] += 1;
+                }
+            }
+            assert_eq!(texture_counts(pixels, width, height), expected);
+        }
     }
 
     #[test]
