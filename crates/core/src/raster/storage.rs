@@ -256,10 +256,9 @@ impl Image {
         Ok(Self { width, height, mode, pixels: Some(Arc::new(pixels)), bit_depth, format, .. })
     }
 
-    pub(super) fn color_count_list<'py>(&self, py: Python<'py>, entries: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyList>> {
-        let width = self.width as usize;
+    pub(super) fn color_count_list<'py>(&self, py: Python<'py>, data: &[u8], entries: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyList>> {
         let items = entries.into_iter().map(|(count, i)| {
-            let pixel = self.getpixel(py, ((i % width) as i64, (i / width) as i64))?;
+            let pixel = self.pixel_at(py, data, i)?;
             Ok((count, pixel).into_pyobject(py)?.into_any())
         });
         Ok(super::pixels::pixel_sequence(py, items, false)?.cast_into::<PyList>()?)

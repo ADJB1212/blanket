@@ -16,6 +16,46 @@ use super::validation::expected_len;
 use super::{Image, PixelMode};
 
 impl Image {
+    pub(super) fn pixel_at(&self, py: Python<'_>, pixels: &[u8], index: usize) -> PyResult<Py<PyAny>> {
+        let channels = self.mode.channels();
+        let offset = index * channels;
+        if self.mode.is_float() && channels > 1 {
+            return Ok(PyTuple::new(py, (0..channels).map(|c| float_value(&pixels[(offset + c) * 4..(offset + c + 1) * 4])))?.into_any().unbind());
+        }
+        if self.mode == PixelMode::F {
+            return Ok(float_value(&pixels[offset * 4..offset * 4 + 4]).into_pyobject(py)?.into_any().unbind());
+        }
+        if self.mode.is_integer() {
+            let start = offset * self.mode.sample_bytes();
+            return Ok(integer_value(self.mode, &pixels[start..start + self.mode.sample_bytes()]).into_pyobject(py)?.into_any().unbind());
+        }
+        if self.bit_depth > 8 {
+            let sample = |i: usize| u16::from_le_bytes([pixels[2 * i], pixels[2 * i + 1]]);
+            return Ok(match self.mode {
+                PixelMode::One | PixelMode::L => sample(offset).into_pyobject(py)?.into_any().unbind(),
+                PixelMode::La | PixelMode::PremulLa | PixelMode::Pa => (sample(offset), sample(offset + 1)).into_pyobject(py)?.into_any().unbind(),
+                PixelMode::Rgb | PixelMode::Hsv | PixelMode::YCbCr | PixelMode::Lab => {
+                    (sample(offset), sample(offset + 1), sample(offset + 2)).into_pyobject(py)?.into_any().unbind()
+                }
+                PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx | PixelMode::Cmyk => {
+                    (sample(offset), sample(offset + 1), sample(offset + 2), sample(offset + 3)).into_pyobject(py)?.into_any().unbind()
+                }
+                _ => unreachable!(),
+            });
+        }
+        Ok(match self.mode {
+            PixelMode::One | PixelMode::L => pixels[offset].into_pyobject(py)?.into_any().unbind(),
+            PixelMode::La | PixelMode::PremulLa | PixelMode::Pa => (pixels[offset], pixels[offset + 1]).into_pyobject(py)?.into_any().unbind(),
+            PixelMode::Rgb | PixelMode::Hsv | PixelMode::YCbCr | PixelMode::Lab => {
+                (pixels[offset], pixels[offset + 1], pixels[offset + 2]).into_pyobject(py)?.into_any().unbind()
+            }
+            PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx | PixelMode::Cmyk => {
+                (pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3]).into_pyobject(py)?.into_any().unbind()
+            }
+            _ => unreachable!(),
+        })
+    }
+
     fn put_byte_data(&mut self, data: &Bound<'_, PyAny>, length: usize, scale: f64, offset: f64) -> PyResult<bool> {
         let py = data.py();
         let bytes = data.cast_exact::<PyBytes>().ok().map(|b| b.as_bytes());
@@ -289,7 +329,7 @@ impl Image {
             });
             let Some(counts) = counts else { return Ok(None) };
             let entries: Vec<_> = counts.into_iter().filter(|entry| entry.1 != 0).map(|(_, count, i)| (count, i)).collect();
-            return Ok(Some(self.color_count_list(py, entries)?.unbind()));
+            return Ok(Some(self.color_count_list(py, data, entries)?.unbind()));
         }
         let counts = py.detach(|| match stride {
             2 => count_colors_map::<2>(data, maxcolors),
@@ -310,7 +350,7 @@ impl Image {
             }
         });
         let Some(counts) = counts else { return Ok(None) };
-        Ok(Some(self.color_count_list(py, counts)?.unbind()))
+        Ok(Some(self.color_count_list(py, data, counts)?.unbind()))
     }
 
     pub fn putpixel(&mut self, xy: (i64, i64), value: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -685,43 +725,7 @@ impl Image {
         if x < 0 || y < 0 || x >= i64::from(self.width) || y >= i64::from(self.height) {
             return Err(PyIndexError::new_err("image index out of range"));
         }
-        let channels = self.mode.channels();
-        let offset = (y as usize * self.width as usize + x as usize) * channels;
-        if self.mode.is_float() && channels > 1 {
-            return Ok(PyTuple::new(py, (0..channels).map(|c| float_value(&pixels[(offset + c) * 4..(offset + c + 1) * 4])))?.into_any().unbind());
-        }
-        if self.mode == PixelMode::F {
-            return Ok(float_value(&pixels[offset * 4..offset * 4 + 4]).into_pyobject(py)?.into_any().unbind());
-        }
-        if self.mode.is_integer() {
-            let start = offset * self.mode.sample_bytes();
-            return Ok(integer_value(self.mode, &pixels[start..start + self.mode.sample_bytes()]).into_pyobject(py)?.into_any().unbind());
-        }
-        if self.bit_depth > 8 {
-            let sample = |i: usize| u16::from_le_bytes([pixels[2 * i], pixels[2 * i + 1]]);
-            return Ok(match self.mode {
-                PixelMode::One | PixelMode::L => sample(offset).into_pyobject(py)?.into_any().unbind(),
-                PixelMode::La | PixelMode::PremulLa | PixelMode::Pa => (sample(offset), sample(offset + 1)).into_pyobject(py)?.into_any().unbind(),
-                PixelMode::Rgb | PixelMode::Hsv | PixelMode::YCbCr | PixelMode::Lab => {
-                    (sample(offset), sample(offset + 1), sample(offset + 2)).into_pyobject(py)?.into_any().unbind()
-                }
-                PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx | PixelMode::Cmyk => {
-                    (sample(offset), sample(offset + 1), sample(offset + 2), sample(offset + 3)).into_pyobject(py)?.into_any().unbind()
-                }
-                _ => unreachable!(),
-            });
-        }
-        Ok(match self.mode {
-            PixelMode::One | PixelMode::L => pixels[offset].into_pyobject(py)?.into_any().unbind(),
-            PixelMode::La | PixelMode::PremulLa | PixelMode::Pa => (pixels[offset], pixels[offset + 1]).into_pyobject(py)?.into_any().unbind(),
-            PixelMode::Rgb | PixelMode::Hsv | PixelMode::YCbCr | PixelMode::Lab => {
-                (pixels[offset], pixels[offset + 1], pixels[offset + 2]).into_pyobject(py)?.into_any().unbind()
-            }
-            PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx | PixelMode::Cmyk => {
-                (pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3]).into_pyobject(py)?.into_any().unbind()
-            }
-            _ => unreachable!(),
-        })
+        self.pixel_at(py, pixels, y as usize * self.width as usize + x as usize)
     }
 
     pub fn palette_data<'py>(&self, py: Python<'py>) -> Option<(&'static str, Bound<'py, PyBytes>)> {
