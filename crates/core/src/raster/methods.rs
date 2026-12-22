@@ -357,13 +357,13 @@ impl Image {
     }
 
     pub fn putpixel(&mut self, xy: (i64, i64), value: &Bound<'_, PyAny>) -> PyResult<()> {
-        self.ensure_owned()?;
         self.raw_data()?;
         let x = if xy.0 < 0 { xy.0 + i64::from(self.width) } else { xy.0 };
         let y = if xy.1 < 0 { xy.1 + i64::from(self.height) } else { xy.1 };
         if x < 0 || y < 0 || x >= i64::from(self.width) || y >= i64::from(self.height) {
             return Err(PyIndexError::new_err("image index out of range"));
         }
+        self.ensure_owned()?;
         if self.mode.is_float() && self.mode.channels() > 1 {
             let values: Vec<f32> = value.extract()?;
             if values.len() != self.mode.channels() {
