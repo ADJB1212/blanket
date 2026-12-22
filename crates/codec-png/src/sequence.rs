@@ -276,6 +276,7 @@ fn decode_animation<T: CanvasSample>(
         }
         if restore_previous {
             previous.clear();
+            previous.try_reserve_exact(output.width as usize * output.height as usize).map_err(|_| "cannot allocate APNG snapshot")?;
             for row in y..y + output.height {
                 let start = row as usize * width as usize + x as usize;
                 previous.extend_from_slice(&canvas[start..start + output.width as usize]);
