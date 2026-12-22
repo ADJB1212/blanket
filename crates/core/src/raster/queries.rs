@@ -222,6 +222,19 @@ pub(super) fn float_extrema<const C: usize>(data: &[u8]) -> [(f32, f32); C] {
 }
 
 pub(super) fn integer_extrema(data: &[u8], mode: super::PixelMode) -> (i64, i64) {
+    use rayon::prelude::*;
+
+    const BLOCK: usize = 256 << 10;
+    if crate::parallel::should_parallel(data.len(), BLOCK, 4 << 20) {
+        return data
+            .par_chunks(BLOCK)
+            .map(|block| integer_extrema_block(block, mode))
+            .reduce(|| (i64::MAX, i64::MIN), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+    }
+    integer_extrema_block(data, mode)
+}
+
+fn integer_extrema_block(data: &[u8], mode: super::PixelMode) -> (i64, i64) {
     use std::simd::cmp::SimdOrd;
     use std::simd::num::{SimdInt, SimdUint};
     use std::simd::{Simd, ToBytes};
