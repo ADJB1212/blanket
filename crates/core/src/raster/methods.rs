@@ -426,11 +426,12 @@ impl Image {
         if self.bit_depth == 8 && self.mode.channels() == 1 && self.put_byte_data(data, length, scale, offset)? {
             return Ok(());
         }
-        if (self.mode.is_integer() || self.mode == PixelMode::F)
+        if (self.mode.is_integer() || self.mode == PixelMode::F || self.mode == PixelMode::L && self.bit_depth > 8)
             && let Ok(bytes) = data.cast_exact::<PyBytes>()
         {
             let mode = self.mode;
-            let stride = mode.sample_bytes();
+            let stride = self.raw_bytes_per_pixel();
+            let depth = self.bit_depth;
             let source = bytes.as_bytes();
             if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|pixels| Arc::strong_count(pixels) > 1) {
                 self.pixels = Some(Arc::new(super::alloc_pixels(length * stride)?));
@@ -442,7 +443,11 @@ impl Image {
             data.py().detach(|| {
                 let convert = |v: u8| {
                     let value = f64::from(v) * scale + offset;
-                    if mode == PixelMode::F { (value as f32).to_le_bytes() } else { integer_bytes(mode, value as i64) }
+                    match mode {
+                        PixelMode::F => (value as f32).to_le_bytes(),
+                        PixelMode::L => (value.clamp(0.0, f64::from((1_u32 << depth) - 1)) as u32).to_le_bytes(),
+                        _ => integer_bytes(mode, value as i64),
+                    }
                 };
                 if length < 512 {
                     for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {

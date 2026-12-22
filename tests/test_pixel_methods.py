@@ -36,6 +36,17 @@ def test_constant_color_budget_and_last_pixel(mode):
     assert sorted(image.getcolors(2)) == [(1, color[::-1]), (513 * 513 - 1, color)]
 
 
+@pytest.mark.parametrize("depth", [10, 12, 16])
+@pytest.mark.parametrize("length", [11, 512, 513])
+def test_high_depth_gray_byte_writes(depth, length):
+    raw = (bytes(range(256)) * 3)[:length]
+    source = Image.new("L", (513, 1), 87).convert("L", bit_depth=depth)
+    expected, actual = source.copy(), source.copy()
+    expected.putdata(list(raw), 300.5, -150)
+    actual.putdata(raw, 300.5, -150)
+    assert actual.tobytes() == expected.tobytes()
+
+
 def test_split_bands_have_independent_metadata_lists():
     image = Image.new("RGB", (1, 1))
     image.info["tags"] = ["a"]
