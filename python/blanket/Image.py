@@ -2723,8 +2723,11 @@ class Image:
         self._ensure_loaded()
         channel = self._channel_index(channel)
         if self.mode in ("1", "P", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"):
-            return self.copy()
-        result = Image(self._native.getchannel(channel))
+            if type(self) is not Image:
+                return self.copy()
+            result = Image(self._native.copy())
+        else:
+            result = Image(self._native.getchannel(channel))
         result._info = self._metadata_info()
         if len(self.getbands()) > 1:
             result.info.pop("transparency", None)
