@@ -101,9 +101,17 @@ pub(super) fn put_sample_pixel(pixels: &mut [u8], value: &Bound<'_, PyAny>, chan
     if channels > 1 && value.len()? != channels {
         return Err(PyValueError::new_err("wrong number of color components"));
     }
-    for (c, sample) in samples[..channels].iter_mut().enumerate() {
-        let number = if channels == 1 { value.extract::<f64>()? } else { value.get_item(c)?.extract::<f64>()? };
-        *sample = (number * scale + offset).clamp(0.0, f64::from(maximum)) as u16;
+    let convert = |number: f64| (number * scale + offset).clamp(0.0, f64::from(maximum)) as u16;
+    if channels == 1 {
+        samples[0] = convert(value.extract()?);
+    } else if let Ok(tuple) = value.cast_exact::<PyTuple>() {
+        for (sample, component) in samples.iter_mut().zip(tuple.iter_borrowed()) {
+            *sample = convert(component.extract()?);
+        }
+    } else {
+        for (c, sample) in samples[..channels].iter_mut().enumerate() {
+            *sample = convert(value.get_item(c)?.extract()?);
+        }
     }
     for (dst, sample) in pixels.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
         *dst = sample.to_le_bytes();
