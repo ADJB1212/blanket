@@ -427,6 +427,26 @@ impl Image {
             return Ok(());
         }
         self.ensure_owned()?;
+        if (self.mode.is_integer() || self.mode == PixelMode::F)
+            && let Ok(bytes) = data.cast_exact::<PyBytes>()
+        {
+            let mode = self.mode;
+            let stride = mode.sample_bytes();
+            let source = bytes.as_bytes();
+            let target = &mut self.write_pixels(data.py())?[..length * stride];
+            data.py().detach(|| {
+                let convert = |v: u8| {
+                    let value = f64::from(v) * scale + offset;
+                    if mode == PixelMode::F { (value as f32).to_le_bytes() } else { integer_bytes(mode, value as i64) }
+                };
+                let table: Option<[[u8; 4]; 256]> = (length >= 512).then(|| std::array::from_fn(|i| convert(i as u8)));
+                for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {
+                    let sample = table.as_ref().map_or_else(|| convert(v), |lut| lut[usize::from(v)]);
+                    dst.copy_from_slice(&sample[..stride]);
+                }
+            });
+            return Ok(());
+        }
         if crate::samples::supported(self) && !self.mode.is_integer() {
             let channels = self.mode.channels();
             let maximum = crate::samples::maximum(self);
