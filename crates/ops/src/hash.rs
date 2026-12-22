@@ -137,7 +137,8 @@ fn hash_pixels(pixels: &[u8], size: usize, side: usize, algorithm: &str) -> PyRe
     Ok(match algorithm {
         "average" => {
             let sum: usize = pixels.iter().map(|&v| usize::from(v)).sum();
-            pack(pixels.iter().map(|&v| usize::from(v) * pixels.len() > sum))
+            let threshold = (sum / pixels.len()) as u8;
+            pack(pixels.iter().map(|&v| v > threshold))
         }
         "difference" => pack((0..size * size).map(|i| {
             let offset = i / size * width + i % size;
