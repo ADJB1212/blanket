@@ -59,12 +59,12 @@ fn cosine_basis(size: usize, side: usize) -> Arc<[f64]> {
 }
 
 fn phash_impl<const VECTOR: bool>(pixels: &[u8], size: usize, side: usize) -> Vec<u8> {
+    if let Some([value]) = blanket_kernels::ops::constant_pixel::<1>(pixels) {
+        return pack((0..size * size).map(|i| i == 0 && value != 0));
+    }
     // At most 256 * 256 bytes, so the sum is exact in both u32 and f64.
     let sum: u32 = pixels.iter().map(|&v| u32::from(v)).sum();
     let mean = f64::from(sum) / pixels.len() as f64;
-    if pixels.iter().all(|&v| v == pixels[0]) {
-        return pack((0..size * size).map(|i| i == 0 && pixels[0] != 0));
-    }
     let cosines = cosine_basis(size, side);
     let mut workspace = vec![0.0; (side + size) * size];
     let (rows, coefficients) = workspace.split_at_mut(side * size);
