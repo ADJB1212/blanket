@@ -488,8 +488,9 @@ def _sidecar_packet(raw: bytes, policy: MetadataPolicy | None) -> bytes | None:
     """Apply the embedded XMP retention rules to a sidecar packet."""
     if policy is not None and not isinstance(policy, MetadataPolicy):
         raise TypeError("policy must be a MetadataPolicy or None")
-    info: dict[object, object] = {"xmp": raw}
-    value = (policy.apply(info) if policy is not None else info).get("xmp")
+    if policy is None:
+        return raw or None
+    value = policy.apply({"xmp": raw}).get("xmp")
     return value if isinstance(value, bytes) and value else None
 
 
