@@ -95,6 +95,18 @@ pub(super) fn hash_group(py: Python<'_>, packed: &[u8], width: usize, max_distan
         if hashes.len() > 0 && max_distance >= width.saturating_mul(8) {
             return vec![(0..hashes.len()).collect()];
         }
+        if max_distance == 0 {
+            let mut groups = Vec::new();
+            let mut indices = FxHashMap::default();
+            for (position, hash) in hashes.enumerate() {
+                let index = *indices.entry(hash).or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+                groups[index].push(position);
+            }
+            return groups;
+        }
         group_hashes(hashes, max_distance)
     }))
 }
