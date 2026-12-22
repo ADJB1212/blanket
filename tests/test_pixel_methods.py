@@ -11,6 +11,31 @@ from PIL import Image as PIL
 from blanket import Image
 
 
+@pytest.mark.parametrize("mode", ["I", "I;16", "I;16B", "I;16L", "I;16N", "F"])
+@pytest.mark.parametrize("length", [0, 17, 511, 512, 513])
+@pytest.mark.parametrize("scale,offset", [(1, 0), (-1.25, 23.5), (1e20, -44), (float("inf"), 0)])
+def test_wide_byte_writes_match_sequence(mode, length, scale, offset):
+    raw = (bytes(range(256)) * 3)[:length]
+    source = Image.new(mode, (513, 1), 7)
+    expected, actual = source.copy(), source.copy()
+    expected.putdata(list(raw), scale, offset)
+    actual.putdata(raw, scale, offset)
+    assert actual.tobytes() == expected.tobytes()
+    assert source.getdata() == [7] * 513
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "RGB;F", "RGBA;F"])
+def test_constant_color_budget_and_last_pixel(mode):
+    color = (1, 2, 3, 4)[: Image.getmodebands(mode)]
+    image = Image.new(mode, (513, 513), color)
+    assert image.getcolors(0) is None
+    assert image.getcolors(1) == [(513 * 513, color)]
+    assert image.get_flattened_data() == (color,) * (513 * 513)
+    image.putpixel((-1, -1), color[::-1])
+    assert image.getcolors(1) is None
+    assert sorted(image.getcolors(2)) == [(1, color[::-1]), (513 * 513 - 1, color)]
+
+
 def test_grayscale_snapshots_return_all_byte_values():
     raw = bytes(range(256)) * 5
     image = Image.frombytes("L", (256, 5), raw)
