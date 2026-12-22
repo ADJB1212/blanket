@@ -353,9 +353,9 @@ pub(super) fn count_colors_map<const N: usize>(data: &[u8], maxcolors: usize) ->
             for (key, (count, index)) in map {
                 let entry = merged.entry(key).or_insert((0, (chunk + 1) * CHUNK + index));
                 entry.0 += count;
-            }
-            if merged.len() > maxcolors {
-                return None;
+                if entry.0 == count && merged.len() > maxcolors {
+                    return None;
+                }
             }
         }
         return Some(merged.into_values().collect());
