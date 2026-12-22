@@ -25,6 +25,14 @@ def test_extrema() -> None:
     assert extrema("I;16") == (1, 255)
 
 
+@pytest.mark.parametrize("mode,minimum,maximum", [("I", -(2**31), 2**31 - 1), ("I;16L", 0, 65535), ("I;16B", 0, 65535)])
+def test_parallel_integer_extrema(mode, minimum, maximum):
+    image = Image.new(mode, (2049, 1025), 123)
+    image.putpixel((1, 0), minimum)
+    image.putpixel((-1, -1), maximum)
+    assert image.getextrema() == (minimum, maximum)
+
+
 def test_true_16() -> None:
     with Image.open(PILLOW_IMAGES / "16_bit_noise.tif") as im:
         assert im.mode == "I;16"
