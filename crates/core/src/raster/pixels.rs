@@ -54,6 +54,12 @@ pub(super) fn packed_pixel_data<'py, const C: usize>(py: Python<'py>, data: &[u8
         let items = pixels.iter().map(|&pixel| PyTuple::new(py, pixel).map(Bound::into_any));
         return pixel_sequence(py, items, tuple);
     }
+    if pixels.len() >= 1024
+        && let Some(pixel) = py.detach(|| blanket_kernels::ops::constant_pixel::<C>(data))
+    {
+        let value = PyTuple::new(py, pixel)?.into_any();
+        return pixel_sequence(py, (0..pixels.len()).map(|_| Ok(value.clone())), tuple);
+    }
     let values: [_; 256] = std::array::from_fn(|v| (v as u8).into_pyobject(py).unwrap());
     let mut cache: [Option<([u8; C], Bound<'py, PyAny>)>; PIXEL_CACHE_SIZE] = std::array::from_fn(|_| None);
     let items = pixels.iter().map(|pixel| {
