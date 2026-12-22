@@ -39,7 +39,25 @@ fn project(counts: &[u64], bits: usize) -> Vec<u8> {
     super::pack_bits(bits, blocks.take(bits))
 }
 
+fn combine<const N: usize>(mut left: [u64; N], right: [u64; N]) -> [u64; N] {
+    for (a, b) in left.iter_mut().zip(right) {
+        *a += b;
+    }
+    left
+}
+
 fn color_counts(pixels: &[u8]) -> [u64; 64] {
+    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use rayon::prelude::*;
+
+    let chunk = CHUNK_PIXELS * 3;
+    if should_parallel(pixels.len(), chunk, MIN_PARALLEL_BYTES) {
+        return pixels.par_chunks(chunk).map(color_block).reduce(|| [0; 64], combine);
+    }
+    color_block(pixels)
+}
+
+fn color_block(pixels: &[u8]) -> [u64; 64] {
     let mut counts = [0; 64];
     for &[r, g, b] in pixels.as_chunks::<3>().0 {
         let bin = usize::from(r >> 6) * 16 + usize::from(g >> 6) * 4 + usize::from(b >> 6);
