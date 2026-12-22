@@ -104,6 +104,7 @@ pub(super) fn hash_group(py: Python<'_>, packed: &[u8], width: usize, max_distan
         if max_distance == 0 {
             let mut groups = Vec::new();
             let mut indices = FxHashMap::default();
+            indices.reserve(hashes.len().min(1024));
             for (position, hash) in hashes.enumerate() {
                 let index = *indices.entry(hash).or_insert_with(|| {
                     groups.push(Vec::new());
@@ -118,8 +119,10 @@ pub(super) fn hash_group(py: Python<'_>, packed: &[u8], width: usize, max_distan
 }
 
 fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize) -> Vec<Vec<usize>> {
-    let mut unique = Vec::new();
+    let capacity = hashes.size_hint().0.min(1024);
+    let mut unique = Vec::with_capacity(capacity);
     let mut indices = FxHashMap::default();
+    indices.reserve(capacity);
     let input_indices: Vec<_> = hashes
         .map(|hash| {
             *indices.entry(hash).or_insert_with(|| {
