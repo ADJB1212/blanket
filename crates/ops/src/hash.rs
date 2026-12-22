@@ -28,10 +28,8 @@ fn pack(bits: impl ExactSizeIterator<Item = bool>) -> Vec<u8> {
     let mut result = vec![0; count.div_ceil(8)];
     for (i, bit) in bits.enumerate() {
         let position = count - 1 - i;
-        if bit {
-            let index = result.len() - 1 - position / 8;
-            result[index] |= 1 << (position % 8);
-        }
+        let index = result.len() - 1 - position / 8;
+        result[index] |= u8::from(bit) << (position % 8);
     }
     result
 }
