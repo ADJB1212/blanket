@@ -321,6 +321,9 @@ fn decode_animation<T: CanvasSample>(
             let indexed_with_clear = indexed_canvas && transparent_index.is_none() && canvas.iter().any(|pixel| pixel[3].into() == 0);
             let needs_alpha = bytes == 1
                 && matches!(color_type, png::ColorType::Rgb | png::ColorType::Grayscale)
+                && !(output.width == width
+                    && output.height == height
+                    && matches!(output.color_type, png::ColorType::Rgb | png::ColorType::Grayscale))
                 && canvas.iter().any(|&[r, g, b, a]| a.into() == 0 && color_key != Some([r.into(), g.into(), b.into()]));
             let mode = if bytes == 2 || indexed && (!indexed_canvas || indexed_with_clear) {
                 PixelMode::Rgba
