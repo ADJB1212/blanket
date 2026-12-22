@@ -262,6 +262,15 @@ fn decode_animation<T: CanvasSample>(
         if !indexed && restore_previous && target.is_some() && !(default_image && frame_index == 0) {
             continue;
         }
+        if !indexed && !terminal && target.is_some() {
+            if default_image && frame_index == 0 {
+                continue;
+            }
+            if control.is_some_and(|c| c.dispose_op == png::DisposeOp::Background) {
+                clear_region(&mut canvas, width, x, y, &output, clear);
+                continue;
+            }
+        }
         if terminal {
             drop(std::mem::take(&mut previous));
         }
@@ -368,14 +377,18 @@ fn decode_animation<T: CanvasSample>(
                 }
             }
         } else if control.is_some_and(|c| c.dispose_op == png::DisposeOp::Background) {
-            for row in y..y + output.height {
-                let start = row as usize * width as usize + x as usize;
-                canvas[start..start + output.width as usize].fill(clear);
-            }
+            clear_region(&mut canvas, width, x, y, &output, clear);
         }
     }
     reader.finish().map_err(DecodeError::with_diagnostic_source)?;
     Ok(sequence)
+}
+
+fn clear_region<T: CanvasSample>(canvas: &mut [[T; 4]], width: u32, x: u32, y: u32, output: &png::OutputInfo, clear: [T; 4]) {
+    for row in y..y + output.height {
+        let start = row as usize * width as usize + x as usize;
+        canvas[start..start + output.width as usize].fill(clear);
+    }
 }
 
 pub fn frame_delay(duration: f64) -> PyResult<(u16, u16)> {
