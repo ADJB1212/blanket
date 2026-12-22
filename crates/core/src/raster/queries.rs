@@ -343,6 +343,9 @@ pub(super) fn count_colors_map<const N: usize>(data: &[u8], maxcolors: usize) ->
     const CHUNK: usize = 128 << 10;
     if crate::parallel::should_parallel(data.len() / N, CHUNK, CHUNK * 2) {
         use rayon::prelude::*;
+        if maxcolors <= 4096 {
+            count_colors_map_serial::<N>(&data[..2 * (maxcolors + 1) * N], maxcolors)?;
+        }
         let maps: Option<Vec<_>> = data.par_chunks(CHUNK * N).map(|chunk| count_colors_map_serial::<N>(chunk, maxcolors)).collect();
         let mut maps = maps?.into_iter();
         let mut merged = maps.next()?;
