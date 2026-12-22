@@ -473,7 +473,7 @@ def rewrite_iptc(fp: _File, datasets: Iterable[tuple[int, int, bytes]], output: 
         raise ValueError("input and output streams must be distinct")
     fields = list(datasets)
     for record, dataset, value in fields:
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (record, dataset)) or not (0 <= record <= 255 and 0 <= dataset <= 255):
+        if isinstance(record, bool) or not isinstance(record, int) or isinstance(dataset, bool) or not isinstance(dataset, int) or not (0 <= record <= 255 and 0 <= dataset <= 255):
             raise ValueError("IPTC record and dataset numbers must be bytes")
         if not isinstance(value, bytes):
             raise TypeError("IPTC dataset values must be bytes")
