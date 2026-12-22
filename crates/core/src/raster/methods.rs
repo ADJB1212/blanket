@@ -365,9 +365,20 @@ impl Image {
         }
         self.ensure_owned()?;
         if self.mode.is_float() && self.mode.channels() > 1 {
-            let values: Vec<f32> = value.extract()?;
-            if values.len() != self.mode.channels() {
-                return Err(PyValueError::new_err("wrong number of color components"));
+            let mut components = [0.0_f32; 4];
+            let values = &mut components[..self.mode.channels()];
+            if let Ok(tuple) = value.cast_exact::<PyTuple>()
+                && tuple.len() == values.len()
+            {
+                for (dst, src) in values.iter_mut().zip(tuple.iter_borrowed()) {
+                    *dst = src.extract()?;
+                }
+            } else {
+                let samples: Vec<f32> = value.extract()?;
+                if samples.len() != values.len() {
+                    return Err(PyValueError::new_err("wrong number of color components"));
+                }
+                values.copy_from_slice(&samples);
             }
             let start = (y as usize * self.width as usize + x as usize) * self.raw_bytes_per_pixel();
             let pixels = self.write_pixels(value.py())?;
