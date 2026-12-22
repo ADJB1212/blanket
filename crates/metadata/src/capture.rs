@@ -149,8 +149,8 @@ fn set_gps(raw: &[u8], value: Option<Gps>) -> PyResult<Vec<u8>> {
         (6, None),
     ];
     if let Some(altitude) = altitude {
-        changes.push(field(5, 1, 1, vec![u8::from(altitude.is_sign_negative())]));
-        changes.push(field(6, 5, 1, rational(&tiff, altitude.abs())?.to_vec()));
+        changes[5] = field(5, 1, 1, vec![u8::from(altitude.is_sign_negative())]);
+        changes[6] = field(6, 5, 1, rational(&tiff, altitude.abs())?.to_vec());
     }
     update(raw, 34853, Some(changes))
 }
