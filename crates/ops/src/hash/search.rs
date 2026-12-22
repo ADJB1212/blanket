@@ -275,7 +275,7 @@ pub(super) fn hash_cluster_images(
             by_size.entry(image.size()).or_default().push(index);
         }
         let mut representatives: Vec<_> = (0..rasters.len()).collect();
-        for remaining in by_size.into_values() {
+        for remaining in by_size.into_values().filter(|group| group.len() > 1) {
             connect(remaining, &mut representatives, |current, candidate| -> PyResult<bool> {
                 if (u64::from_ne_bytes(hashes[current]) ^ u64::from_ne_bytes(hashes[candidate])).count_ones() as usize > max_distance {
                     return Ok(false);
