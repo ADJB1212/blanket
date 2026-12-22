@@ -259,7 +259,10 @@ fn connect_single_bit(words: &[u64], groups: &mut [usize], width: usize) {
 pub(super) fn hash_cluster_images(
     py: Python<'_>, images: Vec<PyRef<'_, Image>>, packed: &[u8], max_distance: usize, metric: &str, min_score: f64,
 ) -> PyResult<Vec<Vec<usize>>> {
-    let hashes = hash_chunks(packed, 8)?.collect::<Vec<_>>();
+    let (hashes, tail) = packed.as_chunks::<8>();
+    if !tail.is_empty() {
+        return Err(PyValueError::new_err("invalid packed hash width or buffer length"));
+    }
     if hashes.len() != images.len() {
         return Err(PyValueError::new_err("expected one 64-bit hash per image"));
     }
@@ -274,7 +277,7 @@ pub(super) fn hash_cluster_images(
         let mut representatives: Vec<_> = (0..rasters.len()).collect();
         for remaining in by_size.into_values() {
             connect(remaining, &mut representatives, |current, candidate| -> PyResult<bool> {
-                if distance_within::<false>(hashes[current], hashes[candidate], max_distance).is_none() {
+                if (u64::from_ne_bytes(hashes[current]) ^ u64::from_ne_bytes(hashes[candidate])).count_ones() as usize > max_distance {
                     return Ok(false);
                 }
                 let a = rasters[current];
