@@ -67,8 +67,23 @@ fn color_block(pixels: &[u8]) -> [u64; 64] {
 }
 
 fn texture_counts(pixels: &[u8], width: usize, height: usize) -> [u64; 256] {
+    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use rayon::prelude::*;
+
+    let rows = CHUNK_PIXELS.div_ceil(width);
+    if should_parallel(pixels.len(), rows * width, MIN_PARALLEL_BYTES) {
+        return (1..height - 1)
+            .into_par_iter()
+            .step_by(rows)
+            .map(|start| texture_rows(pixels, width, start..(start + rows).min(height - 1)))
+            .reduce(|| [0; 256], combine);
+    }
+    texture_rows(pixels, width, 1..height - 1)
+}
+
+fn texture_rows(pixels: &[u8], width: usize, rows: std::ops::Range<usize>) -> [u64; 256] {
     let mut counts = [0; 256];
-    for y in 1..height - 1 {
+    for y in rows {
         for x in 1..width - 1 {
             let i = y * width + x;
             let neighbors = [i - width - 1, i - width, i - width + 1, i + 1, i + width + 1, i + width, i + width - 1, i - 1];
