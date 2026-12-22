@@ -13,8 +13,8 @@ pub struct PixelAccess {
 
 fn coordinates(xy: &Bound<'_, PyAny>) -> PyResult<(i64, i64)> {
     let xy = xy.cast::<PyTuple>().ok().filter(|xy| xy.len() == 2).ok_or_else(|| PyTypeError::new_err("argument must be sequence of length 2"))?;
-    let value = |v: Bound<'_, PyAny>| if v.is_instance_of::<PyFloat>() { v.call_method0("__int__")?.extract() } else { v.extract() };
-    Ok((value(xy.get_item(0)?)?, value(xy.get_item(1)?)?))
+    let value = |v: Borrowed<'_, '_, PyAny>| if v.is_instance_of::<PyFloat>() { v.call_method0("__int__")?.extract() } else { v.extract() };
+    Ok((value(xy.get_borrowed_item(0)?)?, value(xy.get_borrowed_item(1)?)?))
 }
 
 impl PixelAccess {
