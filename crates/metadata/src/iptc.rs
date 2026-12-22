@@ -99,9 +99,14 @@ fn decode(raw: &[u8], collect: bool) -> PyResult<Vec<DatasetRef<'_>>> {
 }
 
 fn encode(datasets: &[Dataset]) -> PyResult<Vec<u8>> {
-    let mut result = Vec::new();
-    for (record, dataset, bytes) in datasets {
+    let capacity = datasets.iter().try_fold(0_usize, |total, (_, _, bytes)| {
         let length = u32::try_from(bytes.len()).map_err(|_| invalid("IPTC IIM dataset exceeds 4 GiB"))?;
+        let header = if length < 0x8000 { 5 } else { 9 };
+        total.checked_add(header).and_then(|n| n.checked_add(bytes.len())).ok_or_else(|| invalid("IPTC record size overflow"))
+    })?;
+    let mut result = blanket_core::buffers::reserved(capacity)?;
+    for (record, dataset, bytes) in datasets {
+        let length = bytes.len() as u32;
         result.extend_from_slice(&[0x1c, *record, *dataset]);
         if length < 0x8000 {
             result.extend_from_slice(&(length as u16).to_be_bytes());
