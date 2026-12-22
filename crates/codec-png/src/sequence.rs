@@ -231,6 +231,11 @@ fn decode_animation<T: CanvasSample>(
     canvas.try_reserve_exact(length).map_err(|_| "cannot allocate APNG canvas")?;
     let zero = T::value(0);
     let transparent_index = alpha.as_deref().and_then(|alpha| alpha.iter().position(|&sample| sample == 0));
+    let mut opacity = [255; 256];
+    if indexed && let Some(values) = &alpha {
+        let count = values.len().min(opacity.len());
+        opacity[..count].copy_from_slice(&values[..count]);
+    }
     let mut clear = if indexed {
         let index = T::value(transparent_index.unwrap_or(0) as u64);
         [index, index, index, zero]
@@ -300,7 +305,7 @@ fn decode_animation<T: CanvasSample>(
                 for col in 0..output.width as usize {
                     let index = (buffer[row * output.line_size + col * bits / 8] >> (8 - bits - col * bits % 8)) & ((1u16 << bits) - 1) as u8;
                     let value = T::value(u64::from(index));
-                    let a = alpha.as_deref().and_then(|values| values.get(usize::from(index))).copied().unwrap_or(255);
+                    let a = opacity[usize::from(index)];
                     let mut src = [value, value, value, T::value(u64::from(a))];
                     let position = (y as usize + row) * stride + x as usize + col;
                     if indexed_canvas && over && (1..255).contains(&a) && canvas[position][3].into() != 0 {
