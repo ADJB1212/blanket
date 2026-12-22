@@ -60,7 +60,7 @@ class ImageHash:
         _size(self.hash_size)
         if isinstance(self.value, bool) or not isinstance(self.value, int):
             raise TypeError("value must be an integer")
-        if not 0 <= self.value < 1 << len(self):
+        if self.value < 0 or int.bit_length(self.value) > len(self):
             raise ValueError("value does not fit the hash size")
 
     def __len__(self) -> int:
