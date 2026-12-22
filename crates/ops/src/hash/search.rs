@@ -185,6 +185,9 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
             let count = &mut counts[bucket(word, part)];
             pairs = pairs.saturating_add(*count);
             *count += 1;
+            if pairs > budget {
+                break;
+            }
         }
         if pairs > budget {
             if radius == 1 {
