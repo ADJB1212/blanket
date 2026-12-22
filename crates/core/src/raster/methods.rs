@@ -426,13 +426,18 @@ impl Image {
         if self.bit_depth == 8 && self.mode.channels() == 1 && self.put_byte_data(data, length, scale, offset)? {
             return Ok(());
         }
-        self.ensure_owned()?;
         if (self.mode.is_integer() || self.mode == PixelMode::F)
             && let Ok(bytes) = data.cast_exact::<PyBytes>()
         {
             let mode = self.mode;
             let stride = mode.sample_bytes();
             let source = bytes.as_bytes();
+            if length == self.width as usize * self.height as usize && self.pixels.as_ref().is_none_or(|pixels| Arc::strong_count(pixels) > 1) {
+                self.pixels = Some(Arc::new(super::alloc_pixels(length * stride)?));
+                self.shared_pixels = None;
+            } else {
+                self.ensure_owned()?;
+            }
             let target = &mut self.write_pixels(data.py())?[..length * stride];
             data.py().detach(|| {
                 let convert = |v: u8| {
@@ -447,6 +452,7 @@ impl Image {
             });
             return Ok(());
         }
+        self.ensure_owned()?;
         if crate::samples::supported(self) && !self.mode.is_integer() {
             let channels = self.mode.channels();
             let maximum = crate::samples::maximum(self);
