@@ -277,9 +277,13 @@ fn decode_animation<T: CanvasSample>(
         if restore_previous {
             previous.clear();
             previous.try_reserve_exact(output.width as usize * output.height as usize).map_err(|_| "cannot allocate APNG snapshot")?;
-            for row in y..y + output.height {
-                let start = row as usize * width as usize + x as usize;
-                previous.extend_from_slice(&canvas[start..start + output.width as usize]);
+            let band = &canvas[y as usize * width as usize..(y + output.height) as usize * width as usize];
+            if output.width == width {
+                previous.extend_from_slice(band);
+            } else {
+                for row in band.chunks_exact(width as usize) {
+                    previous.extend_from_slice(&row[x as usize..(x + output.width) as usize]);
+                }
             }
         }
         let bytes = size_of::<T>();
@@ -371,6 +375,8 @@ fn decode_animation<T: CanvasSample>(
         } else if restore_previous {
             if previous.len() == canvas.len() {
                 std::mem::swap(&mut canvas, &mut previous);
+            } else if output.width == width {
+                canvas[y as usize * width as usize..(y + output.height) as usize * width as usize].copy_from_slice(&previous);
             } else {
                 for (row, saved) in (y..y + output.height).zip(previous.chunks_exact(output.width as usize)) {
                     let start = row as usize * width as usize + x as usize;
