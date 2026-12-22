@@ -80,7 +80,16 @@ fn ascii(tag: u16, value: String) -> (u16, Option<Field>) {
 
 fn update(raw: &[u8], pointer: u16, changes: Option<Vec<(u16, Option<Field>)>>) -> PyResult<Vec<u8>> {
     let tiff = Tiff::new(raw)?;
-    let mut output = if pointer == 34853 && changes.is_none() { tiff.without_gps()? } else { tiff.data.to_vec() };
+    let mut output = if pointer == 34853 && changes.is_none() {
+        tiff.without_gps()?
+    } else {
+        let root = tiff.directory(tiff.root)?.0.len();
+        let nested = tiff.directory(tiff.nested(pointer)?)?.0.len();
+        // Both directories, alignment, and the bounded GPS or timestamp fields.
+        let mut output = Vec::with_capacity(tiff.data.len() + 12 * (root + nested) + 256);
+        output.extend_from_slice(tiff.data);
+        output
+    };
     let value = if let Some(changes) = changes {
         let offset = tiff.append_directory(&mut output, tiff.nested(pointer)?, &changes)?;
         Some(Field { tag: pointer, kind: 4, count: 1, bytes: tiff.put_long(offset).to_vec() })
