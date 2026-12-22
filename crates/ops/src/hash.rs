@@ -24,7 +24,10 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 fn pack(bits: impl ExactSizeIterator<Item = bool>) -> Vec<u8> {
-    let count = bits.len();
+    pack_bits(bits.len(), bits)
+}
+
+fn pack_bits(count: usize, bits: impl Iterator<Item = bool>) -> Vec<u8> {
     let mut result = vec![0; count.div_ceil(8)];
     for (i, bit) in bits.enumerate() {
         let position = count - 1 - i;
@@ -140,10 +143,7 @@ fn hash_pixels(pixels: &[u8], size: usize, side: usize, algorithm: &str) -> PyRe
             let threshold = (sum / pixels.len()) as u8;
             pack(pixels.iter().map(|&v| v > threshold))
         }
-        "difference" => pack((0..size * size).map(|i| {
-            let offset = i / size * width + i % size;
-            pixels[offset + 1] > pixels[offset]
-        })),
+        "difference" => pack_bits(size * size, pixels.chunks_exact(width).flat_map(|row| row.windows(2).map(|pair| pair[1] > pair[0]))),
         _ => phash(pixels, size, side),
     })
 }
