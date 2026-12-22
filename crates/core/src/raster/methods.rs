@@ -431,9 +431,15 @@ impl Image {
             let channels = self.mode.channels();
             let maximum = crate::samples::maximum(self);
             let pixels = self.write_pixels(data.py())?;
-            for i in 0..length {
-                let start = i * channels * 2;
-                put_sample_pixel(&mut pixels[start..start + channels * 2], &data.get_item(i)?, channels, maximum, scale, offset)?;
+            let rows = pixels.chunks_exact_mut(channels * 2).take(length);
+            if let Ok(tuple) = data.cast_exact::<PyTuple>() {
+                for (dst, item) in rows.zip(tuple.iter_borrowed()) {
+                    put_sample_pixel(dst, &item, channels, maximum, scale, offset)?;
+                }
+            } else {
+                for (i, dst) in rows.enumerate() {
+                    put_sample_pixel(dst, &data.get_item(i)?, channels, maximum, scale, offset)?;
+                }
             }
             return Ok(());
         }
