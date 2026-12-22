@@ -196,16 +196,17 @@ class ImagePalette:
 
         """
         self._check_raw()
-        if isinstance(self.palette, bytes):
-            return self.palette
-        if isinstance(self.palette, bytearray):
-            return bytes(self.palette)
-        if type(self.palette) in (list, tuple):
+        palette = self.palette
+        if isinstance(palette, bytes):
+            return palette
+        if isinstance(palette, bytearray) or (type(palette) is array and palette.typecode == "B"):
+            return bytes(palette)
+        if type(palette) in (list, tuple):
             try:
-                return bytes(self.palette)
+                return bytes(palette)
             except ValueError as error:
                 raise OverflowError(str(error)) from error
-        return array("B", self.palette).tobytes()
+        return array("B", palette).tobytes()
 
     tostring = tobytes
 
