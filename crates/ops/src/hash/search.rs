@@ -126,9 +126,13 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
 
     let mut group_by_hash: Vec<_> = (0..unique.len()).collect();
     drop(indices);
-    if (1..=8).contains(&max_distance) && unique.len() >= 256 && unique[0].len() == 8 {
-        let mut words: Vec<_> = unique.iter().map(|&bytes| u64::from_ne_bytes(bytes.try_into().unwrap())).collect();
-        connect_words(&mut words, &mut group_by_hash, max_distance);
+    if unique.first().is_some_and(|hash| hash.len() == 8) {
+        let mut words: Vec<_> = unique.into_iter().map(|bytes| u64::from_ne_bytes(bytes.try_into().unwrap())).collect();
+        if (1..=8).contains(&max_distance) && words.len() >= 256 {
+            connect_words(&mut words, &mut group_by_hash, max_distance);
+        } else {
+            connect_word_pairs(&words, &mut group_by_hash, max_distance);
+        }
     } else if max_distance > 0 && !unique.is_empty() {
         if use_early_exit(unique[0].len(), max_distance) {
             connect_hashes::<true>(&unique, &mut group_by_hash, max_distance);
@@ -138,6 +142,10 @@ fn group_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>, max_distance: usize)
     }
 
     collect_groups(&group_by_hash, input_indices.into_iter())
+}
+
+fn connect_word_pairs(words: &[u64], groups: &mut [usize], radius: usize) {
+    connect((0..words.len()).rev().collect(), groups, |a, b| Ok::<_, Infallible>((words[a] ^ words[b]).count_ones() as usize <= radius)).unwrap();
 }
 
 fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
@@ -182,7 +190,7 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
             if radius == 1 {
                 connect_single_bit(words, groups);
             } else {
-                connect((0..end).rev().collect(), groups, |a, b| Ok::<_, Infallible>((words[a] ^ words[b]).count_ones() as usize <= radius)).unwrap();
+                connect_word_pairs(words, groups, radius);
             }
             return;
         }
