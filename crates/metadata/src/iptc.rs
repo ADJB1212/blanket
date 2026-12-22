@@ -149,8 +149,14 @@ fn resources(raw: &[u8]) -> PyResult<Vec<Resource>> {
 }
 
 fn replace_resource(raw: &[u8], resource: &Resource, replacement: &[u8]) -> PyResult<Vec<u8>> {
-    let mut output = raw[..resource.payload - 4].to_vec();
     let count = u32::try_from(replacement.len()).map_err(|_| invalid("IPTC record exceeds 4 GiB"))?;
+    let retained = raw.len() - (resource.end - resource.payload);
+    let size = retained
+        .checked_add(replacement.len())
+        .and_then(|n| n.checked_add(replacement.len() & 1))
+        .ok_or_else(|| invalid("IPTC resource size overflow"))?;
+    let mut output = blanket_core::buffers::reserved(size)?;
+    output.extend_from_slice(&raw[..resource.payload - 4]);
     output.extend_from_slice(&count.to_be_bytes());
     output.extend_from_slice(replacement);
     if replacement.len() & 1 != 0 {
