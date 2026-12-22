@@ -191,7 +191,7 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
         }
         if pairs > budget {
             if radius == 1 {
-                connect_single_bit(words, groups);
+                connect_single_bit(words, groups, width);
             } else {
                 connect_word_pairs(words, groups, radius);
             }
@@ -235,7 +235,7 @@ fn connect_words(words: &mut [u64], groups: &mut [usize], radius: usize) {
     }
 }
 
-fn connect_single_bit(words: &[u64], groups: &mut [usize]) {
+fn connect_single_bit(words: &[u64], groups: &mut [usize], width: usize) {
     let mut remaining: FxHashMap<_, _> = words.iter().copied().zip(0..).collect();
     let mut frontier = Vec::new();
     for (seed, &word) in words.iter().enumerate() {
@@ -244,7 +244,7 @@ fn connect_single_bit(words: &[u64], groups: &mut [usize]) {
         }
         frontier.push(word);
         while let Some(current) = frontier.pop() {
-            for bit in 0..64 {
+            for bit in 0..width {
                 let neighbor = current ^ (1 << bit);
                 if let Some(index) = remaining.remove(&neighbor) {
                     groups[index] = seed;
