@@ -27,12 +27,14 @@ fn pack(bits: impl ExactSizeIterator<Item = bool>) -> Vec<u8> {
     pack_bits(bits.len(), bits)
 }
 
-fn pack_bits(count: usize, bits: impl Iterator<Item = bool>) -> Vec<u8> {
-    let mut result = vec![0; count.div_ceil(8)];
-    for (i, bit) in bits.enumerate() {
-        let position = count - 1 - i;
-        let index = result.len() - 1 - position / 8;
-        result[index] |= u8::from(bit) << (position % 8);
+fn pack_bits(count: usize, mut bits: impl Iterator<Item = bool>) -> Vec<u8> {
+    let mut result = Vec::with_capacity(count.div_ceil(8));
+    let append = |byte: u8, bit: bool| (byte << 1) | u8::from(bit);
+    if !count.is_multiple_of(8) {
+        result.push(bits.by_ref().take(count % 8).fold(0, append));
+    }
+    for _ in 0..count / 8 {
+        result.push(bits.by_ref().take(8).fold(0, append));
     }
     result
 }
