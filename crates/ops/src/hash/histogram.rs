@@ -26,11 +26,17 @@ fn project(counts: &[u64], bits: usize) -> Vec<u8> {
     let weights = &storage[..used];
     // Tied projections can accumulate rounding error when counts are scaled.
     let tolerance = weights.iter().map(|&(_, weight)| weight).sum::<f64>() * f64::EPSILON * weights.len() as f64;
-    super::pack((0..bits).map(|bit| {
-        let seed = (bit as u64 + 1).wrapping_mul(PROJECTION_SEED_STEP);
-        let sum: f64 = weights.iter().map(|&(bin, weight)| if mix(seed ^ bin as u64) & 1 == 0 { weight } else { -weight }).sum();
-        sum > tolerance
-    }))
+    let blocks = (0..bits).step_by(4).flat_map(|start| {
+        let seeds = std::array::from_fn::<_, 4, _>(|i| ((start + i) as u64 + 1).wrapping_mul(PROJECTION_SEED_STEP));
+        let mut sums = [0.0; 4];
+        for &(bin, weight) in weights {
+            for i in 0..4 {
+                sums[i] += if mix(seeds[i] ^ bin as u64) & 1 == 0 { weight } else { -weight };
+            }
+        }
+        sums.map(|sum| sum > tolerance)
+    });
+    super::pack_bits(bits, blocks.take(bits))
 }
 
 fn color_counts(pixels: &[u8]) -> [u64; 64] {
