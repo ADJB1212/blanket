@@ -444,10 +444,22 @@ impl Image {
                     let value = f64::from(v) * scale + offset;
                     if mode == PixelMode::F { (value as f32).to_le_bytes() } else { integer_bytes(mode, value as i64) }
                 };
-                let table: Option<[[u8; 4]; 256]> = (length >= 512).then(|| std::array::from_fn(|i| convert(i as u8)));
-                for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {
-                    let sample = table.as_ref().map_or_else(|| convert(v), |lut| lut[usize::from(v)]);
-                    dst.copy_from_slice(&sample[..stride]);
+                if length < 512 {
+                    for (dst, &v) in target.chunks_exact_mut(stride).zip(source) {
+                        dst.copy_from_slice(&convert(v)[..stride]);
+                    }
+                    return;
+                }
+                let table: [[u8; 4]; 256] = std::array::from_fn(|i| convert(i as u8));
+                if stride == 4 {
+                    for (dst, &v) in target.as_chunks_mut::<4>().0.iter_mut().zip(source) {
+                        *dst = table[usize::from(v)];
+                    }
+                } else {
+                    for (dst, &v) in target.as_chunks_mut::<2>().0.iter_mut().zip(source) {
+                        let [a, b, ..] = table[usize::from(v)];
+                        *dst = [a, b];
+                    }
                 }
             });
             return Ok(());
