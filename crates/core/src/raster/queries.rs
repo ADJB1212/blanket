@@ -308,6 +308,7 @@ pub(super) fn count_colors<const N: usize>(data: &[u8], maxcolors: usize) -> Opt
     const CHUNK: usize = 128 << 10;
     if maxcolors >= 64 && crate::parallel::should_parallel(data.len() / N, CHUNK, CHUNK * 2) {
         use rayon::prelude::*;
+        count_colors_serial::<N>(&data[..1024 * N], maxcolors)?;
         let tables: Option<Vec<_>> = data.par_chunks(CHUNK * N).map(|chunk| count_colors_serial::<N>(chunk, maxcolors)).collect();
         let mut merged = [(0, 0, 0); COLOR_TABLE_SIZE];
         let mut used = 0;
