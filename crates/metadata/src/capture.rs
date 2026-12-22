@@ -244,14 +244,17 @@ pub fn _get_capture_time(py: Python<'_>, raw: &[u8]) -> PyResult<Option<CaptureT
 }
 
 fn set_capture_time(raw: &[u8], value: Option<CaptureTime>) -> PyResult<Vec<u8>> {
-    let mut changes = vec![(36867, None), (36881, None), (37521, None)];
-    if let Some(value) = value {
+    let changes = if let Some(value) = value {
         let (year, month, day, hour, minute, second, microsecond, offset) = validate_time(value)?;
         let offset = offset.ok_or_else(|| invalid("capture time requires an explicit timezone offset"))?;
-        changes.push(ascii(36867, format!("{year:04}:{month:02}:{day:02} {hour:02}:{minute:02}:{second:02}")));
-        changes.push(ascii(36881, format!("{}{:02}:{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 60, offset.abs() % 60)));
-        changes.push(ascii(37521, format!("{microsecond:06}")));
-    }
+        vec![
+            ascii(36867, format!("{year:04}:{month:02}:{day:02} {hour:02}:{minute:02}:{second:02}")),
+            ascii(36881, format!("{}{:02}:{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 60, offset.abs() % 60)),
+            ascii(37521, format!("{microsecond:06}")),
+        ]
+    } else {
+        vec![(36867, None), (36881, None), (37521, None)]
+    };
     update(raw, 34665, Some(changes))
 }
 
