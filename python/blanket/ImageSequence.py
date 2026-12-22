@@ -107,7 +107,7 @@ def _playback_range(source: Image) -> range:
 def _playback_frames(source: Image, positions: range) -> list[Image]:
     """Copy playback frames and unify modes that vary with codec composition."""
     frames = _copy_frames(source, positions)
-    if source.is_animated and (source.format == "GIF" or (source.format == "PNG" and len({frame.mode for frame in frames}) > 1)):
+    if frames and source.is_animated and (source.format == "GIF" or (source.format == "PNG" and any(frame.mode != frames[0].mode for frame in frames))):
         for i, frame in enumerate(frames):
             if frame.mode != "RGBA":
                 frames[i] = frame.convert("RGBA")
