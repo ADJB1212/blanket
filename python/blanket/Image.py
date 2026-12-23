@@ -2375,8 +2375,9 @@ class Image:
         import numpy as np
 
         self._ensure_loaded()
-        data = tensor_export(self._native, layout, normalize, mean, std, dtype)
-        return np.frombuffer(data, dtype=dtype).reshape(self._tensor_shape(layout))
+        native = self._native
+        data = tensor_export(native, layout, normalize, mean, std, dtype)
+        return np.frombuffer(data, dtype=dtype).reshape(self._tensor_shape(native, layout))
 
     def to_torch(self, *, layout: str = "CHW", normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None) -> Tensor:
         """
@@ -2410,15 +2411,17 @@ class Image:
         import torch
 
         self._ensure_loaded()
-        data = tensor_export(self._native, layout, normalize, mean, std)
-        shape = self._tensor_shape(layout)
+        native = self._native
+        data = tensor_export(native, layout, normalize, mean, std)
+        shape = self._tensor_shape(native, layout)
         if not data:
             return torch.empty(shape, dtype=torch.float32, device="cpu")
         return torch.frombuffer(data, dtype=torch.float32).reshape(shape)
 
-    def _tensor_shape(self, layout: str) -> tuple[int, ...]:
-        width, height = self.size
-        channels = len(self._bands)
+    @staticmethod
+    def _tensor_shape(native: _Image, layout: str) -> tuple[int, ...]:
+        width, height = native.size
+        channels = getmodebands(native.mode)
         if layout == "HW":
             return height, width
         if layout == "CHW":

@@ -12,6 +12,19 @@ from PIL import Image as PillowImage
 from blanket import Image
 
 
+def test_export_uses_original_shape_if_source_is_resized(monkeypatch):
+    image = Image.new("L", (2, 1))
+    export = Image.tensor_export
+
+    def resize_during_export(*args):
+        result = export(*args)
+        image.thumbnail((1, 1))
+        return result
+
+    monkeypatch.setattr(Image, "tensor_export", resize_during_export)
+    assert image.to_numpy(layout="HW").shape == (1, 2)
+
+
 @pytest.mark.parametrize("layout", ["HWC", "CHW"])
 @pytest.mark.parametrize("channels,mode", [(1, "L"), (2, "LA"), (3, "RGB"), (4, "RGBA")])
 @pytest.mark.parametrize("width", [0, 1, 15, 16, 17, 33, 16385])
