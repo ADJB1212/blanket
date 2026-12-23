@@ -18,8 +18,6 @@ from ._blanket import math_apply
 
 __all__ = ["eval", "lambda_eval", "unsafe_eval"]
 
-_INTEGER_MODES = frozenset(("1", "L", "I"))
-
 
 class _Operand:
     """Wrapper around an Image providing arithmetic and logical operator overloads."""
@@ -43,17 +41,14 @@ class _Operand:
         """Apply a native math operation to operands or scalars."""
         operand, value, reverse = (left, right, False) if isinstance(left, _Operand) else (right, left, True)
         if isinstance(operand, _Operand) and isinstance(value, (int, float)):
-            image = operand.im
-            mode = image.mode
-            if mode == "F" or isinstance(value, float):
-                image._ensure_loaded()
+            image = self._coerce(operand)
+            image._ensure_loaded()
+            if image.mode == "F" or isinstance(value, float):
                 return _Operand(Image.Image(math_apply(operation, image._native, integer_output=integer_output, scalar=float(value), reverse=reverse)))
-            if mode in _INTEGER_MODES:
-                image._ensure_loaded()
-                scalar = index(value)
-                if not -0x80000000 <= scalar < 0x80000000:
-                    scalar = ((scalar + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-                return _Operand(Image.Image(math_apply(operation, image._native, integer_output=integer_output, integer_scalar=scalar, reverse=reverse)))
+            scalar = index(value)
+            if not -0x80000000 <= scalar < 0x80000000:
+                scalar = ((scalar + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+            return _Operand(Image.Image(math_apply(operation, image._native, integer_output=integer_output, integer_scalar=scalar, reverse=reverse)))
         first = self._coerce(left)
         second = None if right is None else self._coerce(right)
         first._ensure_loaded()

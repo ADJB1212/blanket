@@ -130,7 +130,9 @@ def test_lambda_helpers_and_scalar_results() -> None:
 
 @pytest.mark.parametrize("mode", ["RGB", "RGBA", "P", "LA", "I;16"])
 def test_unsupported_modes(mode: str) -> None:
-    assert_raises(ValueError, lambda: ImageMath.eval("a + 1", a=Image.new(mode, (1, 1))), match="unsupported mode")
+    image = Image.new(mode, (1, 1))
+    assert_raises(ValueError, lambda: ImageMath.lambda_eval(lambda args: args["a"] + 1, a=image), match="unsupported mode")
+    assert_raises(ValueError, lambda: ImageMath.lambda_eval(lambda args: 0.5 + args["a"], a=image), match="unsupported mode")
 
 
 @pytest.mark.parametrize("expression", ["~a", "a & 1", "a | 1", "a ^ 1", "a << 1", "a >> 1"])
