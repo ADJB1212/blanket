@@ -11,6 +11,15 @@ from helpers import assert_pixels_equal
 from blanket import Image, ImageBatch, ImageEnhance, ImageOps
 
 
+@pytest.mark.parametrize("matrix", [(1, 0, float("inf"), 0, 1, 0), (1, float("nan"), 0, 0, 1, 0), (1e-320, 0, 0, 0, 1e-320, 0)])
+def test_affine_replay_rejects_nonfinite_inverse(matrix):
+    step = ImageBatch.AffineReplay(matrix, Image.Resampling.NEAREST, None)
+    replay = ImageBatch.AugmentationReplay((2, 2), (2, 2), (step,))
+    for count in (1, 64):
+        with pytest.raises(ValueError, match="cannot be inverted"):
+            replay.transform_keypoints([(1, 1)] * count)
+
+
 def test_seeded_augmentations_compose_across_workers_and_calls(tmp_path):
     size = (32, 24)
     raw = bytes((offset * 37 + offset // 7) % 256 for offset in range(size[0] * size[1] * 3))

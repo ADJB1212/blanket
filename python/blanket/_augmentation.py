@@ -135,7 +135,10 @@ class AffineReplay:
         if determinant == 0:
             raise ValueError("affine replay matrix cannot be inverted")
         a, b, d, e = e / determinant / scale, -b / determinant / scale, -d / determinant / scale, a / determinant / scale
-        return a, b, -a * c - b * f, d, e, -d * c - e * f
+        forward = (a, b, -a * c - b * f, d, e, -d * c - e * f)
+        if not all(map(isfinite, forward)):
+            raise ValueError("affine replay matrix cannot be inverted")
+        return forward
 
 
 @dataclass(frozen=True, slots=True)
