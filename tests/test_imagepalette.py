@@ -17,6 +17,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_exhausted_reserved_palette_is_unchanged():
+    image = Image.frombytes("P", (255, 1), bytes(range(255)))
+    image.info["background"] = 255
+    entries = bytes(255 * 3)
+    palette = ImagePalette.ImagePalette(palette=entries)
+    with pytest.raises(ValueError, match="256 colors"):
+        palette.getcolor((1, 2, 3), image)
+    assert palette.palette is entries
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")
