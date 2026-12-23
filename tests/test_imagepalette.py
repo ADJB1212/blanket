@@ -72,6 +72,12 @@ def test_four_channel_palette_save_load(mode, tmp_path):
     assert ImagePalette.load(path) == (palette.tobytes(), mode)
 
 
+def test_gimp_palette_comments_do_not_truncate_entries(tmp_path):
+    path = tmp_path / "colors.gpl"
+    path.write_bytes(b"GIMP Palette\n" + b"# note\n" * 10 + b"1 2 3\n" * 256)
+    assert ImagePalette.load(path) == (bytes([1, 2, 3]) * 256, "RGB")
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")

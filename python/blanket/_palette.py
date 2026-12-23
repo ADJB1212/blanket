@@ -41,10 +41,7 @@ def _gimp_palette(stream: BinaryIO) -> tuple[bytes, str]:
     if not stream.readline().startswith(b"GIMP Palette"):
         raise SyntaxError("not a GIMP palette file")
     entries = bytearray()
-    for _ in range(259):
-        line = stream.readline()
-        if not line:
-            break
+    for line in stream:
         if _GIMP_COMMENT.match(line):
             continue
         if len(line) > 100:
