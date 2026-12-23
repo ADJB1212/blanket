@@ -24,6 +24,21 @@ def test_jpeg_draft_matches_decoder(source_mode: str, mode: str | None, size: tu
     assert Image.open(BytesIO(encoded)).tobytes() == PillowImage.open(BytesIO(encoded)).tobytes()
 
 
+@pytest.mark.parametrize("format", ["JPEG", "WEBP"])
+def test_draft_dimension_conversion_cannot_overwrite_pixel_edits(format):
+    image = Image.open(BytesIO(Image.new("RGB", (16, 16)).encode(format)))
+
+    class Dimension:
+        def __index__(self):
+            image.putpixel((0, 0), (1, 2, 3))
+            return 1
+
+    assert image.draft("L", (Dimension(), 1)) is None
+    assert image.size == (16, 16)
+    assert image.mode == "RGB"
+    assert image.getpixel((0, 0)) == (1, 2, 3)
+
+
 def test_loaded_jpeg_draft_is_noop() -> None:
     encoded = Image.new("RGB", (17, 13), "red").encode("JPEG")
     actual = Image.open(BytesIO(encoded))

@@ -1306,7 +1306,6 @@ class Image:
         data = self._draft_source
         if data is None:
             return None
-        width, height = self.size
         if size is not None:
             if len(size) != 2:
                 raise ValueError("draft size must contain two positive integers")
@@ -1315,6 +1314,10 @@ class Image:
             size = (index(size[0]), index(size[1]))
             if min(size) <= 0:
                 raise ValueError("draft size must contain two positive integers")
+        self._check_open()
+        if self._draft_source is not data:
+            return None
+        width, height = self.size
         ratio = 1 if not size else min(width // size[0], height // size[1])
         if self.format == "WEBP":
             scale = max(1, ratio)
