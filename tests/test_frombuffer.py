@@ -14,6 +14,18 @@ from blanket import Image, ImageChops, ImageDraw, ImageMath, ImageOps, ImageStat
 MAPPED_MODES = ["L", "P", "RGBX", "RGBA", "CMYK", "I;16", "I;16L", "I;16B"]
 
 
+def test_mapped_exif_transpose_keeps_new_pixel_access_live():
+    data = bytearray([1, 2, 3])
+    image = Image.frombuffer("L", (3, 1), data)
+    image.getexif()[274] = 6
+    ImageOps.exif_transpose(image, in_place=True)
+    access = image.load()
+    image.putpixel((0, 0), 9)
+    assert access[0, 0] == 9
+    assert data == bytearray([1, 2, 3])
+    assert not image.readonly
+
+
 @pytest.mark.parametrize("dtype", ["<u2", "<f4"])
 @pytest.mark.parametrize("channels", [3, 4])
 def test_unaligned_mapped_color_reads(dtype, channels):

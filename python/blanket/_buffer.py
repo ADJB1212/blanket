@@ -201,13 +201,13 @@ class MappedImage(Image):
         """Detach buffer mapping and set a new native raster."""
         self._mapping = None
         self._raster = native
+        self.readonly = 0
 
     @override
     def _ensure_mutable(self) -> None:
         """Detach from buffer mapping and ensure raster is mutable."""
         if self._mapping is not None:
             self._native = self._native
-            self.readonly = 0
         super()._ensure_mutable()
 
     @override
