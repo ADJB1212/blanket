@@ -287,8 +287,8 @@ def cluster_images(images: Iterable[Image.Image], max_distance: int = 8, *, metr
     rasters = []
     fingerprints = bytearray()
     for image in images:
-        if isinstance(image, MappedImage):
-            # Hash and score the same snapshot of live external storage.
+        if isinstance(image, MappedImage) or (type(images) not in (list, tuple) and isinstance(image, Image.Image)):
+            # External storage and reused iterator frames can change before scoring.
             image = image.copy()
         fingerprints.extend(_hash_bytes(image, 8, 32, "perceptual"))
         rasters.append(image._native)

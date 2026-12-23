@@ -183,6 +183,16 @@ def test_group_hashes_connects_transitive_matches_in_input_order() -> None:
     assert ImageHash.group_hashes([], 1) == []
 
 
+def test_cluster_images_retains_each_yielded_raster():
+    def sources():
+        image = Image.new("L", (32, 32), 0)
+        yield image
+        image.paste(255, (0, 0, 32, 32))
+        yield image
+
+    assert ImageHash.cluster_images(sources(), 64) == [[0], [1]]
+
+
 def test_cluster_images_uses_one_mapped_snapshot(monkeypatch):
     from blanket._buffer import BufferMap
 
