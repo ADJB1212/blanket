@@ -31,6 +31,14 @@ def test_getexif_reads_split_xmp_orientation():
     assert ImageOps.exif_transpose(image).size == (1, 2)
 
 
+def test_jpeg_photoshop_does_not_publish_truncated_resource():
+    header = b"Photoshop 3.0\0"
+    block = b"8BIM\x04\x04\0\0\0\0\0\x04"
+    payload = header + block + b"good" + block + b"no"
+    data = b"\xff\xd8\xff\xed" + (len(payload) + 2).to_bytes(2, "big") + payload + b"\xff\xd9"
+    assert read_metadata(data, "JPEG")["photoshop"] == {0x0404: b"good"}
+
+
 def test_jpeg_metadata_joins_exif_fragments_in_marker_order():
     exif = Image.Exif()
     exif[305] = "fragmented" * 256

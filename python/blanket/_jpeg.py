@@ -217,6 +217,8 @@ def read_metadata(data: bytes, parsed: list[tuple[int, memoryview]] | None = Non
                     offset += offset & 1
                     size = struct.unpack_from(">I", payload, offset)[0]
                     offset += 4
+                    if offset + size > len(payload):
+                        break
                     block = bytes(payload[offset : offset + size])
                     if code == 0x03ED:
                         photoshop[code] = {
