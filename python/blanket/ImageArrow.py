@@ -54,7 +54,13 @@ def _rows(images: Iterable[Image.Image | None], *, indices_only: bool = False) -
                 raise TypeError("expected Image objects or None")
             # Iterators can reuse or close a frame when advanced.
             if type(images) not in (list, tuple):
-                image = Image.Image(image._native.copy()) if indices_only and type(image) is Image.Image else image.copy()
+                if type(image) is Image.Image:
+                    image = Image.Image(image._native.copy()) if indices_only else image.copy()
+                else:
+                    snapshot = Image.frombytes(image.mode, image.size, image.tobytes(), bit_depth=image.bit_depth)
+                    if not indices_only and image.palette is not None:
+                        snapshot.palette = image.palette.copy()
+                    image = snapshot
         rows.append(image)
     return rows
 

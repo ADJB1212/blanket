@@ -44,6 +44,16 @@ def test_invalid_binary_row_header():
         list(ImageArrow.from_arrow(pa.array([row | {"mode": "unknown"}], column.type)))
 
 
+def test_arrow_iterator_uses_subclass_pixel_encoding():
+    class EncodedImage(Image.Image):
+        def tobytes(self, *args):
+            return bytes([11])
+
+    image = EncodedImage(Image.new("L", (1, 1))._native)
+    assert ImageArrow.to_tensor(iter([image])).storage.to_pylist() == [[11]]
+    assert ImageArrow.to_arrow(iter([image]))[0]["pixels"].as_py() == bytes([11])
+
+
 def test_mixed_images_and_chunks():
     images = [Image.new(mode, (3, 2)) for mode in [*Image.MODES, "RGB;F", "RGBA;F"]]
     indexed = Image.new("P", (2, 1), 1)
