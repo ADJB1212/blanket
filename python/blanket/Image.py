@@ -25,6 +25,7 @@ from enum import IntEnum
 from io import BytesIO
 from operator import index
 from pathlib import Path
+from threading import RLock
 from typing import TYPE_CHECKING, Protocol, cast, overload
 
 from .errors import CodecResourceLimitError, OperationCancelledError, UnsupportedCodecError
@@ -635,6 +636,7 @@ class Image:
         self._exif: Exif | None = None
         self._exif_source: object = None
         self._draft_source: bytes | None = None
+        self._decode_lock = RLock() if deferred or native.format == "JPEG" else None
         self._seek_error: BaseException | None = None
         self._truncated_jpeg = False
         self._declared_frames: int | None = None
@@ -657,10 +659,16 @@ class Image:
             self._truncated_jpeg = False
         elif self._seek_error is not None and self._frame == 0 and self._declared_frames is None:
             raise self._seek_error
-        if self._decoded is None:
-            data, header = self._encoded, self._header
-            if data is None or header is None:
-                raise ValueError("operation on closed image")
+        lock = self._decode_lock
+        if lock is not None and (self._decoded is None or self._draft_source is not None):
+            with lock:
+                if self._decoded is not None:
+                    self._draft_source = None
+                    return self._decoded
+                data, header = self._encoded, self._header
+                if data is None or header is None:
+                    raise ValueError("operation on closed image")
+                scale, mode = self._draft_scale, self._draft_mode
             if progress is not None:
                 callback = progress
 
@@ -673,19 +681,19 @@ class Image:
                     return result
 
                 progress = report
-            if self._draft_mode is not None:
-                scale, mode = self._draft_scale, self._draft_mode
+            if mode is not None:
                 _checkpoint(progress, 0)
                 native = _draft_webp(data, header.size) if header.format == "WEBP" else _draft_jpeg(data, scale, mode)
                 _checkpoint(progress, 1)
             else:
                 native = _open_sequence(data, [header.format], None, progress)[0][0]
-            self._check_open()
-            if self._decoded is None:
-                if self._header is not header:
-                    raise ValueError("image draft changed during decode")
-                self._native = native
-        self._draft_source = None
+            with lock:
+                self._check_open()
+                if self._decoded is None:
+                    if self._header is not header:
+                        raise ValueError("image draft changed during decode")
+                    self._native = native
+                self._draft_source = None
         return cast("_Image", self._decoded)
 
     @_native.setter
@@ -1304,7 +1312,8 @@ class Image:
         """
         self._check_open()
         data = self._draft_source
-        if data is None:
+        lock = self._decode_lock
+        if data is None or lock is None:
             return None
         if size is not None:
             if len(size) != 2:
@@ -1319,26 +1328,34 @@ class Image:
             return None
         width, height = self.size
         ratio = 1 if not size else min(width // size[0], height // size[1])
-        if self.format == "WEBP":
-            scale = max(1, ratio)
-            dimensions = ((width + scale - 1) // scale, (height + scale - 1) // scale)
-            self._draft_mode = self.mode
-            self._header = ImageHeader("WEBP", dimensions, self.mode, 8, self.info)
+        webp = self.format == "WEBP"
+        scale = max(1, ratio) if webp else next(value for value in (8, 4, 2, 1) if ratio >= value or value == 1)
+        target = mode if not webp and self.mode == "RGB" and mode in ("L", "YCbCr") else self.mode
+        dimensions = ((width + scale - 1) // scale, (height + scale - 1) // scale)
+        with lock:
+            self._check_open()
+            if self._draft_source is not data:
+                return None
+            if self._encoded is not None:
+                self._draft_scale = scale
+                self._draft_mode = target
+                self._header = ImageHeader("WEBP" if webp else "JPEG", dimensions, target, 8, self.info)
+                self._bands = _BANDS[target]
+                self._draft_source = None
+                if webp:
+                    return target, (0, 0, float(dimensions[0]), float(dimensions[1]))
+                return target, (0, 0, width / scale, height / scale)
+
+        # Decode without the lock so close and pixel access can retire the draft.
+        native = _draft_jpeg(data, scale, target)
+        with lock:
+            self._check_open()
+            if self._draft_source is not data:
+                return None
+            self._native = native
+            self._bands = _BANDS[native.mode]
             self._draft_source = None
-            return self.mode, (0, 0, float(dimensions[0]), float(dimensions[1]))
-        scale = next(value for value in (8, 4, 2, 1) if ratio >= value or value == 1)
-        target = mode if self.mode == "RGB" and mode in ("L", "YCbCr") else self.mode
-        if self._encoded is not None:
-            self._draft_scale = scale
-            self._draft_mode = target
-            self._header = ImageHeader("JPEG", ((width + scale - 1) // scale, (height + scale - 1) // scale), target, 8, self.info)
-            self._bands = _BANDS[target]
-        else:
-            result = Image(_draft_jpeg(data, scale, target))
-            self._native = result._native
-            self._bands = result._bands
-        self._draft_source = None
-        return self.mode, (0, 0, width / scale, height / scale)
+            return native.mode, (0, 0, width / scale, height / scale)
 
     def show(self, title: str | None = None) -> None:
         """
@@ -1395,6 +1412,9 @@ class Image:
             with self._lazy_frames.lock:
                 self._close()
                 self._lazy_frames.close()
+        elif self._decode_lock is not None:
+            with self._decode_lock:
+                self._close()
         else:
             self._close()
 

@@ -39,6 +39,41 @@ def test_draft_dimension_conversion_cannot_overwrite_pixel_edits(format):
     assert image.getpixel((0, 0)) == (1, 2, 3)
 
 
+@pytest.mark.parametrize("action", ["close", "edit"])
+def test_eager_draft_cannot_replace_a_concurrent_close_or_edit(monkeypatch, action):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    image = Image.decode(Image.new("RGB", (32, 32)).encode("JPEG"))
+    decode = Image._draft_jpeg
+    started, resume = Event(), Event()
+
+    def blocked(*args):
+        started.set()
+        assert resume.wait(5)
+        return decode(*args)
+
+    monkeypatch.setattr(Image, "_draft_jpeg", blocked)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(image.draft, "L", (4, 4))
+        try:
+            assert started.wait(5)
+            if action == "close":
+                image.close()
+            else:
+                image.putpixel((0, 0), (1, 2, 3))
+        finally:
+            resume.set()
+        if action == "close":
+            with pytest.raises(ValueError, match="closed"):
+                pending.result(timeout=5)
+            with pytest.raises(ValueError, match="closed"):
+                image.load()
+        else:
+            assert pending.result(timeout=5) is None
+            assert image.getpixel((0, 0)) == (1, 2, 3)
+
+
 def test_loaded_jpeg_draft_is_noop() -> None:
     encoded = Image.new("RGB", (17, 13), "red").encode("JPEG")
     actual = Image.open(BytesIO(encoded))
