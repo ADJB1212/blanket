@@ -4959,10 +4959,16 @@ def frombytes(mode: str, size: tuple[int, int], data: object, decoder_name: str 
     """
     raw_view = None
     try:
-        if decoder_name == "raw" and not isinstance(data, bytes) and not hasattr(type(data), "__bytes__"):
+        if not isinstance(data, bytes) and not hasattr(type(data), "__bytes__"):
             with suppress(TypeError):
                 raw_view = memoryview(cast("Buffer", data))
-        raw = bytes(cast("BytesInput", data)) if raw_view is None else raw_view
+            # bytes(count) allocates zeros instead of reading pixels.
+            if raw_view is None and hasattr(type(data), "__index__"):
+                raise TypeError("expected pixel data, got a byte count")
+        if raw_view is None:
+            raw = bytes(cast("BytesInput", data))
+        else:
+            raw = raw_view if decoder_name == "raw" else raw_view.tobytes()
     except (TypeError, ValueError) as error:
         raise TypeError("data must be a bytes-like object") from error
     rawmode, stride, orientation = _raw_args(mode, "raw" if decoder_name in ("hex", "packbits") else decoder_name, args)

@@ -294,6 +294,19 @@ def test_frombytes_snapshots_numpy_buffer(strided: bool) -> None:
     assert image.tobytes() == expected
 
 
+@pytest.mark.parametrize("decoder", ["raw", "hex", "packbits"])
+def test_frombytes_rejects_allocation_counts(decoder: str) -> None:
+    class Count:
+        def __index__(self) -> int:
+            return 1
+
+    image = Image.new("L", (1, 1), 123)
+    for value in (1, True, Count()):
+        with pytest.raises(TypeError, match="bytes-like"):
+            image.frombytes(value, decoder)
+        assert image.getpixel((0, 0)) == 123
+
+
 def test_frombytes_honors_custom_bytes_on_buffer_objects() -> None:
     class PixelBuffer(bytearray):
         def __bytes__(self) -> bytes:
