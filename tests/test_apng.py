@@ -51,6 +51,24 @@ def test_reading_empty_exif_does_not_erase_a_png_text_keyword():
     assert Image.decode(copied.encode("PNG")).info["exif"] == "description"
 
 
+@pytest.mark.parametrize("international", [True, False])
+def test_png_text_is_not_interpreted_as_pixel_or_animation_controls(international):
+    metadata = PngImagePlugin.PngInfo()
+    keys = ("transparency", "loop", "duration", "default_image", "disposal", "blend", "cicp")
+    for key in keys:
+        add = metadata.add_itxt if international else metadata.add_text
+        add(key, "description")
+    image = Image.decode(Image.new("RGB", (2, 1)).encode("PNG", pnginfo=metadata))
+    assert image.get_format_mimetype() == "image/png"
+    assert not image.has_transparency_data
+    assert image.convert("RGBA").getpixel((0, 0)) == (0, 0, 0, 255)
+    saved = Image.decode(image.encode("PNG"))
+    assert all(saved.info[key] == "description" for key in keys)
+    animation = Image.decode(image.encode("PNG", save_all=True, append_images=[Image.new("RGB", image.size, "red")]))
+    assert animation.n_frames == 2
+    assert len(ImageSequence.trim(animation)) == 2
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_international_text_edits_stay_on_current_frame(lazy):
     info = PngImagePlugin.PngInfo()

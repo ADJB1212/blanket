@@ -57,7 +57,7 @@ def auto(image: Image.Image, strength: float = 1.0) -> Image.Image:
 
     """
     key = []
-    if image.mode in ("L", "RGB") and (value := image.info.get("transparency")) is not None:
+    if image.mode in ("L", "RGB") and (value := image._control("transparency")) is not None:
         with suppress(TypeError, ValueError):
             key = Image._png_key_samples(image.mode, value, (1 << image.bit_depth) - 1)
     result = Image.Image(enhance_auto(image._native, strength, key))

@@ -1008,7 +1008,7 @@ class Image:
             ```
 
         """
-        return self.mode in ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F") or "transparency" in self.info or (self.palette is not None and self.palette.mode == "RGBA")
+        return self.mode in ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F") or self._control("transparency") is not None or (self.palette is not None and self.palette.mode == "RGBA")
 
     def load(self, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> PixelAccess:
         """
@@ -1476,7 +1476,7 @@ class Image:
         if mode not in _BANDS:
             raise ValueError("image has wrong mode")
         if matrix is not None:
-            transparency = self.info.get("transparency")
+            transparency = self._control("transparency")
             key = tuple(transparency) if isinstance(transparency, (tuple, list)) and len(transparency) == 3 else None
             native, converted_key = image_convert_matrix(self._native, mode, list(matrix), key)
             result = Image(native)
@@ -1491,7 +1491,7 @@ class Image:
             result = Image(image_convert_dithered_bilevel(self._native))
             result._info = self._metadata_info()
             return result
-        transparency = self.info.get("transparency")
+        transparency = self._control("transparency")
         if ((self.mode in ("1", "L") and mode in ("LA", "RGBA")) or (self.mode == "RGB" and mode in ("LA", "La", "RGBA", "RGBa", "RGBA;F"))) and transparency is not None:
             key = [transparency] if isinstance(transparency, int) else list(cast("Iterable[int]", transparency))
             result = Image(image_convert_transparent_alpha(self._native, mode, key, bit_depth))
@@ -1557,7 +1557,7 @@ class Image:
 
     def _conversion_transparency(self, result: Image, *, allocate_palette_entry: bool = True) -> None:
         """Update transparency metadata across compatible mode conversions."""
-        transparency = self.info.get("transparency")
+        transparency = self._control("transparency")
         if transparency is None or (self.mode == result.mode and self.bit_depth == result.bit_depth):
             return
         alpha_modes = ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F")
@@ -1878,9 +1878,14 @@ class Image:
             ```
 
         """
-        if self.format == "PNG" and "loop" in self.info:
+        if self.format == "PNG" and self._control("loop") is not None:
             return "image/apng"
         return _MIME_TYPES.get(self.format or "")
+
+    def _control(self, key: str, default: object = None) -> object:
+        """Keep literal PNG text separate from typed image controls."""
+        value = self.info.get(key, default)
+        return default if isinstance(value, _PngText) else value
 
     def _metadata_value(self, key: str) -> object:
         """Resolve a metadata value, including cached EXIF edits and the XMP alias."""
@@ -1915,7 +1920,7 @@ class Image:
 
     def _lut_transparency(self) -> list[int] | None:
         """Read a valid 8-bit grayscale or RGB color key for a lookup table."""
-        if self.mode in ("L", "RGB") and (key := self.info.get("transparency")) is not None:
+        if self.mode in ("L", "RGB") and (key := self._control("transparency")) is not None:
             with suppress(TypeError, ValueError):
                 return _png_key_samples(self.mode, key, 255)
         return None
@@ -2037,7 +2042,7 @@ class Image:
                 result.info["background"] = mapping[background]
             else:
                 result.info.pop("background", None)
-        old_transparency = self.info.get("transparency")
+        old_transparency = self._control("transparency")
         if isinstance(old_transparency, int):
             if 0 <= old_transparency < 256 and old_transparency in indices:
                 result.info["transparency"] = mapping[old_transparency]
@@ -3909,7 +3914,7 @@ class Image:
                 return (encoded if fp is None else None), None
         if output_format == "GIF":
             source = self
-            if self.mode in ("1", "L", "RGB") and self.info.get("transparency") is not None:
+            if self.mode in ("1", "L", "RGB") and self._control("transparency") is not None:
                 source = self.convert("RGBA")
             if source.mode in ("RGB", "RGBA"):
                 return source.quantize()._save(fp, output_format, compressor=compressor, progress=progress, **options)
@@ -3942,12 +3947,12 @@ class Image:
             return self.convert("L", bit_depth=16)._save(fp, output_format, compressor=compressor, progress=progress, **options)
         self._sync_palette()
         native = self._native
-        if output_format in _EXPAND_TRANSPARENCY_FORMATS and self.mode in ("1", "L", "P", "RGB") and self.info.get("transparency") is not None and not (output_format == "TIFF" and options.get("compression") == "jpeg"):
+        if output_format in _EXPAND_TRANSPARENCY_FORMATS and self.mode in ("1", "L", "P", "RGB") and self._control("transparency") is not None and not (output_format == "TIFF" and options.get("compression") == "jpeg"):
             native = self.convert("RGBA")._native
         if self.mode == "RGBX" and output_format == "JPEG":
             native = image_convert(native, "RGB")
         if output_format in ("PNG", "GIF") and self.mode == "P":
-            transparency = options.pop("transparency", self.info.get("transparency"))
+            transparency = options.pop("transparency", self._control("transparency"))
             if isinstance(transparency, (int, bytes)):
                 native = native.copy()
                 if isinstance(transparency, int):
@@ -3957,7 +3962,7 @@ class Image:
         png_key = None
         if output_format == "PNG" and self.mode in ("1", "L", "RGB"):
             explicit_key = "transparency" in options
-            color_key = options.pop("transparency", self.info.get("transparency"))
+            color_key = options.pop("transparency", self._control("transparency"))
             if color_key is not None:
                 try:
                     png_key = _png_color_key(self.mode, color_key, self.bit_depth)

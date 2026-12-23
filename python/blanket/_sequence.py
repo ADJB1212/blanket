@@ -26,7 +26,7 @@ def _png_regions(
     """Adapt APNG deltas and repeated frames using native raster operations."""
     for frame in frames:
         frame._sync_palette()
-    canvas, records = _png_frame_plan([frame._native for frame in frames], durations, disposals, blends, [frame.info.get("transparency") for frame in frames], default_image, duration_known, optimize, choose_disposal)
+    canvas, records = _png_frame_plan([frame._native for frame in frames], durations, disposals, blends, [frame._control("transparency") for frame in frames], default_image, duration_known, optimize, choose_disposal)
     prepared = frames[: int(default_image)]
     offsets = [(0, 0)] * int(default_image)
     for position, bbox, _, _, _ in records:
@@ -103,7 +103,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         from .ImageSequence import _quantize_frames, _validate_frames
 
         frames = _quantize_frames(_validate_frames(frames, matching_mode=False), colors, alpha_threshold)
-    inherited_default = image.info.get("default_image", False) if len(frames) > 1 else False
+    inherited_default = image._control("default_image", False) if len(frames) > 1 else False
     default_image = controls.get("default_image", inherited_default) if format == "PNG" else False
     if not isinstance(default_image, bool):
         raise TypeError("default_image must be a bool")
@@ -116,7 +116,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         """Normalize a frame control, padding a separate APNG default image with zero."""
         supplied = controls.get(name)
         if name not in controls and name != "duration" and format == "PNG" and not image.is_animated:
-            supplied = image.info.get(name)
+            supplied = image._control(name)
         if isinstance(supplied, (list, tuple)):
             if len(supplied) != count:
                 raise ValueError(f"{name} must have one value per animation frame")
@@ -124,7 +124,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         elif supplied is not None:
             result = repeat(supplied, count)
         elif name == "duration":
-            result = (frame.info.get("duration", default) for frame in islice(frames, start, None))
+            result = (frame._control("duration", default) for frame in islice(frames, start, None))
         else:
             result = repeat(default, count)
         normalized: list[float | int] = [0] * start
@@ -142,7 +142,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
     durations = array("duration", 0)
     disposals = array("disposal", 2 if format == "GIF" else 0, 3 if format == "GIF" else 2)
     blends = array("blend", 0, 1)
-    loop = controls.get("loop", image.info.get("loop"))
+    loop = controls.get("loop", image._control("loop"))
     if loop is not None:
         loop = _bounded_int("loop", loop, 0, 65535 if format in ("GIF", "WEBP") else 0x7FFFFFFF)
     prepared: list[Image] = []
@@ -160,8 +160,8 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
             if png_mode not in ("RGBA", "RGB", "P", "LA", "L", "1"):
                 png_mode = "RGBA"
             if png_mode in ("P", "1", "L", "RGB"):
-                transparency = frames[0].info.get("transparency")
-                if any(frame.info.get("transparency") != transparency for frame in frames[1:]):
+                transparency = frames[0]._control("transparency")
+                if any(frame._control("transparency") != transparency for frame in frames[1:]):
                     png_mode = "LA" if png_mode in ("1", "L") else "RGBA"
             if png_mode == "P":
                 png_palette = frames[0].palette
@@ -174,7 +174,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
             png_mode = "RGBA" if has_alpha else "RGB"
         if frames[0].size != canvas and png_mode in ("1", "L", "P", "RGB"):
             png_mode = "LA" if png_mode in ("1", "L") else "RGBA"
-        if png_mode in ("1", "L", "RGB") and (transparency := frames[0].info.get("transparency")) is not None and not any(chunk[0] == b"tRNS" for chunk in metadata[3]):
+        if png_mode in ("1", "L", "RGB") and (transparency := frames[0]._control("transparency")) is not None and not any(chunk[0] == b"tRNS" for chunk in metadata[3]):
             metadata[3].append((b"tRNS", _png_color_key(png_mode, transparency), False))
     for source in frames:
         frame = source
@@ -183,7 +183,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
         if format == "PNG" and frame.mode in ("I", "I;16", "I;16L", "I;16B", "I;16N"):
             frame = frame.convert("L", bit_depth=16)
         if format == "PDF":
-            if (frame.mode in ("L", "RGB") and frame.info.get("transparency") is None) or frame.mode == "CMYK":
+            if (frame.mode in ("L", "RGB") and frame._control("transparency") is None) or frame.mode == "CMYK":
                 target = frame.mode
             elif frame.has_transparency_data:
                 target = "RGBA"
@@ -193,7 +193,7 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
             target = png_mode
         elif format == "GIF" and colors is not None:
             target = "P"
-        elif format == "WEBP" and frame.mode == "RGB" and "transparency" not in frame.info:
+        elif format == "WEBP" and frame.mode == "RGB" and frame._control("transparency") is None:
             target = "RGB"
         else:
             target = "RGBA"
@@ -207,12 +207,12 @@ def save_sequence(image: Image, fp: str | bytes | os.PathLike[str] | os.PathLike
     regions = None
     choose_disposal = optimize and not {"disposal", "blend"} & controls.keys()
     if format == "PNG":
-        duration_known = "duration" in controls or any("duration" in frame.info for frame in frames)
+        duration_known = "duration" in controls or any(frame._control("duration") is not None for frame in frames)
         prepared, durations, disposals, blends, regions = _png_regions(prepared, durations, disposals, blends, default_image, duration_known, optimize=optimize, choose_disposal=choose_disposal)
         if png_mode == "P" and png_palette is not None:
             prepared[0] = prepared[0].copy()
             prepared[0].putpalette(png_palette)
-            transparency = frames[0].info.get("transparency")
+            transparency = frames[0]._control("transparency")
             if isinstance(transparency, int):
                 prepared[0]._native.set_palette_alpha(index=transparency)
             elif isinstance(transparency, bytes):

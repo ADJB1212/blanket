@@ -602,8 +602,8 @@ def _reference_transfer(image: Image.Image, reference: Image.Image, mode: str, m
     """Expand transparency before computing statistics or changing color samples."""
     if not isinstance(image, Image.Image) or not isinstance(reference, Image.Image):
         raise TypeError("image and reference must be Blanket Images")
-    source_key = image.mode in ("L", "RGB") and image.info.get("transparency") is not None
-    reference_key = reference.mode in ("L", "RGB") and reference.info.get("transparency") is not None
+    source_key = image.mode in ("L", "RGB") and image._control("transparency") is not None
+    reference_key = reference.mode in ("L", "RGB") and reference._control("transparency") is not None
     source_wide_gray = source_key and image.mode == "L" and image.bit_depth > 8
     reference_wide_gray = reference_key and reference.mode == "L" and reference.bit_depth > 8
     if mode == "channels" and (source_wide_gray or reference_wide_gray):
@@ -674,7 +674,7 @@ def auto_levels(image: Image.Image, *, cutoff: float | tuple[float, float] = 1, 
     """
     _require_image(image)
     source_mode = image.mode
-    if source_mode in ("L", "RGB") and image.info.get("transparency") is not None:
+    if source_mode in ("L", "RGB") and image._control("transparency") is not None:
         image = image.convert("LA" if source_mode == "L" and image.bit_depth == 8 else "RGBA")
     tails = cutoff if isinstance(cutoff, tuple) else (cutoff, cutoff)
     if len(tails) != 2:
@@ -911,7 +911,7 @@ def _grading_source(image: Image.Image) -> Image.Image:
 
 
 def _expand_rgb_key(image: Image.Image) -> Image.Image:
-    if image.mode == "RGB" and image.info.get("transparency") is not None:
+    if image.mode == "RGB" and image._control("transparency") is not None:
         return image.convert("RGBA")
     return image
 
@@ -1084,7 +1084,7 @@ def colorize(image: Image.Image, black: Color, white: Color, mid: Color | None =
     if mid is not None:
         stops.append((midpoint, color_pixel(mid, "RGB")))
     stops.append((whitepoint, color_pixel(white, "RGB")))
-    key = image.info.get("transparency")
+    key = image._control("transparency")
     native, mapped_key = ops_colorize_stops(image._native, stops, key if isinstance(key, int) and 0 <= key <= 255 else None)
     result = _result(image, native)
     if mapped_key is None:

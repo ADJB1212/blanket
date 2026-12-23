@@ -323,7 +323,7 @@ def _gamut(image: Image.Image, target: _Profile, source: _Profile | None, warnin
     if not isinstance(image, Image.Image):
         raise PyCMSError("image must be a Blanket Image")
     try:
-        if image.mode == "RGB" and image.info.get("transparency") is not None:
+        if image.mode == "RGB" and image._control("transparency") is not None:
             image = image.convert("RGBA")
         if source is None:
             source_data = image.info.get("icc_profile")

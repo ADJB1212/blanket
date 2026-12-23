@@ -101,7 +101,7 @@ def _playback_range(source: Image) -> range:
     if not isinstance(source, Image):
         raise TypeError("animation sources must be Blanket images")
     source._check_open()
-    return range(int(bool(source.info.get("default_image")) and source.is_animated), source.n_frames)
+    return range(int(bool(source._control("default_image")) and source.is_animated), source.n_frames)
 
 
 def _playback_frames(source: Image, positions: range) -> list[Image]:
@@ -354,7 +354,7 @@ def retime(image: Image | Sequence[Image], speed: float) -> list[Image]:
         raise ValueError("speed must be finite and positive")
     frames = _edited_frames(_validate_frames(_playback_group(image)))
     for frame in frames:
-        duration = frame.info.get("duration", 0)
+        duration = frame._control("duration", 0)
         if isinstance(duration, bool) or not isinstance(duration, (int, float)):
             raise TypeError("frame duration must be a number")
         if not math.isfinite(duration) or duration < 0:

@@ -148,7 +148,7 @@ def save_ultra_hdr(
         ```
 
     """
-    if image.mode not in ("L", "RGB", "F", "RGB;F", "I;16", "I;16L", "I;16B", "I;16N") or image.info.get("transparency") is not None:
+    if image.mode not in ("L", "RGB", "F", "RGB;F", "I;16", "I;16L", "I;16B", "I;16N") or image._control("transparency") is not None:
         raise ValueError("Ultra HDR JPEG requires grayscale or RGB pixels without alpha")
     if any(type(q) is not int or not 1 <= q <= 100 for q in (quality, gain_quality)):
         raise ValueError("JPEG qualities must be integers from 1 to 100")
@@ -222,7 +222,7 @@ def tone_map(image: Image.Image, operator: str = "reinhard", *, transfer: str | 
     if not 400 <= peak_luminance <= 10000:
         raise ValueError("peak_luminance must be between 400 and 10000 nits")
     source = image
-    if image.mode in ("L", "RGB") and image.info.get("transparency") is not None:
+    if image.mode in ("L", "RGB") and image._control("transparency") is not None:
         target = "LA" if image.mode == "L" and image.bit_depth == bit_depth == 8 else "RGBA"
         source = image.convert(target)
     result = Image.Image(hdr_tone_map(source._native, operator, transfer, primaries, exposure, reference_white, peak_luminance, bit_depth))

@@ -495,7 +495,7 @@ def invert(image: Image.Image) -> Image.Image:
     image._ensure_loaded()
     result = Image.Image(chops_invert(image._native))
     result._info = image._metadata_info()
-    key = image.info.get("transparency")
+    key = image._control("transparency")
     if key is not None and image.mode in ("1", "L", "RGB"):
         maximum = 1 if image.mode == "1" else (1 << image.bit_depth) - 1
         with suppress(TypeError, ValueError):

@@ -32,6 +32,7 @@ _WEBP_KEYS = {b"EXIF": "exif", b"XMP ": "xmp", b"ICCP": "icc_profile"}
 _TIFF_MAGIC = 42
 _JPEG_XMP = b"http://ns.adobe.com/xap/1.0/\0"
 _PROFILE_KEYS = ("exif", "xmp", "icc_profile")
+_TYPED_KEYS = frozenset((*_PROFILE_KEYS, *HDR_KEYS.values(), "transparency", "loop", "duration", "default_image", "disposal", "blend"))
 
 
 class _PngText(str):
@@ -398,7 +399,7 @@ def _png_metadata(info: dict[object, object], kind: bytes, payload: bytes, maxim
                 if kind == b"iCCP":
                     info["icc_profile"] = field
                     return body - start + len(field)
-            text_type = _PngText if keyword in _PROFILE_KEYS else str
+            text_type = _PngText if keyword in _TYPED_KEYS else str
             value = text_type(field, "latin-1")
             info[keyword] = value
             if keyword == "XML:com.adobe.xmp":
@@ -519,7 +520,7 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
                     raise ValueError("invalid, duplicate, or misplaced HDR PNG chunk")
                 seen.add(kind)
         for kind, key in HDR_KEYS.items():
-            value = options.pop(key) if key in options else image.info.get(key)
+            value = options.pop(key) if key in options else image._control(key)
             if value is not None:
                 if kind in seen:
                     raise ValueError(f"duplicate {key} metadata in pnginfo")
