@@ -204,6 +204,15 @@ def test_rgbx_modified_raw_roundtrip(suffix):
     assert Image.frombytes("RGBX", image.size, raw, "raw", rawmode) == image
 
 
+@pytest.mark.parametrize("mode", ["LA", "PA"])
+def test_inverted_raw_pairs_keep_alpha(mode):
+    image = Image.frombytes(mode, (2, 1), bytes([92, 0, 33, 77]))
+    rawmode = mode + ";I"
+    raw = bytes([163, 0, 222, 77])
+    assert image.tobytes("raw", rawmode) == raw
+    assert Image.frombytes(mode, image.size, raw, "raw", rawmode).tobytes() == image.tobytes()
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")
