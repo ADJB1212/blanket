@@ -8,11 +8,12 @@ row buffers and compression state, plus the data supplied to each write.
 
 from __future__ import annotations
 
-__lazy_modules__ = {"asyncio", "concurrent.futures", "contextlib", "types", "os"}
+__lazy_modules__ = {"asyncio", "concurrent.futures", "contextlib", "types", "os", "threading"}
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 from ._blanket import PngStreamWriter, StreamingDecoder, UnidentifiedImageError
@@ -261,6 +262,7 @@ class PngWriter:
     samples supported for L, RGB, and RGBA. Mode 1 uses packed rows; wide samples
     use little-endian unsigned integers, matching Image.frombytes. Metadata and
     animation are not supported. Call close or use a context manager to finish.
+    Overlapping writes and closes raise RuntimeError, including calls from the sink.
     """
 
     def __init__(self, fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | BinaryIO, mode: str, size: tuple[int, int], *, bit_depth: int = 8, compress_level: int = 6) -> None:
@@ -284,6 +286,7 @@ class PngWriter:
         if bit_depth not in (8, 10, 12, 16) or not 0 <= compress_level <= 9:
             raise ValueError("invalid bit depth or compression level")
         PngStreamWriter.validate(mode, size, bit_depth, compress_level)
+        self._busy = Lock()
         with ExitStack() as stack:
             self._fp = stack.enter_context(open(cast("FilePath", fp), "wb")) if not hasattr(fp, "write") else fp
             self._writer: PngStreamWriter | None = PngStreamWriter(self._fp, mode, size, bit_depth, compress_level)
@@ -311,9 +314,14 @@ class PngWriter:
             ```
 
         """
-        if self._writer is None:
-            raise ValueError("closed PNG writer")
-        self._writer.write(data)
+        if not self._busy.acquire(blocking=False):
+            raise RuntimeError("PNG writer is busy")
+        try:
+            if self._writer is None:
+                raise ValueError("closed PNG writer")
+            self._writer.write(data)
+        finally:
+            self._busy.release()
 
     def close(self) -> None:
         """
@@ -332,12 +340,21 @@ class PngWriter:
             ```
 
         """
-        writer, self._writer = self._writer, None
+        self._finish(abort=False)
+
+    def _finish(self, *, abort: bool) -> None:
+        if not self._busy.acquire(blocking=False):
+            raise RuntimeError("PNG writer is busy")
         try:
-            if writer is not None:
-                writer.close()
+            writer, self._writer = self._writer, None
+            with self._stack:
+                if writer is not None:
+                    if abort:
+                        writer.abort()
+                    else:
+                        writer.close()
         finally:
-            self._stack.close()
+            self._busy.release()
 
     def __enter__(self) -> Self:
         """Return this writer for a with block."""
@@ -348,12 +365,7 @@ class PngWriter:
         if exc_type is None:
             self.close()
         else:
-            writer, self._writer = self._writer, None
-            try:
-                if writer is not None:
-                    writer.abort()
-            finally:
-                self._stack.close()
+            self._finish(abort=True)
 
 
 class _PngOutput:

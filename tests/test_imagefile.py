@@ -568,6 +568,28 @@ def test_png_writer_invalid_headers_preserve_existing_file(tmp_path: Path) -> No
     assert path.read_bytes() == b"existing output"
 
 
+def test_png_callback_cannot_discard_active_writer() -> None:
+    class ReentrantSink(BytesIO):
+        writer = None
+        attempted = False
+
+        def write(self, data: bytes) -> int:
+            if self.writer is not None and not self.attempted:
+                self.attempted = True
+                with pytest.raises(RuntimeError):
+                    self.writer.close()
+            return super().write(data)
+
+    output = ReentrantSink()
+    raw = bytes(8192 * 32)
+    with ImageFile.PngWriter(output, "L", (8192, 32), compress_level=0) as writer:
+        output.writer = writer
+        writer.write(raw[:-8192])
+        assert output.attempted
+        writer.write(raw[-8192:])
+    assert Image.decode(output.getvalue()).tobytes() == raw
+
+
 def test_png_callback_cannot_reenter_native_writer() -> None:
     from blanket import _blanket
 
