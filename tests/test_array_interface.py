@@ -223,6 +223,20 @@ def test_fromarray_image_retains_array_inference(mode, depth, monkeypatch):
     assert result == expected
 
 
+@pytest.mark.parametrize("typestr", ["<f8", "=f8", ">f8"])
+@pytest.mark.parametrize("trailing", [1, 7])
+def test_fromarray_rejects_partial_float64_samples(typestr, trailing):
+    class Array:
+        def __init__(self):
+            self.__array_interface__ = {"version": 3, "shape": (1, 1, 3), "typestr": typestr}
+
+        def tobytes(self):
+            return bytes(24 + trailing)
+
+    with pytest.raises(ValueError, match="float64"):
+        Image.fromarray(Array())
+
+
 def test_fromarray_reads_array_interface_once():
     class Array:
         reads = 0

@@ -423,6 +423,9 @@ pub(crate) fn fromarray(
                     });
                     raw
                 }
+                "<f8" | "=f8" | ">f8" if !raw.len().is_multiple_of(8) => {
+                    return Err(PyValueError::new_err("float64 array requires a multiple of 8 bytes"));
+                }
                 "<f8" | "=f8" => {
                     raw.as_chunks::<8>().0.iter().map(|bytes| (f64::from_le_bytes(*bytes) as f32).to_le_bytes()).collect::<Vec<_>>().into_flattened()
                 }
