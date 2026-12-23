@@ -140,8 +140,8 @@ def _assemble(images: Iterable[Image.Image], layout: str, extent: int | None, pa
         image._check_open()
         if sources and image.bit_depth != sources[0].bit_depth:
             raise ValueError("images must have matching sample depths")
-        # ImageSequence.Iterator advances the same image on every iteration.
-        sources.append(image.copy() if image.is_animated else image)
+        # An iterator may reuse or close the same image on every iteration.
+        sources.append(image.copy() if image.is_animated or type(images) not in (list, tuple) else image)
     if not sources:
         raise ValueError("at least one image is required")
     first = sources[0]
