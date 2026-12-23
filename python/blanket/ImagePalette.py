@@ -60,7 +60,7 @@ class ImagePalette:
             raise ValueError("unsupported palette mode")
         self.mode = mode
         self.rawmode: str | None = None
-        self.palette = palette or bytearray()
+        self.palette = palette if palette is not None and len(palette) else bytearray()
         self.dirty: int | None = None
 
     @property

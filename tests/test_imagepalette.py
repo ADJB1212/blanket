@@ -27,6 +27,15 @@ def test_color_lookup_tracks_palette_layout():
     assert palette.colors[(2, 1, 0)] == 0
 
 
+def test_array_palette_does_not_require_scalar_truth():
+    import numpy as np
+
+    entries = np.arange(6, dtype=np.uint8)
+    palette = ImagePalette.ImagePalette(palette=entries)
+    assert palette.tobytes() == bytes(range(6))
+    assert palette.getcolor((3, 4, 5)) == 1
+
+
 def test_exhausted_reserved_palette_is_unchanged():
     image = Image.frombytes("P", (255, 1), bytes(range(255)))
     image.info["background"] = 255
