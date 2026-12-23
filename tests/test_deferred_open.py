@@ -21,6 +21,13 @@ def test_trailing_data_does_not_make_a_complete_jpeg_truncated(monkeypatch):
         Image.open(BytesIO(data[:-2] + b"\xd9")).load()
 
 
+def test_incomplete_jpeg_header_is_truncated_even_with_embedded_eoi():
+    from blanket._jpeg import sanitize_jpeg
+
+    for data in (b"\xff\xd8", b"\xff\xd8\xff\xe1\x00\x04\xff\xd9"):
+        assert sanitize_jpeg(data) == (data, True)
+
+
 @pytest.mark.parametrize("format,mode", CASES)
 def test_metadata_and_verify_do_not_decode(monkeypatch, format, mode):
     source = PillowImage.new(mode, (19, 13), 73)

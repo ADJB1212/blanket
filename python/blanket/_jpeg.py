@@ -110,6 +110,7 @@ def sanitize_jpeg(data: bytes) -> tuple[bytes, bool]:
     size = len(data)
     output: bytearray | None = None
     seen_sof = False
+    scan_start = size
     position = 2
     while position < size:
         start = position
@@ -131,6 +132,7 @@ def sanitize_jpeg(data: bytes) -> tuple[bytes, bool]:
                 output = bytearray(view[:start])
             continue
         if marker == 0xDA or marker == 0xD9:
+            scan_start = start
             if output is not None:
                 output.extend(view[start:])
             break
@@ -153,7 +155,7 @@ def sanitize_jpeg(data: bytes) -> tuple[bytes, bool]:
         position += length
     cleaned = bytes(output) if output is not None else data
     # Search after the marker headers so an embedded thumbnail cannot supply EOI.
-    return cleaned, not data.endswith(b"\xff\xd9") and data.find(b"\xff\xd9", start) < 0
+    return cleaned, data.rfind(b"\xff\xd9", scan_start) < 0
 
 
 def segments(data: bytes) -> list[tuple[int, memoryview]]:
