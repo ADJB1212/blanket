@@ -33,6 +33,17 @@ def test_null_tensor_still_requires_a_supported_mode_and_depth(mode):
         list(ImageArrow.from_tensor(column, mode))
 
 
+def test_invalid_binary_row_header():
+    column = ImageArrow.to_arrow([Image.new("L", (1, 1))])
+    row = column[0].as_py()
+    for axis in ("width", "height"):
+        invalid = row | {"width": 0, "height": 0, axis: 2**32, "pixels": b""}
+        with pytest.raises(ValueError, match="dimensions"):
+            list(ImageArrow.from_arrow(pa.array([invalid], column.type)))
+    with pytest.raises(KeyError):
+        list(ImageArrow.from_arrow(pa.array([row | {"mode": "unknown"}], column.type)))
+
+
 def test_mixed_images_and_chunks():
     images = [Image.new(mode, (3, 2)) for mode in [*Image.MODES, "RGB;F", "RGBA;F"]]
     indexed = Image.new("P", (2, 1), 1)

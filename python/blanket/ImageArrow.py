@@ -252,10 +252,11 @@ def _restore(row: pa.StructScalar) -> Image.Image:
     pixels = row["pixels"]
     if mode is None or width is None or height is None or depth is None or not pixels.is_valid:
         raise ValueError("missing image dimensions, mode, depth or pixels")
-    if width < 0 or height < 0:
+    if not (0 <= width < 2**32 and 0 <= height < 2**32):
         raise ValueError("invalid image dimensions")
+    bands = Image.getmodebands(mode)
     sample = _sample_type(mode, depth)
-    stride = (width + 7) // 8 if mode == "1" else width * Image.getmodebands(mode) * sample.byte_width
+    stride = (width + 7) // 8 if mode == "1" else width * bands * sample.byte_width
     if pa.types.is_fixed_size_list(pixels.type):
         if mode in ("1", "I;16B") or width == 0 or height == 0:
             raise ValueError("invalid tensor mode or dimensions")
