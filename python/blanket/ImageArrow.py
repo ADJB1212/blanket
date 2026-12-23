@@ -13,6 +13,7 @@ Imports create independent images and preserve null rows as `None`.
 
 from __future__ import annotations
 
+import operator
 from typing import TYPE_CHECKING
 
 from . import Image
@@ -185,7 +186,7 @@ def from_tensor(column: pa.FixedShapeTensorArray | pa.ChunkedArray, mode: str, *
         raise ValueError("permuted tensor axes are unsupported")
     if len(shape) not in (2, 3) or min(shape) <= 0 or (shape[2] if len(shape) == 3 else 1) != bands:
         raise ValueError("expected positive HW or HWC dimensions matching the mode")
-    depth = dtype.value_type.bit_width if bit_depth is None else bit_depth
+    depth = dtype.value_type.bit_width if bit_depth is None else operator.index(bit_depth)
     sample = _sample_type(mode, depth)
     if mode in ("1", "I;16B") or dtype.value_type != sample:
         raise ValueError(f"incompatible tensor type {dtype.value_type} for {mode}")

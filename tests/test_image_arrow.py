@@ -54,6 +54,12 @@ def test_arrow_iterator_uses_subclass_pixel_encoding():
     assert ImageArrow.to_arrow(iter([image]))[0]["pixels"].as_py() == bytes([11])
 
 
+def test_arrow_tensor_rejects_fractional_type_before_yielding_nulls():
+    column = ImageArrow.to_tensor([None, Image.new("L", (1, 1))])
+    with pytest.raises(TypeError):
+        next(ImageArrow.from_tensor(column, "L", bit_depth=8.0))
+
+
 def test_mixed_images_and_chunks():
     images = [Image.new(mode, (3, 2)) for mode in [*Image.MODES, "RGB;F", "RGBA;F"]]
     indexed = Image.new("P", (2, 1), 1)
