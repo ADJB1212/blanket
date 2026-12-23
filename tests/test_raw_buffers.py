@@ -184,6 +184,13 @@ def test_extended_raw_parallel_rows_match_pillow():
     assert Image.frombytes("RGBA", size, expected[:-3], *args).tobytes() == pixels
 
 
+def test_signed_to_unsigned_short_raw_export_saturates():
+    values = [-2147483648, -1, 0, 1, 65535, 65536, 2147483647]
+    image, reference = image_pair("I", (7, 1), struct.pack("<7i", *values))
+    assert image.tobytes("raw", "I;16B") == reference.tobytes("raw", "I;16B")
+    assert struct.unpack("<7H", image.tobytes("raw", "I;16L")) == (0, 0, 0, 1, 65535, 65535, 65535)
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)

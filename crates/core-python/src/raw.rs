@@ -732,8 +732,13 @@ impl RawKind {
                         } else {
                             blanket_core::raster::integer_value(mode, pixel) as f64
                         };
-                        let value =
-                            if *float { if *bytes == 4 { (value as f32).to_bits() as u64 } else { value.to_bits() } } else { value as i64 as u64 };
+                        let value = if *float {
+                            if *bytes == 4 { (value as f32).to_bits() as u64 } else { value.to_bits() }
+                        } else if !signed && *bytes == 2 {
+                            u64::from(value as u16)
+                        } else {
+                            value as i64 as u64
+                        };
                         let packed = if *big { value.to_be_bytes() } else { value.to_le_bytes() };
                         target[x * bytes..(x + 1) * bytes].copy_from_slice(if *big { &packed[8 - bytes..] } else { &packed[..*bytes] });
                     } else {
