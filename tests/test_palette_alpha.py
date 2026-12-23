@@ -10,6 +10,16 @@ from PIL import Image as PillowImage
 from blanket import Image
 
 
+@pytest.mark.parametrize("mode", ["P", "PA"])
+def test_image_equality_includes_palette_alpha(mode: str) -> None:
+    image = Image.new(mode, (1, 1))
+    image.putpalette([23, 45, 67, 89], "RGBA")
+    other = image.copy()
+    assert image == other
+    other.putpalette([23, 45, 67, 90], "RGBA")
+    assert image != other
+
+
 @pytest.mark.parametrize("mode", ["PA", "LA", "RGBA"])
 def test_indexed_alpha_conversion_keeps_full_image_buffers_native(mode: str) -> None:
     image = Image.new("P", (1024, 1024))

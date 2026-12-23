@@ -4023,7 +4023,7 @@ class Image:
         """
         if not isinstance(other, Image) or type(self) is not type(other):
             return False
-        if not (self.mode == other.mode and self.size == other.size and self.bit_depth == other.bit_depth and self.info == other.info and self.getpalette() == other.getpalette()):
+        if not (self.mode == other.mode and self.size == other.size and self.bit_depth == other.bit_depth and self.info == other.info and self.getpalette("RGBA") == other.getpalette("RGBA")):
             return False
         first, second = _native_pair(self, other)
         return first.pixels_equal(second)
