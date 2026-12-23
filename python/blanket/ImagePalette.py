@@ -227,6 +227,9 @@ class ImagePalette:
 
     def _new_color_index(self, image: Image | _PaletteImage | None = None, e: Exception | None = None) -> int:
         """Find an available palette slot while avoiding reserved image indices."""
+        if not isinstance(self._palette, bytearray):
+            self._palette = bytearray(self._palette)
+            self._color_source = bytes(self._palette)
         slot = len(self.palette) // len(self.mode)
         reserved = (image.info.get("background"), image.info.get("transparency")) if image else ()
         while slot in reserved:
@@ -240,8 +243,6 @@ class ImagePalette:
                     break
         if slot >= 256:
             raise ValueError("cannot allocate more than 256 colors") from e
-        if not isinstance(self._palette, bytearray):
-            self._palette = bytearray(self._palette)
         return slot
 
     def getcolor(self, color: tuple[int, ...], image: Image | _PaletteImage | None = None) -> int:

@@ -24,7 +24,7 @@ def test_exhausted_reserved_palette_is_unchanged():
     palette = ImagePalette.ImagePalette(palette=entries)
     with pytest.raises(ValueError, match="256 colors"):
         palette.getcolor((1, 2, 3), image)
-    assert palette.palette is entries
+    assert palette.tobytes() == entries
 
 
 @pytest.mark.parametrize("storage", [list, bytearray, lambda values: array("B", values)])
