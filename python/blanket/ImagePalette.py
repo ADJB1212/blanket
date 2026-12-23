@@ -271,6 +271,9 @@ class ImagePalette:
             color = color[:3]
         elif self.mode == "RGBA" and len(color) == 3:
             color += (255,)
+        if len(color) != len(self.mode):
+            raise ValueError(f"expected {len(self.mode)} channels for {self.mode} palette")
+        entry = bytes(color)
         colors = self._colors
         if colors is None:
             colors = self.colors
@@ -288,11 +291,11 @@ class ImagePalette:
         offset = slot * len(self.mode)
         if offset < len(self.palette):
             replacement = self._palette.copy()
-            replacement[offset : offset + len(self.mode)] = bytes(color)
+            replacement[offset : offset + len(self.mode)] = entry
             self._palette = replacement
             self._colors = None
         else:
-            self._palette += bytes(color)
+            self._palette += entry
         self.colors[color] = slot
         self.dirty = 1
         return slot

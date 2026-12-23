@@ -148,6 +148,17 @@ def test_color_allocation(mode: str) -> None:
         assert_palette(actual, expected)
 
 
+@pytest.mark.parametrize(("mode", "color"), [("RGB", ()), ("RGB", (1, 2)), ("RGB", (1, 2, 256)), ("RGBA", (1, 2, 3, 4, 5)), ("CMYK", (1, 2, 3))])
+def test_invalid_color_leaves_reserved_slots_and_palette_unchanged(mode: str, color: tuple[int, ...]) -> None:
+    palette = ImagePalette.ImagePalette(mode)
+    image = Image.new("P", (1, 1))
+    image.info["background"] = 0
+    with pytest.raises(ValueError):
+        palette.getcolor(color, image)
+    assert palette.tobytes() == b""
+    assert palette.colors == {}
+
+
 def test_color_allocation_requires_mutable_storage(monkeypatch: pytest.MonkeyPatch) -> None:
     palette = ImagePalette.ImagePalette(palette=b"\x01\x02\x03")
     monkeypatch.setattr(palette, "_new_color_index", lambda *args: 1)
