@@ -102,6 +102,7 @@ from ._blanket import (
     ops_warp,
     ops_xbm,
     palette_channels,
+    palette_decode,
     palette_remap,
     palette_to_pa,
     palette_web,
@@ -2212,7 +2213,18 @@ class Image:
         self._ensure_loaded()
         if self.mode not in ("L", "P", "PA"):
             raise ValueError("illegal image mode")
-        palette = data.copy() if isinstance(data, ImagePalette) else ImagePalette(rawmode, bytes(data))
+        if isinstance(data, ImagePalette) and data.rawmode is None:
+            palette = data.copy()
+        else:
+            if isinstance(data, ImagePalette):
+                rawmode, data = data.getdata()
+            entries = bytes(data)
+            if rawmode in ("BGR", "RGB;L"):
+                if len(entries) % 3 or len(entries) > 768:
+                    raise ValueError("invalid RGB palette length")
+                entries = palette_decode("RGB", rawmode, entries)
+                rawmode = "RGB"
+            palette = ImagePalette(rawmode, entries)
         self._native.set_palette(palette.mode, palette.tobytes())
         self.palette = palette
         self._bands = _BANDS["PA" if self.mode == "PA" else "P"]

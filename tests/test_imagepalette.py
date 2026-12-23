@@ -47,6 +47,23 @@ def test_palette_remap_updates_background():
     assert image.info["background"] == 1
 
 
+@pytest.mark.parametrize("mode", ["BGR", "RGB;L", "RGBA"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_putpalette_decodes_raw_entries(mode, wrapped):
+    entries = bytes(range(12))
+    image = Image.new("P", (1, 1))
+    reference = PillowImage.new("P", (1, 1))
+    if wrapped:
+        raw = ImagePalette.raw(mode, entries)
+        image.putpalette(raw)
+        assert raw.rawmode == mode
+    else:
+        image.putpalette(entries, mode)
+    reference.putpalette(entries, mode)
+    assert image.palette.mode == reference.palette.mode
+    assert image.getpalette(None) == reference.getpalette(None)
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")
