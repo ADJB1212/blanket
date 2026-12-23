@@ -10,6 +10,15 @@ from PIL import Image as PillowImage
 from blanket import Image
 
 
+@pytest.mark.parametrize("mode,rawmode", [("RGB", ""), ("RGBA", ";L"), ("RGB", "RGB;"), ("L", "L;bogus"), ("1", "1;16"), ("P", "P;2Q"), ("RGBA", "RGBA;16Z")])
+def test_invalid_raw_layouts_are_not_silently_reinterpreted(mode, rawmode):
+    image = Image.new(mode, (1, 1))
+    with pytest.raises(ValueError, match="unsupported raw mode"):
+        image.tobytes("raw", rawmode)
+    with pytest.raises(ValueError, match="unsupported raw mode"):
+        Image.frombytes(mode, image.size, bytes(8), "raw", rawmode)
+
+
 @pytest.mark.parametrize(
     "mode,rawmode",
     [

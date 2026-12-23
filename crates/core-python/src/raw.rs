@@ -406,6 +406,9 @@ fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
         return None;
     }
     let (base, suffix) = rawmode.split_once(';').unwrap_or((rawmode, ""));
+    if base.is_empty() || rawmode.ends_with(';') {
+        return None;
+    }
     if matches!(mode, PixelMode::Rgb | PixelMode::Rgbx | PixelMode::Rgba) && suffix == "P" && matches!(base, "YCC" | "YCCA") {
         return Some(RawKind::PhotoYcc { alpha: base == "YCCA" });
     }
@@ -446,20 +449,16 @@ fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
         });
     }
     if matches!(mode, PixelMode::One | PixelMode::L) && matches!(base, "1" | "L" | "P") {
-        let bits = if base == "1" && !suffix.contains('8') {
-            1
-        } else {
-            let digits = suffix.bytes().take_while(u8::is_ascii_digit).count();
-            suffix[..digits].parse::<usize>().unwrap_or(8)
+        let digits = suffix.bytes().take_while(u8::is_ascii_digit).count();
+        let (depth, flags) = suffix.split_at(digits);
+        let bits = match depth {
+            "" if base == "1" => 1,
+            "" => 8,
+            _ => depth.parse::<usize>().ok()?,
         };
-        if matches!(bits, 1 | 2 | 4 | 8) {
-            return Some(RawKind::Bits {
-                bits,
-                invert: suffix.contains('I'),
-                reverse: suffix.contains('R'),
-                planes: base == "P" && suffix.ends_with('L') && bits < 8,
-                scale: base == "L",
-            });
+        let planes = base == "P" && flags == "L" && bits < 8;
+        if matches!(bits, 1 | 2 | 4 | 8) && (planes || matches!(flags, "" | "I" | "R" | "IR" | "RI")) {
+            return Some(RawKind::Bits { bits, invert: flags.contains('I'), reverse: flags.contains('R'), planes, scale: base == "L" });
         }
     }
     let source_bands = bands(mode);
@@ -487,7 +486,7 @@ fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
         map.push(channel);
         rest = &rest[token.len()..];
     }
-    let bytes = if suffix.starts_with("16") {
+    let bytes = if matches!(suffix, "16" | "16B" | "16L" | "16N") {
         2
     } else if matches!(suffix, "" | "L" | "I" | "R") {
         1
