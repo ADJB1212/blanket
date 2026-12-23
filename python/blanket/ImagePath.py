@@ -133,7 +133,11 @@ class Path:
                     raise TypeError("slice steps not supported")
                 return Path(0)
             return Path._from_native(self._points.slice(start, max(start, stop)))
-        return self._points[index(key)]
+        position = index(key)
+        try:
+            return self._points[position]
+        except OverflowError as error:
+            raise IndexError("path index out of range") from error
 
     def __setitem__(self, key: int, value: tuple[float, float]) -> None:
         """Replace the vertex at an index with a numeric coordinate tuple."""

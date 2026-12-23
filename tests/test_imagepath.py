@@ -42,6 +42,15 @@ def test_path_length_overflow_stops_before_iteration():
         ImagePath.Path(Oversized())
 
 
+@pytest.mark.parametrize("key", [2**80, -(2**80)])
+def test_oversized_path_indices(key):
+    path = ImagePath.Path(1)
+    with pytest.raises(IndexError):
+        _ = path[key]
+    with pytest.raises(IndexError):
+        path[key] = (0, 0)
+
+
 def test_overlapping_maps_cannot_leave_a_path_locked():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
