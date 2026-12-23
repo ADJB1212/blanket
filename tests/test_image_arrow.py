@@ -25,6 +25,14 @@ def test_arrow_snapshots_each_yield_of_a_reused_image():
     assert ImageArrow.to_tensor(rows()).storage.to_pylist() == [[12], [34]]
 
 
+@pytest.mark.parametrize("mode", ["P", "I;16S"])
+def test_null_tensor_still_requires_a_supported_mode_and_depth(mode):
+    image = Image.frombytes("L", (1, 1), bytes(2), bit_depth=16)
+    column = ImageArrow.to_tensor([None, image]).slice(0, 1)
+    with pytest.raises(ValueError):
+        list(ImageArrow.from_tensor(column, mode))
+
+
 def test_mixed_images_and_chunks():
     images = [Image.new(mode, (3, 2)) for mode in [*Image.MODES, "RGB;F", "RGBA;F"]]
     indexed = Image.new("P", (2, 1), 1)

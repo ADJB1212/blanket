@@ -33,7 +33,15 @@ def _sample_type(mode: str, depth: int) -> pa.DataType:
         if depth != 32:
             raise ValueError(f"{mode} requires 32-bit samples")
         return pa.int32() if mode == "I" else pa.float32()
-    if depth not in (8, 10, 12, 16) or (mode.startswith("I;16") and depth != 16):
+    if mode not in Image.MODES:
+        raise ValueError(f"unsupported image mode {mode!r}")
+    if mode.startswith("I;16"):
+        valid = depth == 16
+    elif mode in ("L", "RGB", "RGBA"):
+        valid = depth in (8, 10, 12, 16)
+    else:
+        valid = depth == 8
+    if not valid:
         raise ValueError(f"invalid bit depth {depth} for {mode}")
     return pa.uint16() if depth > 8 else pa.uint8()
 
