@@ -931,8 +931,8 @@ class Image:
 
         """
         validate_progress(progress, show_progress=show_progress)
-        self._check_open()
         frame = index(frame)
+        self._check_open()
         if not 0 <= frame < self.n_frames:
             raise EOFError("attempt to seek outside sequence")
         if self._seek_error is not None and frame > 0:

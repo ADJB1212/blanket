@@ -44,6 +44,18 @@ def test_header_read_survives_decode_between_attribute_reads(monkeypatch, field,
     assert getattr(image, field) == expected
 
 
+def test_seek_rechecks_lifetime_after_index_callback():
+    image = Image.new("L", (1, 1))
+
+    class Index:
+        def __index__(self):
+            image.close()
+            return 0
+
+    with pytest.raises(ValueError, match="closed"):
+        image.seek(Index())
+
+
 @pytest.mark.parametrize("format,mode", CASES)
 def test_metadata_and_verify_do_not_decode(monkeypatch, format, mode):
     source = PillowImage.new(mode, (19, 13), 73)
