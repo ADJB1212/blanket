@@ -390,6 +390,9 @@ pub(crate) fn fromarray(
     if shape.len() > maximum_dimensions {
         return Err(PyValueError::new_err(format!("too many dimensions: {} > {maximum_dimensions}", shape.len())));
     }
+    if inferred_mode.channels() != mode.channels() {
+        return Err(PyValueError::new_err("mode does not match the array channel count"));
+    }
 
     let (width, height) = match shape.as_slice() {
         [] => {
@@ -456,6 +459,9 @@ pub(crate) fn fromarray(
         return if source == mode { Ok(input) } else { blanket_image_ops::convert::convert(py, &input, mode.as_str(), None) };
     }
 
+    if !wide && typestr != "|u1" {
+        return Err(PyValueError::new_err("mode requires uint8 or uint16 samples"));
+    }
     let depth = bit_depth.unwrap_or(if wide { 16 } else { 8 });
     if wide {
         let mut raw = array_bytes(obj)?;

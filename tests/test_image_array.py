@@ -85,6 +85,20 @@ def test_fromarray_inferred_image_layout_matches_numpy(mode, depth):
             assert numpy.shares_memory(source.array_view(), result.array_view())
 
 
+@pytest.mark.parametrize("dtype,mode", [("f2", "LA"), ("f4", "RGBA"), ("i4", "CMYK"), ("u1", "RGB")])
+@pytest.mark.parametrize("height", [0, 2])
+def test_fromarray_rejects_incompatible_channel_counts(dtype, mode, height):
+    pixels = numpy.ones((height, 3), dtype=dtype)
+    with pytest.raises(ValueError, match="channel count"):
+        Image.fromarray(pixels, mode)
+
+
+@pytest.mark.parametrize("dtype", ["f2", "f4", "f8", "i4"])
+def test_fromarray_checks_sample_type_even_without_pixels(dtype):
+    with pytest.raises(ValueError, match="uint8 or uint16"):
+        Image.fromarray(numpy.empty((0, 3), dtype=dtype), "L")
+
+
 def test_fromarray_strides_without_tobytes() -> None:
     class Wrapper:
         def __init__(self, arr_params: dict[str, Any]) -> None:
