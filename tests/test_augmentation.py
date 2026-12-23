@@ -20,6 +20,13 @@ def test_affine_replay_rejects_nonfinite_inverse(matrix):
             replay.transform_keypoints([(1, 1)] * count)
 
 
+def test_replay_list_pairs_at_native_threshold():
+    step = ImageBatch.CropReplay((1, 1, 3, 3), (4, 4), Image.Resampling.NEAREST)
+    replay = ImageBatch.AugmentationReplay((4, 4), (4, 4), (step,))
+    for count in (63, 64):
+        assert replay.transform_keypoints([[2, 2]] * count) == [(2, 2)] * count
+
+
 def test_seeded_augmentations_compose_across_workers_and_calls(tmp_path):
     size = (32, 24)
     raw = bytes((offset * 37 + offset // 7) % 256 for offset in range(size[0] * size[1] * 3))

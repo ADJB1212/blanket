@@ -283,7 +283,7 @@ class AugmentationReplay:
 
         """
         result = list(points)
-        if len(result) >= 64:
+        if len(result) >= 64 and all(isinstance(point, tuple) for point in result):
             geometry = []
             for step in self.steps:
                 if isinstance(step, CropReplay):
