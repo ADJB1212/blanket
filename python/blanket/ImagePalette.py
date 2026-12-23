@@ -227,7 +227,8 @@ class ImagePalette:
             slot += 1
         if slot >= 256 and image:
             histogram = ops_histogram(image._native, None) if isinstance(image, Image) else image.histogram()
-            for candidate in range(len(histogram) - 1, -1, -1):
+            # Only the first band counts palette indices in PA images.
+            for candidate in reversed(range(min(256, len(histogram)))):
                 if histogram[candidate] == 0 and candidate not in reserved:
                     slot = candidate
                     break

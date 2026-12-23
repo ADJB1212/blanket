@@ -174,6 +174,14 @@ def test_reserved_indices(reserved: dict[str, object]) -> None:
         assert_palette(actual, expected)
 
 
+def test_full_palette_reuse_ignores_pa_alpha_histogram() -> None:
+    image = Image.new("PA", (1, 1), (255, 253))
+    image.info["background"] = 254
+    palette = ImagePalette.wedge()
+    assert palette.getcolor((2, 4, 6), image) == 253
+    assert len(palette.tobytes()) == 256 * 3
+
+
 def test_full_palette_and_reuse() -> None:
     actual = ImagePalette.wedge()
     expected = PillowPalette.wedge()
