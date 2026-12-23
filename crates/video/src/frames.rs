@@ -229,7 +229,7 @@ fn resolve_item(
     scratch: &mut Vec<u8>,
 ) -> PyResult<ResolvedFrame> {
     if let Ok(image) = item.cast::<Image>() {
-        return Ok(ResolvedFrame::Image(image.borrow().clone()));
+        return Ok(ResolvedFrame::Image(image.try_borrow()?.clone()));
     }
     if item.is_instance(image_type)? {
         if let Ok(mapping) = item.getattr("_mapping")
@@ -262,16 +262,16 @@ fn resolve_item(
                 return layout.resolve(&data, buffer, scratch);
             }
             let native = item.getattr("_native")?.cast_into::<Image>()?;
-            return Ok(ResolvedFrame::Image(native.borrow().clone()));
+            return Ok(ResolvedFrame::Image(native.try_borrow()?.clone()));
         }
         if let Ok(decoded) = item.getattr("_decoded")
             && !decoded.is_none()
             && let Ok(image) = decoded.cast_into::<Image>()
         {
-            return Ok(ResolvedFrame::Image(image.borrow().clone()));
+            return Ok(ResolvedFrame::Image(image.try_borrow()?.clone()));
         }
         let native = item.getattr("_native")?.cast_into::<Image>()?;
-        return Ok(ResolvedFrame::Image(native.borrow().clone()));
+        return Ok(ResolvedFrame::Image(native.try_borrow()?.clone()));
     }
 
     if let Ok(buffer) = PyUntypedBuffer::get(item)
@@ -296,7 +296,7 @@ fn resolve_item(
         }
     };
     let native = image.getattr("_native")?.cast_into::<Image>()?;
-    Ok(ResolvedFrame::Image(native.borrow().clone()))
+    Ok(ResolvedFrame::Image(native.try_borrow()?.clone()))
 }
 
 fn frame_type_error(index: usize, error: PyErr, py: Python<'_>) -> PyErr {
@@ -679,6 +679,18 @@ impl Yuv420<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_snapshot_reports_conflicting_writer() {
+        Python::initialize();
+        Python::attach(|py| {
+            let image = Py::new(py, Image::from_pixels(2, 2, PixelMode::L, vec![0; 4], None).unwrap()).unwrap();
+            let item = image.bind(py).as_any();
+            let _writer = image.borrow_mut(py);
+            let result = resolve_item(py, item, &item.get_type(), item, FrameFormat::Ycbcr8, &mut Vec::new());
+            assert!(matches!(result, Err(error) if error.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py)));
+        });
+    }
 
     #[test]
     fn packing_checks_depths_before_dispatch() {
