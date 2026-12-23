@@ -748,6 +748,11 @@ impl RawKind {
                         } else {
                             pixel.iter().rev().fold(0u64, |v, &b| (v << 8) | u64::from(b))
                         };
+                        let pixel = &mut target[x * sample_bytes..(x + 1) * sample_bytes];
+                        if !float && *bytes == 8 && mode.is_integer() {
+                            pixel.copy_from_slice(&blanket_core::raster::integer_bytes(mode, value as i64)[..sample_bytes]);
+                            continue;
+                        }
                         let value = if *float {
                             if *bytes == 4 { f32::from_bits(value as u32) as f64 } else { f64::from_bits(value) }
                         } else if *signed {
@@ -755,7 +760,6 @@ impl RawKind {
                         } else {
                             value as f64
                         };
-                        let pixel = &mut target[x * sample_bytes..(x + 1) * sample_bytes];
                         if mode == PixelMode::F {
                             pixel.copy_from_slice(&(value as f32).to_le_bytes());
                         } else {

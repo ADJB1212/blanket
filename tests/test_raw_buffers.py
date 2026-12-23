@@ -191,6 +191,15 @@ def test_signed_to_unsigned_short_raw_export_saturates():
     assert struct.unpack("<7H", image.tobytes("raw", "I;16L")) == (0, 0, 0, 1, 65535, 65535, 65535)
 
 
+@pytest.mark.parametrize("mode", ["I", "I;16B"])
+@pytest.mark.parametrize("order,suffix", [("<", "L"), (">", "B")])
+@pytest.mark.parametrize("signed", ["", "S"])
+def test_raw_integer_narrowing_avoids_float_rounding(mode, order, suffix, signed):
+    data = struct.pack(order + "2Q", (1 << 57) + 15, (1 << 64) - 3)
+    result = Image.frombytes(mode, (2, 1), data, "raw", "I;64" + suffix + signed)
+    assert result.getdata() == [15, -3 if mode == "I" else 65533]
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)
