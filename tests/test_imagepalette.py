@@ -17,6 +17,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_color_lookup_tracks_palette_layout():
+    palette = ImagePalette.ImagePalette("RGB", bytes(range(12)))
+    assert palette.colors[(0, 1, 2)] == 0
+    palette.mode = "RGBA"
+    assert palette.colors[(4, 5, 6, 7)] == 1
+    palette.mode = "RGB"
+    palette.rawmode = "BGR"
+    assert palette.colors[(2, 1, 0)] == 0
+
+
 def test_exhausted_reserved_palette_is_unchanged():
     image = Image.frombytes("P", (255, 1), bytes(range(255)))
     image.info["background"] = 255

@@ -93,13 +93,13 @@ class ImagePalette:
         """
         self._palette = palette
         self._colors: dict[tuple[int, ...], int] | None = None
-        self._color_source: Sequence[int] | None = None
+        self._color_source: tuple[str, str | None, Sequence[int]] | None = None
 
-    def _color_snapshot(self) -> Sequence[int]:
+    def _color_snapshot(self) -> tuple[str, str | None, Sequence[int]]:
         palette = self.palette
-        if isinstance(palette, (bytes, tuple)):
-            return palette
-        return bytes(palette) if isinstance(palette, bytearray) else tuple(palette)
+        if not isinstance(palette, (bytes, tuple)):
+            palette = bytes(palette) if isinstance(palette, bytearray) else tuple(palette)
+        return self.mode, self.rawmode, palette
 
     @property
     def colors(self) -> dict[tuple[int, ...], int]:
@@ -120,7 +120,7 @@ class ImagePalette:
         """
         source = self._color_snapshot()
         if self._colors is None or self._color_source != source:
-            palette = source
+            _, _, palette = source
             if self.rawmode and self.rawmode != self.mode:
                 palette = palette_decode(self.mode, self.rawmode, bytes(palette))
             channels = len(self.mode)
@@ -229,7 +229,7 @@ class ImagePalette:
         """Find an available palette slot while avoiding reserved image indices."""
         if not isinstance(self._palette, bytearray):
             self._palette = bytearray(self._palette)
-            self._color_source = bytes(self._palette)
+            self._color_source = self._color_snapshot()
         slot = len(self.palette) // len(self.mode)
         reserved = (image.info.get("background"), image.info.get("transparency")) if image else ()
         while slot in reserved:
