@@ -1657,6 +1657,8 @@ class Image:
                 exif.load(raw)
             if 274 not in exif:
                 xmp = info.get("xmp", info.get("XML:com.adobe.xmp", ""))
+                if isinstance(xmp, tuple) and all(isinstance(part, bytes) for part in xmp):
+                    xmp = b"".join(xmp)
                 if isinstance(xmp, bytes):
                     xmp = xmp.decode("utf-8", "replace")
                 if isinstance(xmp, str) and (match := ORIENTATION_RE.search(xmp)):

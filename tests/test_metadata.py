@@ -24,6 +24,13 @@ def test_jpeg_exif_preserves_asymmetric_resolution(unit, expected):
     assert read_metadata(data, "JPEG")["dpi"] == pytest.approx(expected)
 
 
+def test_getexif_reads_split_xmp_orientation():
+    image = Image.new("L", (2, 1))
+    image.info["xmp"] = (b"prefix tiff:Orient", b'ation="6" suffix')
+    assert image.getexif()[274] == 6
+    assert ImageOps.exif_transpose(image).size == (1, 2)
+
+
 def test_jpeg_metadata_joins_exif_fragments_in_marker_order():
     exif = Image.Exif()
     exif[305] = "fragmented" * 256
