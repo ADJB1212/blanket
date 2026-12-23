@@ -36,6 +36,15 @@ def test_array_palette_does_not_require_scalar_truth():
     assert palette.getcolor((3, 4, 5)) == 1
 
 
+def test_palette_copy_detaches_from_mutable_views():
+    data = bytearray(range(6))
+    original = ImagePalette.ImagePalette(palette=memoryview(data))
+    copied = original.copy()
+    data[0] = 99
+    assert copied.tobytes() == bytes(range(6))
+    assert original.tobytes()[0] == 99
+
+
 def test_exhausted_reserved_palette_is_unchanged():
     image = Image.frombytes("P", (255, 1), bytes(range(255)))
     image.info["background"] = 255

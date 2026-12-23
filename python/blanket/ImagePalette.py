@@ -164,7 +164,8 @@ class ImagePalette:
         """
         result = ImagePalette(self.mode)
         result.rawmode = self.rawmode
-        result.palette = self.palette[:]
+        entries = self.palette
+        result.palette = entries[:] if isinstance(entries, (bytes, bytearray, list, tuple, array)) else list(entries)
         result.dirty = self.dirty
         return result
 
