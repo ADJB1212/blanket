@@ -146,7 +146,7 @@ def _assemble(images: Iterable[Image.Image], layout: str, extent: int | None, pa
         raise ValueError("at least one image is required")
     first = sources[0]
     modes = {source.mode for source in sources}
-    expand_alpha = any(source.mode in ("P", "PA") or "transparency" in source.info for source in sources)
+    expand_alpha = any(source.mode in ("P", "PA") or source._control("transparency") is not None for source in sources)
     if len(modes) > 1 or expand_alpha:
         if first.bit_depth > 16 or any(mode.startswith("I") for mode in modes):
             raise ValueError("integer and float images must have matching modes")

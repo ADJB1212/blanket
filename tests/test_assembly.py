@@ -22,6 +22,14 @@ def test_grid_snapshots_reused_still_images():
     assert sheet.tobytes() == bytes([10, 20])
 
 
+def test_assembly_does_not_promote_images_without_a_color_key():
+    image = Image.new("L", (2, 1), 12)
+    image.info["transparency"] = None
+    sheet, _ = ImageOps.contact_sheet([image])
+    assert sheet.mode == "L"
+    assert sheet.tobytes() == image.tobytes()
+
+
 def test_grid_uses_full_cells_and_returns_exact_crop_boxes():
     images = [Image.new("RGB", size, color) for size, color in [((2, 1), "red"), ((1, 3), "blue"), ((3, 2), "green")]]
     images[0].info["comment"] = "first"
