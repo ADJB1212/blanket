@@ -23,6 +23,21 @@ def test_letterbox_geometry_survives_source_resize(monkeypatch):
     assert geometry.scale == (2.0, 2.0)
 
 
+def test_tile_shape_survives_mode_change(monkeypatch):
+    from blanket import _model_inputs
+
+    image = Image.new("RGB", (2, 1))
+    export = _model_inputs._tile_export
+
+    def replace_during_export(*args):
+        result = export(*args)
+        image.putalpha(255)
+        return result
+
+    monkeypatch.setattr(_model_inputs, "_tile_export", replace_during_export)
+    assert ImageBatch.TilePlan(image.size, (1, 1)).to_numpy(image).shape == (2, 3, 1, 1)
+
+
 def test_letterbox_fuses_color_conversion_geometry_and_normalization():
     image = Image.frombytes("L", (2, 1), b"\x00\xff")
     model = ImageBatch.Letterbox((3, 5), fill=(0.25, 0.5, 0.75), mean=(0.0, 0.5, 0.0), std=(1.0, 0.5, 1.0))

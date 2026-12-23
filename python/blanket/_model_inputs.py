@@ -322,8 +322,10 @@ class TilePlan:
         image._ensure_loaded()
         columns, rows = self.grid_size
         width, height = self.padded_size
-        data = _tile_export(image._native, self._geometry(), normalize, mean, std, fill)
-        return data, (columns * rows, len(image.getbands()), height, width)
+        native = image._native
+        channels = Image.getmodebands(native.mode)
+        data = _tile_export(native, self._geometry(), normalize, mean, std, fill)
+        return data, (columns * rows, channels, height, width)
 
     def to_numpy(self, image: Image.Image, *, normalize: bool = True, mean: Sequence[float] | None = None, std: Sequence[float] | None = None, fill: float = 0.0) -> np.ndarray:
         """
