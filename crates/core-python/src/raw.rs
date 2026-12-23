@@ -779,9 +779,13 @@ impl RawKind {
                         pixel[2] = 128;
                     }
                 }
-                if !encode && map.len() >= 3 && matches!(mode, PixelMode::Rgba | PixelMode::Rgbx) {
+                if !encode
+                    && map.len() >= channels - 1
+                    && matches!(mode, PixelMode::La | PixelMode::PremulLa | PixelMode::Pa | PixelMode::Rgba | PixelMode::PremulRgba | PixelMode::Rgbx)
+                    && !map.contains(&Some(channels - 1))
+                {
                     for pixel in target.chunks_exact_mut(channels) {
-                        pixel[3] = 255;
+                        pixel[channels - 1] = 255;
                     }
                 }
                 let high_byte = usize::from(*bytes == 2 && !big);

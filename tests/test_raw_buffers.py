@@ -188,6 +188,14 @@ def test_packed_color_without_alpha_is_opaque(base, suffix):
     assert with_alpha.getpixel((0, 0))[3] == 0
 
 
+@pytest.mark.parametrize(("mode", "rawmode"), [("LA", "L"), ("La", "L"), ("PA", "P"), ("RGBa", "RGB")])
+def test_raw_missing_alpha_is_opaque(mode, rawmode):
+    data = bytes(range(6))
+    image = Image.frombytes(mode, (6 // len(rawmode), 1), data, "raw", rawmode)
+    assert image.getchannel(mode[-1]).tobytes() == bytes([255]) * image.width
+    assert image.tobytes("raw", rawmode) == data
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")
