@@ -1009,7 +1009,9 @@ class Image:
             ```
 
         """
-        return self.mode in ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F") or self._control("transparency") is not None or (self.palette is not None and self.palette.mode == "RGBA")
+        if self.mode in ("LA", "La", "PA", "RGBA", "RGBa", "RGBA;F") or (self.palette is not None and self.palette.mode == "RGBA"):
+            return True
+        return "transparency" in self.info and not isinstance(self.info.get("transparency"), _PngText)
 
     def load(self, *, progress: ProgressCallback | None = None, show_progress: bool = False) -> PixelAccess:
         """
