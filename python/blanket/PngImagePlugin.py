@@ -298,8 +298,11 @@ def verify_png(data: bytes) -> None:
         ```
 
     """
+    if not data.startswith(_MAGIC):
+        raise OSError("invalid PNG signature")
     view = memoryview(data)
     position = 8
+    has_data = False
     while position + 12 <= len(data):
         length, kind = struct.unpack_from(">I4s", data, position)
         end = position + 12 + length
@@ -308,7 +311,16 @@ def verify_png(data: bytes) -> None:
         checksum = struct.unpack_from(">I", data, end - 4)[0]
         if zlib.crc32(view[position + 4 : end - 4]) != checksum:
             raise OSError("broken PNG chunk checksum")
+        if position == 8:
+            if kind != b"IHDR" or length != 13:
+                raise OSError("invalid PNG header")
+        elif kind == b"IHDR":
+            raise OSError("duplicate PNG header")
+        if kind == b"IDAT":
+            has_data = True
         if kind == b"IEND":
+            if not has_data:
+                raise OSError("missing PNG image data")
             if length != 0:
                 raise OSError("invalid PNG IEND chunk")
             return

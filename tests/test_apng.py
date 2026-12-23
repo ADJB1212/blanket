@@ -19,6 +19,19 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("missing", ["signature", "IHDR", "IDAT"])
+def test_verify_rejects_incomplete_png_structure(missing):
+    data = Image.new("L", (1, 1)).encode("PNG")
+    if missing == "signature":
+        data = bytes(8) + data[8:]
+    else:
+        start = data.index(missing.encode()) - 4
+        length = int.from_bytes(data[start : start + 4], "big")
+        data = data[:start] + data[start + length + 12 :]
+    with pytest.raises(OSError):
+        PngImagePlugin.verify_png(data)
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_international_text_edits_stay_on_current_frame(lazy):
     info = PngImagePlugin.PngInfo()
