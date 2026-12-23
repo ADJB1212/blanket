@@ -56,6 +56,23 @@ impl ColorMatrix {
     }
 }
 
+/// Decoder storage with initialized samples and possibly uninitialized row padding.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Plane<'a> {
+    data: &'a [MaybeUninit<u8>],
+    stride: usize,
+    row_bytes: usize,
+}
+
+impl Plane<'_> {
+    fn row(&self, index: usize) -> &[u8] {
+        let start = index.checked_mul(self.stride).expect("validated plane row");
+        let row = &self.data[start..][..self.row_bytes];
+        // SAFETY: borrow_plane guarantees initialization only within each visible row.
+        unsafe { row.assume_init_ref() }
+    }
+}
+
 /// Borrowed planar frame output from a native video decoder.
 #[derive(Debug)]
 pub struct YuvFrame<'a> {
@@ -65,8 +82,7 @@ pub struct YuvFrame<'a> {
     pub chroma: ChromaFormat,
     pub full_range: bool,
     pub matrix: ColorMatrix,
-    pub planes: [&'a [u8]; 3],
-    pub strides: [usize; 3],
+    pub planes: [Plane<'a>; 3],
 }
 
 /// Convert decoded YCbCr/monochrome planes into an 8-bit or 16-bit RGB Blanket image.
@@ -89,10 +105,10 @@ pub fn yuv_to_rgb_image(frame: &YuvFrame<'_>) -> PyResult<Image> {
         ChromaFormat::Yuv422 => (w.div_ceil(2), h),
         ChromaFormat::Yuv444 => (w, h),
     };
-    validate_plane(frame.planes[0], frame.strides[0], w, h, sample_bytes)?;
+    validate_plane(frame.planes[0], w, h, sample_bytes)?;
     if frame.chroma != ChromaFormat::Mono {
-        validate_plane(frame.planes[1], frame.strides[1], cw, ch, sample_bytes)?;
-        validate_plane(frame.planes[2], frame.strides[2], cw, ch, sample_bytes)?;
+        validate_plane(frame.planes[1], cw, ch, sample_bytes)?;
+        validate_plane(frame.planes[2], cw, ch, sample_bytes)?;
     }
 
     let channels = sample_bytes * 3;
@@ -127,15 +143,18 @@ pub fn yuv_to_rgb_image(frame: &YuvFrame<'_>) -> PyResult<Image> {
 /// Borrow the visible extent of a native plane, excluding final row padding.
 ///
 /// # Safety
-/// The owner must keep the plane alive and immutable for the borrow. The
-/// visible rows and intervening padding must be initialized in one allocation.
-pub unsafe fn borrow_plane(_owner: &impl Sized, ptr: *const u8, stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<&[u8]> {
+/// The owner must keep one allocation covering the strided plane alive and
+/// immutable for the borrow. Only the visible samples must be initialized.
+pub unsafe fn borrow_plane<T: ?Sized>(
+    _owner: &T, ptr: *const u8, stride: usize, width: usize, height: usize, sample_bytes: usize,
+) -> PyResult<Plane<'_>> {
     if ptr.is_null() || width == 0 || !matches!(sample_bytes, 1 | 2) {
         return Err(corrupt_error("invalid decoded video plane"));
     }
     let len = plane_len(stride, width, height, sample_bytes)?;
-    // SAFETY: The caller guarantees readable storage through the final visible sample.
-    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+    // SAFETY: The allocation covers the final sample. Padding stays untyped.
+    let data = unsafe { std::slice::from_raw_parts(ptr.cast::<MaybeUninit<u8>>(), len) };
+    Ok(Plane { data, stride, row_bytes: width * sample_bytes })
 }
 
 fn plane_len(stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<usize> {
@@ -151,9 +170,9 @@ fn plane_len(stride: usize, width: usize, height: usize, sample_bytes: usize) ->
         .ok_or_else(|| corrupt_error("decoded plane size overflow"))
 }
 
-fn validate_plane(plane: &[u8], stride: usize, width: usize, height: usize, sample_bytes: usize) -> PyResult<()> {
-    let min_bytes = plane_len(stride, width, height, sample_bytes)?;
-    if plane.len() < min_bytes {
+fn validate_plane(plane: Plane<'_>, width: usize, height: usize, sample_bytes: usize) -> PyResult<()> {
+    let min_bytes = plane_len(plane.stride, width, height, sample_bytes)?;
+    if plane.row_bytes < width * sample_bytes || plane.data.len() < min_bytes {
         return Err(corrupt_error("decoded plane buffer is truncated"));
     }
     Ok(())
@@ -265,10 +284,7 @@ fn process_rows(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], sample_bytes:
         ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => width.div_ceil(2),
         ChromaFormat::Yuv444 => width,
     };
-    let row = |plane: usize, index: usize, samples: usize| {
-        let start = index * frame.strides[plane];
-        &frame.planes[plane][start..start + samples * sample_bytes]
-    };
+    let row = |plane: usize, index: usize, samples: usize| &frame.planes[plane].row(index)[..samples * sample_bytes];
     chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
         for (index, dst) in dst.chunks_exact_mut(row_bytes).enumerate() {
             let y = band * ROWS_PER_BAND + index;
@@ -293,8 +309,8 @@ fn process_420(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], coeffs: Coeffs
     chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
         for (index, pair) in dst.chunks_mut(row_bytes * 2).enumerate() {
             let y = band * ROWS_PER_BAND + index * 2;
-            let luma = |row: usize| &frame.planes[0][row * frame.strides[0]..][..width];
-            let [cb, cr] = [1, 2].map(|p| &frame.planes[p][y / 2 * frame.strides[p]..][..width.div_ceil(2)]);
+            let luma = |row: usize| &frame.planes[0].row(row)[..width];
+            let [cb, cr] = [1, 2].map(|p| &frame.planes[p].row(y / 2)[..width.div_ceil(2)]);
             let (top, bottom) = pair.split_at_mut(row_bytes);
             if bottom.is_empty() {
                 convert_8::<true>(coeffs, false, [luma(y), cb, cr], top);
@@ -492,13 +508,24 @@ fn corrupt_error(message: &str) -> PyErr {
 mod tests {
     use super::*;
 
+    fn test_plane(data: &[u8], stride: usize, row_bytes: usize, height: usize) -> Plane<'_> {
+        assert!(plane_len(stride, row_bytes, height, 1).unwrap() <= data.len());
+        // SAFETY: The initialized slice covers all visible rows.
+        unsafe { borrow_plane(data, data.as_ptr(), stride, row_bytes, height, 1) }.unwrap()
+    }
+
     #[test]
-    fn native_plane_excludes_last_row_padding() {
+    fn native_plane_excludes_uninitialized_padding() {
         Python::initialize();
-        let data = [0_u8; 14];
-        // SAFETY: Two six-byte rows separated by two initialized padding bytes.
-        let plane = unsafe { borrow_plane(&data, data.as_ptr(), 8, 3, 2, 2) }.unwrap();
-        assert_eq!(plane.len(), data.len());
+        let mut data = [MaybeUninit::<u8>::uninit(); 14];
+        data[..6].write_copy_of_slice(&[1; 6]);
+        data[8..].write_copy_of_slice(&[2; 6]);
+        // SAFETY: Both six-byte rows are initialized and live for the borrow.
+        let plane = unsafe { borrow_plane(&data, data.as_ptr().cast(), 8, 3, 2, 2) }.unwrap();
+        assert_eq!(plane.row(0), &[1; 6]);
+        assert_eq!(plane.row(1), &[2; 6]);
+        assert!(validate_plane(plane, 4, 1, 2).is_err());
+        assert!(validate_plane(plane, 3, 3, 2).is_err());
         assert!(plane_len(5, 3, 2, 2).is_err());
         assert!(plane_len(usize::MAX, 1, 2, 1).is_err());
         assert!(plane_len(isize::MAX as usize, 1, 2, 1).is_err());
@@ -562,8 +589,7 @@ mod tests {
                             chroma,
                             full_range,
                             matrix,
-                            planes: [&planes[0][1..], &planes[1][1..], &planes[2][1..]],
-                            strides,
+                            planes: std::array::from_fn(|i| test_plane(&planes[i][1..], strides[i], sizes[i].0 * bytes, sizes[i].1)),
                         })
                         .unwrap();
                         let data = image.raw_data().unwrap();
@@ -624,8 +650,7 @@ mod tests {
                 chroma: ChromaFormat::Yuv420,
                 full_range: true,
                 matrix: ColorMatrix::Bt601,
-                planes: [&y, &cb, &cr],
-                strides: [width as usize, cw, cw],
+                planes: [test_plane(&y, width as usize, width as usize, height as usize), test_plane(&cb, cw, cw, ch), test_plane(&cr, cw, cw, ch)],
             })
             .unwrap();
             let raw = image.raw_data().unwrap();
@@ -650,8 +675,7 @@ mod tests {
             chroma: ChromaFormat::Yuv420,
             full_range: true,
             matrix: ColorMatrix::Bt601,
-            planes: [&y, &c, &c],
-            strides: [8, 4, 4],
+            planes: [test_plane(&y, 8, 8, 2), test_plane(&c, 4, 4, 1), test_plane(&c, 4, 4, 1)],
         })
         .unwrap();
         assert_eq!(image.bit_depth(), 16);

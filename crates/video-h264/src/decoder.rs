@@ -1,9 +1,10 @@
 use std::ptr::{NonNull, null_mut};
-use std::slice;
 
 use blanket_codec_common::CodecErrorKind;
 use blanket_core::Image;
-use blanket_video::{ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, TrackInfo, YuvFrame, iter_length_prefixed_nals, yuv_to_rgb_image};
+use blanket_video::{
+    ChromaFormat, CodecDecoder, ColorInfo, ColorMatrix, Plane, TrackInfo, YuvFrame, borrow_plane, iter_length_prefixed_nals, yuv_to_rgb_image,
+};
 use openh264_sys2 as ffi;
 use openh264_sys2::source::APILoader;
 use pyo3::prelude::*;
@@ -149,17 +150,13 @@ impl Decoder {
         }
         let (width, height) = (w as u32, h as u32);
         let strides = [y as usize, uv as usize, uv as usize];
-        let mut slices = [&[][..]; 3];
+        let mut slices = [Plane::default(); 3];
         for (i, plane) in planes.into_iter().enumerate() {
             let shift = usize::from(i != 0);
             let rows = (height as usize) >> shift;
             let cols = (width as usize) >> shift;
-            let len = (rows - 1).checked_mul(strides[i]).and_then(|n| n.checked_add(cols));
-            let Some(len) = len.filter(|&n| n <= isize::MAX as usize && !plane.is_null()) else {
-                return Err(corrupt("invalid OpenH264 plane"));
-            };
-            // SAFETY: The decoder owns each strided plane until the next call. Exclude padding after the last row.
-            slices[i] = unsafe { slice::from_raw_parts(plane, len) };
+            // SAFETY: The decoder owns each visible I420 plane until the next call.
+            slices[i] = unsafe { borrow_plane(self, plane, strides[i], cols, rows, 1) }?;
         }
         let matrix = color.map_or(2, |info| i32::from(info.matrix_coefficients));
         yuv_to_rgb_image(&YuvFrame {
@@ -170,7 +167,6 @@ impl Decoder {
             full_range: color.is_some_and(|info| info.full_range),
             matrix: ColorMatrix::from_cicp(matrix, width, height),
             planes: slices,
-            strides,
         })
         .map(Some)
     }

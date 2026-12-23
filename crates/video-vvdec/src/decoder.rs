@@ -201,18 +201,13 @@ unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<C
         ffi::VVDEC_CF_YUV444_PLANAR => ChromaFormat::Yuv444,
         _ => return Err(CodecErrorKind::Unsupported.into_pyerr("unsupported VVC chroma format".to_owned(), Some("MP4"), "decode")),
     };
-    let y_stride = frame.planes[0].stride as usize;
     let plane_slice = |i: usize| {
         let plane = &frame.planes[i];
         // SAFETY: The frame guard retains each plane and intervening padding throughout conversion.
         unsafe { borrow_plane(frame, plane.ptr, plane.stride as usize, plane.width as usize, plane.height as usize, plane.bytesPerSample as usize) }
     };
     let y_plane = plane_slice(0)?;
-    let (u_plane, v_plane, u_stride, v_stride) = if chroma == ChromaFormat::Mono {
-        (&[][..], &[][..], 0, 0)
-    } else {
-        (plane_slice(1)?, plane_slice(2)?, frame.planes[1].stride as usize, frame.planes[2].stride as usize)
-    };
+    let (u_plane, v_plane) = if chroma == ChromaFormat::Mono { Default::default() } else { (plane_slice(1)?, plane_slice(2)?) };
 
     // SAFETY: If `picAttributes` and `vui` are non-null, they remain valid for the lifetime of `frame`.
     let vui = unsafe { frame.picAttributes.as_ref().and_then(|attr| attr.vui.as_ref()) };
@@ -237,7 +232,6 @@ unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<C
         full_range,
         matrix: ColorMatrix::from_cicp(mc, width, height),
         planes: [y_plane, u_plane, v_plane],
-        strides: [y_stride, u_stride, v_stride],
     })
 }
 

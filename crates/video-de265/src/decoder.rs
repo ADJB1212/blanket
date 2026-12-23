@@ -204,8 +204,8 @@ unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_i
     let bytes = if bit_depth > 8 { 2 } else { 1 };
     // SAFETY: The picture guard holds the decoder's strided luma storage, including row padding.
     let y_plane = unsafe { borrow_plane(guard, y_ptr, y_stride, width as usize, height as usize, bytes) }?;
-    let (u_plane, v_plane, u_stride, v_stride) = if chroma == ChromaFormat::Mono {
-        (&[][..], &[][..], 0, 0)
+    let (u_plane, v_plane) = if chroma == ChromaFormat::Mono {
+        Default::default()
     } else {
         // SAFETY: `img` is live and chroma planes exist when chroma != Mono.
         let ch_height = unsafe { ffi::de265_get_image_height(img, 1) };
@@ -216,10 +216,9 @@ unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_i
         let ch_width = unsafe { ffi::de265_get_image_width(img, 1) };
         let ch_width = usize::try_from(ch_width).map_err(|_| corrupt_error("invalid HEVC chroma width"))?;
         // SAFETY: The guard keeps the strided chroma planes and their row padding live.
-        let (u, v) = unsafe {
+        unsafe {
             (borrow_plane(guard, u_ptr, u_stride, ch_width, ch_height, bytes)?, borrow_plane(guard, v_ptr, v_stride, ch_width, ch_height, bytes)?)
-        };
-        (u, v, u_stride, v_stride)
+        }
     };
 
     let mc = if mc_raw == 2 { container_color.map_or(mc_raw, |c| i32::from(c.matrix_coefficients)) } else { mc_raw };
@@ -239,7 +238,6 @@ unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_i
         full_range,
         matrix: ColorMatrix::from_cicp(mc, width, height),
         planes: [y_plane, u_plane, v_plane],
-        strides: [y_stride, u_stride, v_stride],
     })
 }
 

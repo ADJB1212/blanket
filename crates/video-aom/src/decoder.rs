@@ -131,7 +131,7 @@ unsafe fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<Colo
     // SAFETY: libaom owns the strided planes, including row padding, while img is borrowed.
     let y_plane = unsafe { borrow_plane(img, img.planes[0], y_stride, width as usize, height as usize, bytes) }?;
     let (u_plane, v_plane) = if chroma == ChromaFormat::Mono {
-        (&[][..], &[][..])
+        Default::default()
     } else {
         // SAFETY: Both chroma planes have the subsampled extent for this format.
         unsafe {
@@ -163,7 +163,6 @@ unsafe fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<Colo
         full_range,
         matrix: ColorMatrix::from_cicp(mc, width, height),
         planes: [y_plane, u_plane, v_plane],
-        strides: [y_stride, u_stride, v_stride],
     })
 }
 

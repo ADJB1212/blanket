@@ -32,7 +32,7 @@ use self::demux::Mp4Demuxer;
 pub use self::demux::{ColorInfo, TrackInfo, VideoCodec, iter_length_prefixed_nals};
 pub use self::frames::{FrameEncoder, FrameFormat, FramePixels, Yuv420, encode_frames};
 pub use self::mp4::{DecoderConfig, EncodedVideo, EncodedVideoParts, Mp4Writer, VideoSample};
-pub use self::unpack::{ChromaFormat, ColorMatrix, YuvFrame, borrow_plane, yuv_to_rgb_image};
+pub use self::unpack::{ChromaFormat, ColorMatrix, Plane, YuvFrame, borrow_plane, yuv_to_rgb_image};
 
 const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 
