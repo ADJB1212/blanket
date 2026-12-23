@@ -275,9 +275,10 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
             pos += length
     elif format == "WEBP":
         pos = 12
-        while pos + 8 <= len(data):
+        end = min(len(data), 8 + int.from_bytes(data[4:8], "little"))
+        while pos + 8 <= end:
             kind, length = struct.unpack_from("<4sI", data, pos)
-            if pos + 8 + length > len(data):
+            if pos + 8 + length > end:
                 break
             key = _WEBP_KEYS.get(kind)
             if key:

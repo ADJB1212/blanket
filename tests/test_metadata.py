@@ -8,6 +8,14 @@ from blanket import Image, ImageOps
 from blanket._exif import read_metadata
 
 
+@pytest.mark.parametrize("extra", [0, 8, 10])
+def test_webp_ignores_metadata_outside_riff(extra):
+    data = Image.new("L", (1, 1)).encode("WEBP")
+    size = int.from_bytes(data[4:8], "little") + extra
+    data = data[:4] + size.to_bytes(4, "little") + data[8:] + b"XMP " + (4).to_bytes(4, "little") + b"text"
+    assert "xmp" not in read_metadata(data, "WEBP")
+
+
 def test_jpeg_metadata_joins_exif_fragments_in_marker_order():
     exif = Image.Exif()
     exif[305] = "fragmented" * 256
