@@ -200,6 +200,18 @@ def test_raw_integer_narrowing_avoids_float_rounding(mode, order, suffix, signed
     assert result.getdata() == [15, -3 if mode == "I" else 65533]
 
 
+@pytest.mark.parametrize("bits", [2, 4])
+@pytest.mark.parametrize("flags", ["", "IR"])
+def test_packed_grayscale_export_is_monotonic(bits, flags):
+    image = Image.frombytes("L", (257, 1), bytes(range(256)) + b"\xff")
+    rawmode = f"L;{bits}{flags}"
+    raw = image.tobytes("raw", rawmode)
+    restored = Image.frombytes("L", image.size, raw, "raw", rawmode)
+    levels = (1 << bits) - 1
+    assert restored.getdata() == [round(value * levels / 255) * 255 // levels for value in image.getdata()]
+    assert restored.tobytes() == PillowImage.frombytes("L", image.size, raw, "raw", rawmode).tobytes()
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)

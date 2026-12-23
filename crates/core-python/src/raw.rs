@@ -678,11 +678,15 @@ impl RawKind {
                 let mask = (1u16 << bits) - 1;
                 for x in 0..width {
                     if encode {
-                        let mut value =
-                            if mode == PixelMode::One { ((source[x / 8] >> (7 - x % 8)) & 1) * if *bits == 8 { 255 } else { 1 } } else { source[x] };
-                        if *bits == 1 {
-                            value = u8::from(value != 0);
-                        }
+                        let mut value = if mode == PixelMode::One {
+                            ((source[x / 8] >> (7 - x % 8)) & 1) * mask as u8
+                        } else if *scale && *bits < 8 {
+                            ((u16::from(source[x]) * mask + 127) / 255) as u8
+                        } else if *bits == 1 {
+                            u8::from(source[x] != 0)
+                        } else {
+                            source[x]
+                        };
                         if *invert {
                             value = !value;
                         }
