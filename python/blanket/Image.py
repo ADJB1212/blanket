@@ -1884,7 +1884,9 @@ class Image:
         if key == "exif":
             raw = exif_source(self.info)
             if self._exif is not None and raw == self._exif_source:
-                return self._exif.tobytes() if self._exif or self._exif._hidden or self._exif.thumbnail is not None else b""
+                if self._exif or self._exif._hidden or self._exif.thumbnail is not None:
+                    return self._exif.tobytes()
+                return raw if isinstance(raw, _PngText) else b""
             return raw
         return self.info.get(key, self.info.get("XML:com.adobe.xmp") if key == "xmp" else None)
 

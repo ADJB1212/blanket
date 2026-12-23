@@ -41,6 +41,16 @@ def test_copy_preserves_independent_international_text():
     assert result.info["Title"].tkey == "Titre"
 
 
+def test_reading_empty_exif_does_not_erase_a_png_text_keyword():
+    text = PngImagePlugin.PngInfo()
+    text.add_text("exif", "description")
+    image = Image.decode(Image.new("L", (1, 1)).encode("PNG", pnginfo=text))
+    assert not image.getexif()
+    copied = image.copy()
+    assert copied.info["exif"] == "description"
+    assert Image.decode(copied.encode("PNG")).info["exif"] == "description"
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_international_text_edits_stay_on_current_frame(lazy):
     info = PngImagePlugin.PngInfo()
