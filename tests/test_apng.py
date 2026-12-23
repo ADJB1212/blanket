@@ -11,7 +11,7 @@ import pytest
 from helpers import assert_raises, encode_image, png_chunk
 from pillow_helpers import PILLOW_IMAGES
 
-from blanket import CorruptImageError, Image, ImageSequence, PngImagePlugin
+from blanket import CorruptImageError, Image, ImageOps, ImageSequence, PngImagePlugin
 from blanket.PngImagePlugin import Blend, Disposal
 
 TYPE_CHECKING = False
@@ -67,6 +67,14 @@ def test_png_text_is_not_interpreted_as_pixel_or_animation_controls(internationa
     animation = Image.decode(image.encode("PNG", save_all=True, append_images=[Image.new("RGB", image.size, "red")]))
     assert animation.n_frames == 2
     assert len(ImageSequence.trim(animation)) == 2
+
+
+def test_literal_xmp_keyword_cannot_rotate_png_pixels():
+    text = PngImagePlugin.PngInfo()
+    text.add_itxt("xmp", 'tiff:Orientation="6"')
+    image = Image.decode(Image.new("RGB", (2, 1)).encode("PNG", pnginfo=text))
+    assert ImageOps.exif_transpose(image).size == image.size
+    assert 274 not in image.getexif()
 
 
 @pytest.mark.parametrize("lazy", [False, True])

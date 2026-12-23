@@ -87,6 +87,8 @@ def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, ob
     if orientation is None:
         for key in ("XML:com.adobe.xmp", "xmp"):
             xmp = info.get(key)
+            if key == "xmp" and isinstance(xmp, _PngText):
+                continue
             if isinstance(xmp, tuple):
                 xmp = b"".join(xmp)
             if isinstance(xmp, bytes):
@@ -105,6 +107,8 @@ def transpose_metadata(info: dict[object, object]) -> tuple[int, dict[object, ob
             result["Raw profile type exif" if profile else "exif"] = cleaned.hex() if profile else cleaned
         for key in ("XML:com.adobe.xmp", "xmp"):
             value = result.get(key)
+            if key == "xmp" and isinstance(value, _PngText):
+                continue
             if isinstance(value, str):
                 result[key] = ORIENTATION_REMOVE_RE.sub("", value)
             elif isinstance(value, bytes):
