@@ -11,6 +11,20 @@ def snapshot(image):
     return image.mode, image.size, image.bit_depth, image.tobytes(), image.getpalette(None)
 
 
+def test_arrow_snapshots_each_yield_of_a_reused_image():
+    def rows():
+        image = Image.new("L", (1, 1), 12)
+        yield image
+        image.putpixel((0, 0), 34)
+        yield image
+        image.close()
+
+    for tensor in (False, True):
+        column = ImageArrow.to_arrow(rows(), tensor=tensor)
+        assert [image.getpixel((0, 0)) for image in ImageArrow.from_arrow(column)] == [12, 34]
+    assert ImageArrow.to_tensor(rows()).storage.to_pylist() == [[12], [34]]
+
+
 def test_mixed_images_and_chunks():
     images = [Image.new(mode, (3, 2)) for mode in [*Image.MODES, "RGB;F", "RGBA;F"]]
     indexed = Image.new("P", (2, 1), 1)

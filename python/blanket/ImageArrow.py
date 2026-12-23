@@ -38,10 +38,16 @@ def _sample_type(mode: str, depth: int) -> pa.DataType:
     return pa.uint16() if depth > 8 else pa.uint8()
 
 
-def _rows(images: Iterable[Image.Image | None]) -> list[Image.Image | None]:
-    rows = list(images)
-    if any(image is not None and not isinstance(image, Image.Image) for image in rows):
-        raise TypeError("expected Image objects or None")
+def _rows(images: Iterable[Image.Image | None], *, indices_only: bool = False) -> list[Image.Image | None]:
+    rows = []
+    for image in images:
+        if image is not None:
+            if not isinstance(image, Image.Image):
+                raise TypeError("expected Image objects or None")
+            # Iterators can reuse or close a frame when advanced.
+            if type(images) not in (list, tuple):
+                image = Image.Image(image._native.copy()) if indices_only and type(image) is Image.Image else image.copy()
+        rows.append(image)
     return rows
 
 
@@ -77,7 +83,7 @@ def to_tensor(images: Iterable[Image.Image | None]) -> pa.FixedShapeTensorArray:
         assert tensor.null_count == 1
         ```
     """
-    return _tensor(_rows(images))
+    return _tensor(_rows(images, indices_only=True))
 
 
 def _packed_pixels(image: Image.Image) -> memoryview | bytes:
