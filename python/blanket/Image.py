@@ -110,7 +110,7 @@ from ._blanket import (
     wide_histogram,
 )
 from ._color import color_pixel
-from ._exif import ORIENTATION_RE, exif_source, read_metadata, read_tiff_metadata, save_metadata
+from ._exif import ORIENTATION_RE, _PngText, exif_source, read_metadata, read_tiff_metadata, save_metadata
 from ._ifd import Exif
 from ._io import read_bytes as _read_bytes, write_all
 from ._progress import progress_display, validate_progress
@@ -1872,6 +1872,8 @@ class Image:
             for key, value in info.items():
                 if isinstance(value, list):
                     info[key] = value.copy()
+                elif isinstance(value, _PngText):
+                    info[key] = deepcopy(value)
         else:
             info = {key: value.copy() if isinstance(value, list) else value for key, value in source.items()}
         if self._exif is not None:

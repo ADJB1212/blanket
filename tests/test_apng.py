@@ -32,6 +32,15 @@ def test_verify_rejects_incomplete_png_structure(missing):
         PngImagePlugin.verify_png(data)
 
 
+def test_copy_preserves_independent_international_text():
+    image = Image.new("L", (1, 1))
+    image.info["Title"] = PngImagePlugin.iTXt("Mer", "fr", "Titre")
+    result = image.copy()
+    result.info["Title"].lang = "en"
+    assert image.info["Title"].lang == "fr"
+    assert result.info["Title"].tkey == "Titre"
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_international_text_edits_stay_on_current_frame(lazy):
     info = PngImagePlugin.PngInfo()
