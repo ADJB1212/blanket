@@ -9,18 +9,25 @@ use super::Operation;
 #[derive(Clone, Copy)]
 pub(super) enum IntegerInput<'a> {
     Bytes(&'a [u8]),
+    Samples(&'a [[u8; 2]]),
     Wide(&'a [[u8; 4]]),
     Scalar(i32),
 }
 
 impl<'a> IntegerInput<'a> {
-    pub(super) fn new(data: &'a [u8], byte: bool) -> Self {
-        if byte { Self::Bytes(data) } else { Self::Wide(data.as_chunks::<4>().0) }
+    pub(super) fn new(data: &'a [u8], depth: u8) -> Self {
+        match depth {
+            8 => Self::Bytes(data),
+            10 | 12 | 16 => Self::Samples(data.as_chunks::<2>().0),
+            32 => Self::Wide(data.as_chunks::<4>().0),
+            _ => unreachable!("validated image bit depth"),
+        }
     }
 
     pub(super) fn slice(self, start: usize, len: usize) -> Self {
         match self {
             Self::Bytes(data) => Self::Bytes(&data[start..start + len]),
+            Self::Samples(data) => Self::Samples(&data[start..start + len]),
             Self::Wide(data) => Self::Wide(&data[start..start + len]),
             Self::Scalar(_) => self,
         }
@@ -29,6 +36,7 @@ impl<'a> IntegerInput<'a> {
     pub(super) fn sample(self, index: usize) -> i32 {
         match self {
             Self::Bytes(data) => i32::from(data[index]),
+            Self::Samples(data) => i32::from(u16::from_le_bytes(data[index])),
             Self::Wide(data) => i32::from_le_bytes(data[index]),
             Self::Scalar(value) => value,
         }
@@ -37,6 +45,7 @@ impl<'a> IntegerInput<'a> {
     fn vector(self, index: usize) -> i32x4 {
         match self {
             Self::Bytes(data) => std::simd::Simd::<u8, 4>::from_slice(&data[index..index + 4]).cast(),
+            Self::Samples(data) => i32x4::from_array(std::array::from_fn(|lane| i32::from(u16::from_le_bytes(data[index + lane])))),
             Self::Wide(data) => i32x4::from_array(std::array::from_fn(|lane| i32::from_le_bytes(data[index + lane]))),
             Self::Scalar(value) => i32x4::splat(value),
         }
@@ -126,12 +135,8 @@ pub(super) enum FloatInput<'a> {
 }
 
 impl<'a> FloatInput<'a> {
-    pub(super) fn new(data: &'a [u8], mode: blanket_core::PixelMode) -> Self {
-        if mode == blanket_core::PixelMode::F {
-            Self::Float(data.as_chunks::<4>().0)
-        } else {
-            Self::Integer(IntegerInput::new(data, mode != blanket_core::PixelMode::I))
-        }
+    pub(super) fn new(data: &'a [u8], mode: blanket_core::PixelMode, depth: u8) -> Self {
+        if mode == blanket_core::PixelMode::F { Self::Float(data.as_chunks::<4>().0) } else { Self::Integer(IntegerInput::new(data, depth)) }
     }
 
     pub(super) fn slice(self, start: usize, len: usize) -> Self {
@@ -317,7 +322,12 @@ mod tests {
             for offset in 0..16 {
                 let bytes: Vec<u8> = (0..offset + len).map(|i| (i * 79) as u8).collect();
                 let wide: Vec<u8> = std::iter::repeat_n(0, offset).chain((0..len).flat_map(|i| values[i % values.len()].to_le_bytes())).collect();
-                let inputs = [IntegerInput::Bytes(&bytes[offset..]), IntegerInput::new(&wide[offset..], false), IntegerInput::Scalar(-1)];
+                let inputs = [
+                    IntegerInput::Bytes(&bytes[offset..]),
+                    IntegerInput::new(&wide[offset..], 16),
+                    IntegerInput::new(&wide[offset..], 32),
+                    IntegerInput::Scalar(-1),
+                ];
                 for a in inputs {
                     for b in inputs {
                         for reverse in [false, true] {
@@ -347,7 +357,11 @@ mod tests {
             let wide: Vec<u8> = std::iter::once(0).chain((0..len).flat_map(|i| integers[i % integers.len()].to_le_bytes())).collect();
             let floats: Vec<_> = (0..len).map(|i| (integers[i % integers.len()] as f32 / 3.0).to_le_bytes()).collect();
             let right = FloatInput::Float(&floats);
-            for left in [FloatInput::new(&bytes[1..], blanket_core::PixelMode::L), FloatInput::new(&wide[1..], blanket_core::PixelMode::I)] {
+            for left in [
+                FloatInput::new(&bytes[1..], blanket_core::PixelMode::L, 8),
+                FloatInput::new(&wide[1..], blanket_core::PixelMode::L, 16),
+                FloatInput::new(&wide[1..], blanket_core::PixelMode::I, 32),
+            ] {
                 for reverse in [false, true] {
                     for op in Operation::ALL.into_iter().filter(|op| !op.integer_only()) {
                         let mut output = vec![std::mem::MaybeUninit::new([0xa5; 4]); len + 2];

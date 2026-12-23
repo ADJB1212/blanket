@@ -54,8 +54,8 @@ mod tests {
                         if float {
                             let result = float_pixels(
                                 expected.len(),
-                                simd::FloatInput::new(&a, PixelMode::F),
-                                b.map(|b| simd::FloatInput::new(b, PixelMode::F)),
+                                simd::FloatInput::new(&a, PixelMode::F, 32),
+                                b.map(|b| simd::FloatInput::new(b, PixelMode::F, 32)),
                                 [width, left_width, right_width],
                                 None,
                                 op,
@@ -387,8 +387,6 @@ fn math_apply(
             if value.is_finite() && !sample.is_finite() { Err(PyOverflowError::new_err("float too large to pack with f format")) } else { Ok(sample) }
         })
         .transpose()?;
-    let left_byte = matches!(left.pixel_mode(), PixelMode::One | PixelMode::L);
-    let right_byte = right.is_some_and(|r| matches!(r.pixel_mode(), PixelMode::One | PixelMode::L));
     let integer_group = |mode: PixelMode| matches!(mode, PixelMode::One | PixelMode::L | PixelMode::I);
     if integer_scalar.is_some() && !integer_group(left.pixel_mode()) {
         return Err(PyValueError::new_err("integer scalar image math requires 1, L, or I mode"));
@@ -410,8 +408,8 @@ fn math_apply(
         let output = py.detach(|| {
             float_pixels(
                 len,
-                simd::FloatInput::new(a_raw, left.pixel_mode()),
-                b_raw.zip(right).map(|(data, image)| simd::FloatInput::new(data, image.pixel_mode())),
+                simd::FloatInput::new(a_raw, left.pixel_mode(), left.bit_depth()),
+                b_raw.zip(right).map(|(data, image)| simd::FloatInput::new(data, image.pixel_mode(), image.bit_depth())),
                 [width, left.width() as usize, right.map_or(0, |r| r.width() as usize)],
                 scalar,
                 op,
@@ -429,8 +427,11 @@ fn math_apply(
         let mut output = blanket_core::buffers::reserved::<[u8; 4]>(len / 4)?;
         py.detach(|| {
             let dimensions = [width, left.width() as usize, right.map_or(0, |r| r.width() as usize)];
-            let a = simd::IntegerInput::new(a_raw, left_byte);
-            let b = b_raw.map_or_else(|| simd::IntegerInput::Scalar(integer_scalar.unwrap_or(0)), |data| simd::IntegerInput::new(data, right_byte));
+            let a = simd::IntegerInput::new(a_raw, left.bit_depth());
+            let b = b_raw.zip(right).map_or_else(
+                || simd::IntegerInput::Scalar(integer_scalar.unwrap_or(0)),
+                |(data, image)| simd::IntegerInput::new(data, image.bit_depth()),
+            );
             macro_rules! dispatch {
                 ($($variant:ident),+ $(,)?) => {
                     match op {

@@ -12,6 +12,19 @@ from blanket import Image, ImageMath
 from blanket._blanket import math_apply
 
 
+@pytest.mark.parametrize("depth", [10, 12, 16])
+def test_wide_grayscale_arithmetic(depth: int) -> None:
+    values = [513, 3, (1 << depth) - 1, 0, 256, 99] * 2
+    image = Image.frombytes("L", (6, 2), struct.pack("<12H", *values), bit_depth=depth)
+    assert ImageMath.lambda_eval(lambda args: args["a"] + 1, a=image).getdata() == [v + 1 for v in values]
+    assert ImageMath.lambda_eval(lambda args: 0.5 - args["a"], a=image).getdata() == [0.5 - v for v in values]
+    for mode in ("L", "I", "F"):
+        other = Image.new(mode, (5, 2), 7)
+        result = ImageMath.lambda_eval(lambda args: args["b"] - args["a"], a=image, b=other)
+        assert result.size == (5, 2)
+        assert result.getdata() == [7 - v for v in values[:5]] * 2
+
+
 def test_pillow_negative_power_and_float_comparison_bits() -> None:
     integer = Image.new("I", (1, 1), -2)
     power = math_apply("pow", integer.im, integer_scalar=3)
