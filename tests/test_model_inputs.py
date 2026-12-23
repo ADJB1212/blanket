@@ -6,6 +6,23 @@ import pytest
 from blanket import Image, ImageBatch
 
 
+def test_letterbox_geometry_survives_source_resize(monkeypatch):
+    from blanket import _model_inputs
+
+    image = Image.new("L", (2, 1))
+    export = _model_inputs._letterbox_tensor
+
+    def resize_during_export(*args):
+        result = export(*args)
+        image.thumbnail((1, 1))
+        return result
+
+    monkeypatch.setattr(_model_inputs, "_letterbox_tensor", resize_during_export)
+    _, geometry = ImageBatch.Letterbox((4, 4)).to_numpy(image)
+    assert geometry.source_size == (2, 1)
+    assert geometry.scale == (2.0, 2.0)
+
+
 def test_letterbox_fuses_color_conversion_geometry_and_normalization():
     image = Image.frombytes("L", (2, 1), b"\x00\xff")
     model = ImageBatch.Letterbox((3, 5), fill=(0.25, 0.5, 0.75), mean=(0.0, 0.5, 0.0), std=(1.0, 0.5, 1.0))

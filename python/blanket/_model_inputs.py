@@ -188,8 +188,9 @@ class Letterbox:
         mean = (0.0,) * channels if self.mean is None else self.mean
         std = (1.0,) * channels if self.std is None else self.std
         image._ensure_loaded()
-        data, box = _letterbox_tensor(image._native, self.size, self.resample, self.mode, (fill, mean, std))
-        return data, (channels, height, width), LetterboxGeometry(image.size, box)
+        native = image._native
+        data, box = _letterbox_tensor(native, self.size, self.resample, self.mode, (fill, mean, std))
+        return data, (channels, height, width), LetterboxGeometry(native.size, box)
 
     def to_numpy(self, image: Image.Image) -> tuple[np.ndarray, LetterboxGeometry]:
         """
