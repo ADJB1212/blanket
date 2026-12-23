@@ -220,6 +220,12 @@ def test_modified_premultiplied_raw_roundtrip(flags):
     assert Image.frombytes("RGBA", image.size, raw, "raw", rawmode) == image
 
 
+@pytest.mark.parametrize("qualifier", ["L", "S", "BS", "LS", "NS"])
+def test_packed_12_rejects_unsupported_modifiers(qualifier):
+    with pytest.raises(ValueError, match="unsupported raw mode"):
+        Image.frombytes("I", (2, 1), bytes(3), "raw", "I;12" + qualifier)
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)

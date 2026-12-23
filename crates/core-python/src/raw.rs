@@ -439,7 +439,7 @@ fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
             return None;
         }
         if bits == 12 {
-            return Some(RawKind::Packed12);
+            return (matches!(qualifier, "" | "B") || qualifier == "N" && cfg!(target_endian = "big")).then_some(RawKind::Packed12);
         }
         return Some(RawKind::Numeric {
             bytes: bits.div_ceil(8),
