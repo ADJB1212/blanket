@@ -196,6 +196,14 @@ def test_raw_missing_alpha_is_opaque(mode, rawmode):
     assert image.tobytes("raw", rawmode) == data
 
 
+@pytest.mark.parametrize("suffix", ["16L", "16B", "I", "R"])
+def test_rgbx_modified_raw_roundtrip(suffix):
+    image = Image.frombytes("RGBX", (17, 1), bytes(range(68)))
+    rawmode = f"RGBX;{suffix}"
+    raw = image.tobytes("raw", rawmode)
+    assert Image.frombytes("RGBX", image.size, raw, "raw", rawmode) == image
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")

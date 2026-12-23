@@ -802,9 +802,6 @@ impl RawKind {
                         let invert = *invert && !(mode == PixelMode::Rgba && channel == 3);
                         if encode {
                             let mut value = source[x * channels + channel];
-                            if mode == PixelMode::Rgbx && rawmode != "RGBX;L" && rawmode != "X" && channel == 3 {
-                                value = 0;
-                            }
                             if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
                                 value ^= 128;
                             }
