@@ -16,6 +16,14 @@ def test_webp_ignores_metadata_outside_riff(extra):
     assert "xmp" not in read_metadata(data, "WEBP")
 
 
+@pytest.mark.parametrize("unit,expected", [(2, (300, 200)), (3, (762, 508))])
+def test_jpeg_exif_preserves_asymmetric_resolution(unit, expected):
+    exif = Image.Exif()
+    exif[282], exif[283], exif[296] = 300, 200, unit
+    data = Image.new("L", (1, 1)).encode("JPEG", exif=exif)
+    assert read_metadata(data, "JPEG")["dpi"] == pytest.approx(expected)
+
+
 def test_jpeg_metadata_joins_exif_fragments_in_marker_order():
     exif = Image.Exif()
     exif[305] = "fragmented" * 256

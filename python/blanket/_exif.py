@@ -182,17 +182,20 @@ def read_metadata(data: bytes, format: str | None, frame: int = 0, jpeg_segments
                 exif.load(cast("bytes", info["exif"]))
                 unit = exif[0x0128]
                 x_res = exif[0x011A]
-                if isinstance(x_res, (tuple, list)):
-                    if len(x_res) != 2:
-                        raise ValueError("DPI rational must contain two values")
-                    dpi = float(x_res[0]) / x_res[1]
-                else:
-                    dpi = float(cast("FloatInput", x_res))
-                if math.isnan(dpi):
-                    raise ValueError("DPI is not a number")
-                if unit == 3:
-                    dpi *= 2.54
-                info["dpi"] = (dpi, dpi)
+                y_res = exif.get(0x011B, x_res)
+
+                def density(value: object) -> float:
+                    if isinstance(value, (tuple, list)):
+                        if len(value) != 2:
+                            raise ValueError("DPI rational must contain two values")
+                        dpi = float(value[0]) / value[1]
+                    else:
+                        dpi = float(cast("FloatInput", value))
+                    if not math.isfinite(dpi):
+                        raise ValueError("DPI must be finite")
+                    return dpi * 2.54 if unit == 3 else dpi
+
+                info["dpi"] = (density(x_res), density(y_res))
             except (KeyError, SyntaxError, TypeError, ValueError, ZeroDivisionError, struct.error):
                 info["dpi"] = (72, 72)
     elif format == "GIF" and len(data) >= 13:
