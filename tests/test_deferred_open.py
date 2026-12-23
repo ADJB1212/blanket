@@ -12,6 +12,15 @@ from blanket import Image, ImageFile
 CASES = [("JPEG", mode) for mode in ("L", "RGB", "CMYK")] + [("PNG", mode) for mode in ("L", "LA", "RGB", "RGBA")] + [("WEBP", mode) for mode in ("RGB", "RGBA")]
 
 
+def test_trailing_data_does_not_make_a_complete_jpeg_truncated(monkeypatch):
+    data = Image.new("RGB", (16, 16), "red").encode("JPEG")
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", False)
+    expected = Image.decode(data).tobytes()
+    assert Image.open(BytesIO(data + b"trailing" * 16)).tobytes() == expected
+    with pytest.raises(OSError):
+        Image.open(BytesIO(data[:-2] + b"\xd9")).load()
+
+
 @pytest.mark.parametrize("format,mode", CASES)
 def test_metadata_and_verify_do_not_decode(monkeypatch, format, mode):
     source = PillowImage.new(mode, (19, 13), 73)
