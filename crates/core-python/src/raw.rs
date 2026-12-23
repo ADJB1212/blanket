@@ -804,15 +804,15 @@ impl RawKind {
                             if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
                                 value ^= 128;
                             }
+                            if *premultiplied && channel < 3 {
+                                let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
+                                value = ((product + (product >> 8)) >> 8) as u8;
+                            }
                             if invert {
                                 value = !value;
                             }
                             if *reverse {
                                 value = value.reverse_bits();
-                            }
-                            if *premultiplied && channel < 3 {
-                                let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
-                                value = ((product + (product >> 8)) >> 8) as u8;
                             }
                             target[offset] = value;
                         } else {

@@ -212,6 +212,14 @@ def test_packed_grayscale_export_is_monotonic(bits, flags):
     assert restored.tobytes() == PillowImage.frombytes("L", image.size, raw, "raw", rawmode).tobytes()
 
 
+@pytest.mark.parametrize("flags", ["I", "R"])
+def test_modified_premultiplied_raw_roundtrip(flags):
+    image = Image.new("RGBA", (17, 2), (255, 0, 255, 73))
+    rawmode = "RGBa;" + flags
+    raw = image.tobytes("raw", rawmode)
+    assert Image.frombytes("RGBA", image.size, raw, "raw", rawmode) == image
+
+
 def test_raw_rgbx_replaces_alpha_in_both_directions():
     pixels = bytes(range(68))
     opaque = bytearray(pixels)
