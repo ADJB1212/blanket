@@ -177,6 +177,17 @@ def test_premultiplied_grayscale_raw_layouts(rawmode):
     assert Image.frombytes("LA", image.size, raw, "raw", rawmode) == premultiplied.convert("LA")
 
 
+@pytest.mark.parametrize("base", ["RGB", "BGR"])
+@pytest.mark.parametrize("suffix", ["15", "4B"])
+def test_packed_color_without_alpha_is_opaque(base, suffix):
+    rawmode = f"{base};{suffix}"
+    data = bytes([31, 0, 255, 127])
+    expected = Image.frombytes("RGB", (2, 1), data, "raw", rawmode).convert("RGBA")
+    assert Image.frombytes("RGBA", (2, 1), data, "raw", rawmode) == expected
+    with_alpha = Image.frombytes("RGBA", (2, 1), data, "raw", f"{base}A;{suffix}")
+    assert with_alpha.getpixel((0, 0))[3] == 0
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")

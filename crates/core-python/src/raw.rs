@@ -662,7 +662,7 @@ impl RawKind {
                     let rgb = if *bgr { [b as u8, g as u8, r as u8] } else { [r as u8, g as u8, b as u8] };
                     pixel[..3].copy_from_slice(&rgb);
                     if channels == 4 {
-                        pixel[3] = if mode == PixelMode::Rgbx { 255 } else { a as u8 };
+                        pixel[3] = if mode == PixelMode::Rgba && rawmode.contains('A') { a as u8 } else { 255 };
                     }
                 }
             }
