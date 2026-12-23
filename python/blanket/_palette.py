@@ -15,22 +15,25 @@ _GRAY_ENTRIES = tuple(bytes([value]) * 3 for value in range(256))
 
 
 def _text_palette(stream: BinaryIO) -> tuple[bytes, str]:
-    """Read indexed grayscale or RGB text entries into a 256-color palette."""
+    """Read indexed text entries, including the mode header emitted by save()."""
+    mode = "RGB"
     entries = list(_GRAY_ENTRIES)
     for line in stream:
         if line.startswith(b"#"):
+            if line.strip() in (b"# Mode: RGBA", b"# Mode: CMYK"):
+                mode = line.strip()[-4:].decode("ascii")
+                entries = [bytes(4)] * 256
             continue
         if len(line) > 100:
             raise SyntaxError("bad palette file")
         values = [int(value) for value in line.split()]
-        if len(values) == 4:
-            slot, red, green, blue = values
-        else:
-            slot, red = values
-            green = blue = red
-        if 0 <= slot <= 255:
-            entries[slot] = bytes((red & 255, green & 255, blue & 255))
-    return b"".join(entries), "RGB"
+        if len(values) == 2 and mode == "RGB":
+            values = [values[0], values[1], values[1], values[1]]
+        if len(values) != len(mode) + 1:
+            raise ValueError("bad palette entry")
+        if 0 <= values[0] <= 255:
+            entries[values[0]] = bytes(value & 255 for value in values[1:])
+    return b"".join(entries), mode
 
 
 def _gimp_palette(stream: BinaryIO) -> tuple[bytes, str]:

@@ -64,6 +64,14 @@ def test_putpalette_decodes_raw_entries(mode, wrapped):
     assert image.getpalette(None) == reference.getpalette(None)
 
 
+@pytest.mark.parametrize("mode", ["RGBA", "CMYK"])
+def test_four_channel_palette_save_load(mode, tmp_path):
+    palette = ImagePalette.ImagePalette(mode, bytes(range(256)) * 4)
+    path = tmp_path / "colors.pal"
+    palette.save(path)
+    assert ImagePalette.load(path) == (palette.tobytes(), mode)
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")
