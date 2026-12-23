@@ -1996,6 +1996,12 @@ class Image:
         result = Image(ops_remap_indices(self._native, mapping))
         result.putpalette(entries, palette_mode)
         result._info = self._metadata_info()
+        background = self.info.get("background")
+        if self.mode == "P" and isinstance(background, int):
+            if 0 <= background < 256 and background in indices:
+                result.info["background"] = mapping[background]
+            else:
+                result.info.pop("background", None)
         old_transparency = self.info.get("transparency")
         if isinstance(old_transparency, int):
             if 0 <= old_transparency < 256 and old_transparency in indices:

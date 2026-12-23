@@ -38,6 +38,15 @@ def test_color_lookup_tracks_mutable_entries(storage):
     assert palette.getcolor((1, 2, 3)) == 2
 
 
+def test_palette_remap_updates_background():
+    image = Image.new("P", (1, 1))
+    image.putpalette(bytes(range(9)))
+    image.info["background"] = 1
+    assert image.remap_palette([1, 0]).info["background"] == 0
+    assert "background" not in image.remap_palette([2, 0]).info
+    assert image.info["background"] == 1
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")
