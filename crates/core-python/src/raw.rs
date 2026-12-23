@@ -772,9 +772,11 @@ impl RawKind {
                         pixel[3] = 255;
                     }
                 }
+                let high_byte = usize::from(*bytes == 2 && !big);
                 for x in 0..width {
                     for (slot, &channel) in map.iter().enumerate() {
-                        let offset = if *planar { (slot * width + x) * bytes } else { (x * map.len() + slot) * bytes };
+                        let sample = if *planar { slot * width + x } else { x * map.len() + slot };
+                        let offset = sample * bytes + high_byte;
                         let Some(channel) = channel else {
                             if encode && slot >= 3 && (rawmode.starts_with("RGBX") || rawmode.starts_with("YCbCr")) {
                                 target[offset] = 255;
@@ -800,9 +802,9 @@ impl RawKind {
                                 let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
                                 value = ((product + (product >> 8)) >> 8) as u8;
                             }
-                            target[offset + if *bytes == 2 && !big { 1 } else { 0 }] = value;
+                            target[offset] = value;
                         } else {
-                            let mut value = source[offset + if *bytes == 2 && !big { 1 } else { 0 }];
+                            let mut value = source[offset];
                             if invert {
                                 value = !value;
                             }

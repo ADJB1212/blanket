@@ -140,6 +140,16 @@ def test_rgba_channel_permutations(width, rawmode):
     assert image.tobytes("raw", "A") == pixels[3::4]
 
 
+@pytest.mark.parametrize("mode", ["RGB", "YCbCr"])
+@pytest.mark.parametrize("suffix,order", [("16L", "<"), ("16B", ">")])
+def test_wide_raw_padding_uses_channel_byte_order(mode, suffix, order):
+    image = Image.new(mode, (1, 1), (10, 30, 70))
+    rawmode = f"{mode}X;{suffix}"
+    raw = image.tobytes("raw", rawmode)
+    assert struct.unpack(order + "4H", raw) == (10 << 8, 30 << 8, 70 << 8, 255 << 8)
+    assert Image.frombytes(mode, image.size, raw, "raw", rawmode) == image
+
+
 @pytest.mark.parametrize("alpha", [0, 73, 255])
 def test_inverted_rgba_preserves_alpha(alpha):
     image = Image.new("RGBA", (1, 1), (10, 30, 70, alpha))
