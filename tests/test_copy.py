@@ -12,6 +12,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+def test_deepcopy_preserves_metadata_dictionary_identity():
+    image = Image.new("L", (1, 1))
+    image.info["self"] = image.info
+    result = deepcopy(image)
+    assert result.info is not image.info
+    assert result.info["self"] is result.info
+
+
 @pytest.mark.parametrize("copier", [Image.Image.copy, copy, deepcopy])
 def test_copy_pixels_and_metadata_lists_are_independent(copier: Callable[[Image.Image], Image.Image]) -> None:
     image = Image.new("RGBA", (3, 2), (12, 34, 56, 78))

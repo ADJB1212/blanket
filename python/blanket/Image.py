@@ -1626,7 +1626,7 @@ class Image:
         self._sync_palette()
         result = Image(self._native.copy())
         memo[id(self)] = result
-        result.info.update(self._metadata_info(memo))
+        result._info = self._metadata_info(memo)
         return result
 
     def getexif(self) -> Exif:
