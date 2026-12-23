@@ -30,6 +30,33 @@ def test_path_construction_and_sequences(coordinates: object) -> None:
         assert actual[0] != copy[0]
 
 
+def test_overlapping_maps_cannot_leave_a_path_locked():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release = Event(), Event()
+    path = ImagePath.Path([(1, 2), (1, 2)])
+
+    def update(x, y):
+        started.set()
+        assert release.wait(5)
+        return x + 1, y
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(path.map, update)
+        try:
+            assert started.wait(5)
+            with pytest.raises(ValueError, match="mapping"):
+                path.map(lambda x, y: (x, y + 1))
+            with pytest.raises(ValueError, match="mapping"):
+                path.compact()
+        finally:
+            release.set()
+        future.result(timeout=5)
+    assert path.compact() == 1
+    assert path.tolist() == [(2, 2)]
+
+
 def test_native_path_checks_callback_mutation_and_slice_bounds() -> None:
     path = _Path([(1, 1), (1, 1)])
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 __lazy_modules__ = {"collections.abc"}
 
 from operator import index, truth
+from threading import RLock
 from typing import TYPE_CHECKING, cast, overload
 
 from ._blanket import _Path
@@ -36,6 +37,7 @@ class Path:
             TypeError: ``xy`` is not a coordinate sequence or buffer.
 
         """
+        self._mapping_lock = RLock()
         self._mapping = False
         if isinstance(xy, int):
             if xy < 0:
@@ -66,6 +68,7 @@ class Path:
     @classmethod
     def _from_native(cls, points: _Path) -> Path:
         result = cls.__new__(cls)
+        result._mapping_lock = RLock()
         result._mapping = False
         result._points = points
         return result
@@ -168,9 +171,15 @@ class Path:
             ```
 
         """
-        if self._mapping:
+        threshold = float(distance)
+        if not self._mapping_lock.acquire(blocking=False):
             raise ValueError("Path compacted during mapping")
-        return self._points.compact(float(distance))
+        try:
+            if self._mapping:
+                raise ValueError("Path compacted during mapping")
+            return self._points.compact(threshold)
+        finally:
+            self._mapping_lock.release()
 
     def getbbox(self) -> tuple[float, float, float, float]:
         """
@@ -206,12 +215,15 @@ class Path:
             ```
 
         """
+        if not self._mapping_lock.acquire(blocking=False):
+            raise ValueError("Path mapping already in progress")
         previous = self._mapping
         self._mapping = True
         try:
             self._points.map(function)
         finally:
             self._mapping = previous
+            self._mapping_lock.release()
 
     def tolist(self, flat: bool = False) -> list[tuple[float, float]] | list[float]:
         """
