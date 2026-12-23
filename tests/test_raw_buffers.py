@@ -140,6 +140,15 @@ def test_rgba_channel_permutations(width, rawmode):
     assert image.tobytes("raw", "A") == pixels[3::4]
 
 
+@pytest.mark.parametrize("alpha", [0, 73, 255])
+def test_inverted_rgba_preserves_alpha(alpha):
+    image = Image.new("RGBA", (1, 1), (10, 30, 70, alpha))
+    raw = bytes([245, 225, 185, alpha])
+    assert image.tobytes("raw", "RGBA;I") == raw
+    assert Image.frombytes("RGBA", image.size, raw, "raw", "RGBA;I") == image
+    assert PillowImage.frombytes("RGBA", image.size, raw, "raw", "RGBA;I").tobytes() == image.tobytes()
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")
