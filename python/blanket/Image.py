@@ -4799,7 +4799,7 @@ def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool
         if metadata is not None:
             frame._info.update(next(metadata))
         elif frame is not image:
-            frame._info.update(image.info)
+            frame._info = deepcopy(image.info)
         if duration is not None:
             frame._info["duration"] = duration
         if loop_count is not None:

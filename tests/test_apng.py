@@ -19,6 +19,21 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("lazy", [False, True])
+def test_international_text_edits_stay_on_current_frame(lazy):
+    info = PngImagePlugin.PngInfo()
+    info.add_itxt("Title", "Mer", lang="fr", tkey="Titre")
+    first = Image.new("RGB", (2, 2), "red")
+    second = Image.new("RGB", (2, 2), "blue")
+    data = first.encode("PNG", save_all=True, append_images=[second], pnginfo=info)
+    image = Image.decode(data, lazy=lazy, frame_cache_size=2)
+    image.info["Title"].lang = "en"
+    image.seek(1)
+    assert image.info["Title"].lang == "fr"
+    image.seek(0)
+    assert image.info["Title"].lang == "en"
+
+
 def assert_frame_pixels(image, first, second=None, *, frame=None):
     if frame is not None:
         image.seek(frame)
