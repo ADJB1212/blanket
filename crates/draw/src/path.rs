@@ -49,7 +49,11 @@ impl Path {
 }
 
 pub(crate) fn parse_points(xy: &Bound<'_, PyAny>) -> PyResult<Vec<(f64, f64)>> {
-    let length = xy.len().unwrap_or(0);
+    let length = match xy.len() {
+        Ok(length) => length,
+        Err(error) if error.is_instance_of::<PyTypeError>(xy.py()) => 0,
+        Err(error) => return Err(error),
+    };
     let flat = length > 0
         && (xy.is_exact_instance_of::<PyList>() || xy.is_exact_instance_of::<PyTuple>())
         && xy.get_item(0).is_ok_and(|first| !first.is_instance_of::<PyTuple>() && !first.is_instance_of::<PyList>());

@@ -30,6 +30,18 @@ def test_path_construction_and_sequences(coordinates: object) -> None:
         assert actual[0] != copy[0]
 
 
+def test_path_length_overflow_stops_before_iteration():
+    class Oversized:
+        def __len__(self):
+            return 2**100
+
+        def __getitem__(self, index):
+            pytest.fail("must not iterate over an oversized sequence")
+
+    with pytest.raises(OverflowError):
+        ImagePath.Path(Oversized())
+
+
 def test_overlapping_maps_cannot_leave_a_path_locked():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
