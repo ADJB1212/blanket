@@ -28,6 +28,22 @@ def test_incomplete_jpeg_header_is_truncated_even_with_embedded_eoi():
         assert sanitize_jpeg(data) == (data, True)
 
 
+@pytest.mark.parametrize("field,expected", [("mode", "RGB"), ("size", (7, 5)), ("bit_depth", 8)])
+def test_header_read_survives_decode_between_attribute_reads(monkeypatch, field, expected):
+    image = Image.open(BytesIO(Image.new("RGB", (7, 5)).encode("PNG")))
+    read = Image.Image.__getattribute__
+
+    def read_and_decode(self, name):
+        value = read(self, name)
+        if self is image and name == "_header" and value is not None:
+            monkeypatch.setattr(Image.Image, "__getattribute__", read)
+            image.load()
+        return value
+
+    monkeypatch.setattr(Image.Image, "__getattribute__", read_and_decode)
+    assert getattr(image, field) == expected
+
+
 @pytest.mark.parametrize("format,mode", CASES)
 def test_metadata_and_verify_do_not_decode(monkeypatch, format, mode):
     source = PillowImage.new(mode, (19, 13), 73)

@@ -726,7 +726,8 @@ class Image:
             ```
 
         """
-        return self._header.mode if self._header is not None else cast("_Image", self._decoded).mode
+        header = self._header
+        return header.mode if header is not None else cast("_Image", self._decoded).mode
 
     @property
     def bit_depth(self) -> int:
@@ -745,7 +746,8 @@ class Image:
             ```
 
         """
-        return self._header.bit_depth if self._header is not None else cast("_Image", self._decoded).bit_depth
+        header = self._header
+        return header.bit_depth if header is not None else cast("_Image", self._decoded).bit_depth
 
     @property
     def size(self) -> tuple[int, int]:
@@ -764,7 +766,8 @@ class Image:
             ```
 
         """
-        return self._header.size if self._header is not None else cast("_Image", self._decoded).size
+        header = self._header
+        return header.size if header is not None else cast("_Image", self._decoded).size
 
     @property
     def width(self) -> int:
