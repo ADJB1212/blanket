@@ -26,6 +26,32 @@ def test_mapped_exif_transpose_keeps_new_pixel_access_live():
     assert not image.readonly
 
 
+@pytest.mark.parametrize("read", ["load", "buffer_view", "array_view", "native", "mode"])
+def test_mapped_read_retains_mapping_across_detach(monkeypatch, read):
+    image = Image.frombuffer("L", (2, 1), bytearray([1, 2, 3]), "raw", "L", 3)
+    cls = type(image)
+    get = cls.__getattribute__
+
+    def detach(self, name):
+        value = get(self, name)
+        if name == "_mapping" and value is not None:
+            monkeypatch.setattr(cls, "__getattribute__", get)
+            self.putpixel((0, 0), 9)
+        return value
+
+    monkeypatch.setattr(cls, "__getattribute__", detach)
+    if read == "mode":
+        assert image.mode == "L"
+    elif read == "native":
+        assert image._native.getpixel((0, 0)) == 1
+    elif read == "load":
+        assert image.load()[0, 0] == 1
+    elif read == "buffer_view":
+        assert image.buffer_view().tobytes() == bytes([1, 2, 3])
+    else:
+        assert image.array_view().tolist() == [[1, 2]]
+
+
 @pytest.mark.parametrize("dtype", ["<u2", "<f4"])
 @pytest.mark.parametrize("channels", [3, 4])
 def test_unaligned_mapped_color_reads(dtype, channels):

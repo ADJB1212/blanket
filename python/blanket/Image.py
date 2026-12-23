@@ -1081,7 +1081,10 @@ class Image:
 
     def _array_layout(self) -> tuple[tuple[int, ...], str]:
         """Describe array shape and sample dtype without reading pixels."""
-        mode = self.mode
+        return self._layout_for(self.mode, self.size, self.bit_depth)
+
+    @staticmethod
+    def _layout_for(mode: str, size: tuple[int, int], bit_depth: int) -> tuple[tuple[int, ...], str]:
         if mode == "1":
             typestr = "|b1"
         elif mode in ("F", "RGB;F", "RGBA;F"):
@@ -1090,12 +1093,12 @@ class Image:
             typestr = "<i4"
         elif mode == "I;16B" or (mode == "I;16N" and sys.byteorder == "big"):
             typestr = ">u2"
-        elif self.bit_depth > 8:
+        elif bit_depth > 8 or mode.startswith("I;16"):
             typestr = "<u2"
         else:
             typestr = "|u1"
-        width, height = self.size
-        channels = len(self._bands)
+        width, height = size
+        channels = len(_BANDS[mode])
         shape = (height, width, channels) if channels > 1 else (height, width)
         return shape, typestr
 

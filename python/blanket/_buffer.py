@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast, override
 
 from ._blanket import _Image, _mapped_bytes, frombuffer_copy as _native_frombuffer_copy, mapped_getpixel
 from ._progress import validate_progress
-from .Image import Image, PixelAccess, _pixel_coordinates
+from .Image import Image, PixelAccess, _pixel_coordinates, getmodebands
 
 if TYPE_CHECKING:
     from collections.abc import Buffer
@@ -91,10 +91,11 @@ class MappedImage(Image):
             ```
 
         """
-        if self._mapping is not None:
+        mapping = self._mapping
+        if mapping is not None:
             if self.palette is not None:
                 return "P"
-            if self._mapping.mode == "P":
+            if mapping.mode == "P":
                 return "L"
         return self._raster.mode
 
@@ -192,15 +193,16 @@ class MappedImage(Image):
     @override
     def _native(self) -> _Image:
         """Return the current native raster snapshot."""
-        if self._mapping is not None:
-            return self._mapping.snapshot(self.palette)
+        mapping = self._mapping
+        if mapping is not None:
+            return mapping.snapshot(self.palette)
         return self._raster
 
     @_native.setter
     def _native(self, native: _Image) -> None:
         """Detach buffer mapping and set a new native raster."""
-        self._mapping = None
         self._raster = native
+        self._mapping = None
         self.readonly = 0
 
     @override
@@ -232,9 +234,10 @@ class MappedImage(Image):
             ```
 
         """
-        if self._mapping is not None:
+        mapping = self._mapping
+        if mapping is not None:
             validate_progress(progress, show_progress=show_progress)
-            return BufferPixelAccess(self._mapping, self.palette)
+            return BufferPixelAccess(mapping, self.palette)
         return super().load(progress=progress, show_progress=show_progress)
 
     @override
@@ -272,7 +275,8 @@ class MappedImage(Image):
         """Copy packed mappings directly into the returned immutable bytes."""
         mapping = self._mapping
         if mapping is not None and type(encoder_name) is str and encoder_name == "raw" and self.palette is None and mapping.bit_depth not in (10, 12):
-            row_bytes = mapping.size[0] * len(self._bands) * (self.bit_depth // 8)
+            sample_bytes = 2 if mapping.mode.startswith("I;16") else mapping.bit_depth // 8
+            row_bytes = mapping.size[0] * getmodebands(mapping.mode) * sample_bytes
             if not args or (len(args) == 1 and type(args[0]) is str and args[0] == mapping.mode):
                 if not row_bytes:
                     return b""
@@ -296,9 +300,10 @@ class MappedImage(Image):
             ```
 
         """
-        if self._mapping is None:
+        mapping = self._mapping
+        if mapping is None:
             return super().buffer_view()
-        return self._mapping.data.toreadonly()
+        return mapping.data.toreadonly()
 
     @override
     def array_view(self) -> np.ndarray:
@@ -315,18 +320,18 @@ class MappedImage(Image):
             ```
 
         """
-        if self._mapping is None:
+        mapping = self._mapping
+        if mapping is None:
             return super().array_view()
         import numpy as np
 
-        mapping = self._mapping
-        shape, typestr = self._array_layout()
+        shape, typestr = self._layout_for(mapping.mode, mapping.size, mapping.bit_depth)
         sample_bytes = np.dtype(typestr).itemsize
-        pixel_bytes = sample_bytes * len(self.getbands())
+        pixel_bytes = sample_bytes * getmodebands(mapping.mode)
         row_stride = mapping.stride * mapping.orientation
         strides = (row_stride, pixel_bytes) if len(shape) == 2 else (row_stride, pixel_bytes, sample_bytes)
-        offset = (self.height - 1) * mapping.stride if mapping.orientation == -1 and self.height else 0
-        array = np.ndarray(shape, dtype=typestr, buffer=self.buffer_view(), offset=offset, strides=strides)
+        offset = (shape[0] - 1) * mapping.stride if mapping.orientation == -1 and shape[0] else 0
+        array = np.ndarray(shape, dtype=typestr, buffer=mapping.data.toreadonly(), offset=offset, strides=strides)
         # Keep the read-only buffer export as the base even if the original owner is writable.
         return np.asarray(memoryview(array))
 
