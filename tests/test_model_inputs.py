@@ -38,6 +38,13 @@ def test_tile_shape_survives_mode_change(monkeypatch):
     assert ImageBatch.TilePlan(image.size, (1, 1)).to_numpy(image).shape == (2, 3, 1, 1)
 
 
+@pytest.mark.parametrize("fill", [np.float32(0.25), np.full(3, 0.25)])
+def test_letterbox_accepts_numpy_fill(fill):
+    model = ImageBatch.Letterbox((2, 2), fill=fill)
+    output, _ = model.to_numpy(Image.new("L", (2, 1)))
+    np.testing.assert_array_equal(output[:, 1], 0.25)
+
+
 def test_letterbox_fuses_color_conversion_geometry_and_normalization():
     image = Image.frombytes("L", (2, 1), b"\x00\xff")
     model = ImageBatch.Letterbox((3, 5), fill=(0.25, 0.5, 0.75), mean=(0.0, 0.5, 0.0), std=(1.0, 0.5, 1.0))

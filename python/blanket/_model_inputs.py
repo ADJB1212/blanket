@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Real
 from operator import index
 from typing import TYPE_CHECKING
 
@@ -175,7 +176,7 @@ class Letterbox:
             raise ValueError(f"letterbox output mode must be RGB or L, got {self.mode!r}")
         object.__setattr__(self, "size", _pair("size", self.size))
         object.__setattr__(self, "resample", Image.Resampling(index(self.resample)))
-        fill = float(self.fill) if isinstance(self.fill, (int, float)) else tuple(float(v) for v in self.fill)
+        fill = float(self.fill) if isinstance(self.fill, (int, float, Real)) else tuple(float(v) for v in self.fill)
         object.__setattr__(self, "fill", fill)
         for name, values in (("mean", self.mean), ("std", self.std)):
             if values is not None:
