@@ -168,6 +168,15 @@ def test_inverted_rgba_preserves_alpha(alpha):
     assert PillowImage.frombytes("RGBA", image.size, raw, "raw", "RGBA;I").tobytes() == image.tobytes()
 
 
+@pytest.mark.parametrize("rawmode", ["La", "aL", "La;L", "La;16B", "La;16L"])
+def test_premultiplied_grayscale_raw_layouts(rawmode):
+    image = Image.frombytes("LA", (3, 1), bytes([255, 73, 255, 0, 15, 255]))
+    premultiplied = image.convert("La")
+    raw = image.tobytes("raw", rawmode)
+    assert raw == premultiplied.tobytes("raw", rawmode)
+    assert Image.frombytes("LA", image.size, raw, "raw", rawmode) == premultiplied.convert("LA")
+
+
 def test_repeated_raw_channels_use_last_value_and_fill_missing_channels():
     pixels = bytes(range(68))
     image = Image.frombytes("RGBA", (17, 1), pixels, "raw", "RRGB")

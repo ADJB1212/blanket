@@ -493,7 +493,7 @@ fn raw_kind(mode: PixelMode, rawmode: &str, encode: bool) -> Option<RawKind> {
     } else {
         return None;
     };
-    let premultiplied = base.contains('a') && mode == PixelMode::Rgba;
+    let premultiplied = base.contains('a') && matches!(mode, PixelMode::Rgba | PixelMode::La);
     if suffix.is_empty()
         && !premultiplied
         && source_bands.len() == 4
@@ -804,8 +804,8 @@ impl RawKind {
                             if mode == PixelMode::Lab && rawmode != "LAB" && channel > 0 {
                                 value ^= 128;
                             }
-                            if *premultiplied && channel < 3 {
-                                let product = u16::from(value) * u16::from(source[x * channels + 3]) + 128;
+                            if *premultiplied && channel < channels - 1 {
+                                let product = u16::from(value) * u16::from(source[x * channels + channels - 1]) + 128;
                                 value = ((product + (product >> 8)) >> 8) as u8;
                             }
                             if invert {
@@ -831,8 +831,8 @@ impl RawKind {
                     }
                     if !encode && *premultiplied {
                         let pixel = &mut target[x * channels..(x + 1) * channels];
-                        let alpha = u16::from(pixel[3]);
-                        for channel in &mut pixel[..3] {
+                        let alpha = u16::from(pixel[channels - 1]);
+                        for channel in &mut pixel[..channels - 1] {
                             *channel = (u16::from(*channel) * 255).checked_div(alpha).unwrap_or(0).min(255) as u8;
                         }
                     }
