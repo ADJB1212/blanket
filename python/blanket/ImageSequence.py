@@ -85,7 +85,7 @@ def _copy_frames(source: Image, positions: range, func: Callable[[Image], Image]
             if (storage := source._lazy_frames) is not None and frame_index != source.tell():
                 if source._seek_error is not None and frame_index > 0:
                     raise source._seek_error
-                frame = storage.get(frame_index, retain=False)
+                frame = storage.get(frame_index)
             else:
                 source.seek(frame_index)
                 frame = source

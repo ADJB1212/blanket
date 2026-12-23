@@ -928,28 +928,44 @@ class Image:
             raise self._seek_error
         if frame == self._frame or (self._frames is None and self._lazy_frames is None):
             return
-        self._sync_palette()
-        frames = cast("list[Image]", self._frames)
         storage = self._lazy_frames
-        current_frame = self._frame
-        current = storage.cache[current_frame] if storage is not None else frames[current_frame]
         if storage is None:
-            selected = frames[frame]
-        else:
-            with progress_display(progress, show_progress=show_progress, description="Decoding frame") as callback:
-                if callback is None:
-                    selected = storage.get(frame)
-                else:
+            self._sync_palette()
+            frames = cast("list[Image]", self._frames)
+            self._select_frame(frame, frames[self._frame], frames[frame])
+            return
+        with storage.lock:
+            self._check_open()
+            if frame == self._frame:
+                return
+            self._sync_palette()
+            revision = storage.revision
+            current = storage.cache[self._frame]
 
-                    def report(completed: int) -> bool | None:
-                        result = callback(completed)
-                        if result is not False:
-                            self._check_open()
-                            if self._frame != current_frame or storage.cache.get(current_frame) is not current:
-                                raise ValueError("current frame changed during decode")
-                        return result
+        def check_current() -> None:
+            self._check_open()
+            if storage.revision != revision:
+                raise ValueError("current frame changed during decode")
 
-                    selected = storage.get(frame, report)
+        with progress_display(progress, show_progress=show_progress, description="Decoding frame") as callback:
+            if callback is None:
+                selected = storage.get(frame)
+            else:
+
+                def report(completed: int) -> bool | None:
+                    result = callback(completed)
+                    if result is not False:
+                        with storage.lock:
+                            check_current()
+                    return result
+
+                selected = storage.get(frame, report)
+        with storage.lock:
+            check_current()
+            self._select_frame(frame, current, selected)
+            storage.retain(frame, selected)
+
+    def _select_frame(self, frame: int, current: Image, selected: Image) -> None:
         current._native, current.palette, current._info = self._native, self.palette, self._info
         current._exif, current._exif_source = self._exif, self._exif_source
         self._native, self.palette, self._info = selected._native, selected.palette, selected._info
@@ -1372,6 +1388,14 @@ class Image:
             ```
 
         """
+        if self._lazy_frames is not None:
+            with self._lazy_frames.lock:
+                self._close()
+                self._lazy_frames.close()
+        else:
+            self._close()
+
+    def _close(self) -> None:
         if self._decoded is not None:
             self._decoded.close()
         self._encoded = None
@@ -1381,8 +1405,6 @@ class Image:
         if self._frames is not None:
             for frame in self._frames:
                 frame._native.close()
-        if self._lazy_frames is not None:
-            self._lazy_frames.close()
 
     def _ensure_mutable(self) -> None:
         """Make a writable copy of the native image raster if readonly."""
@@ -4750,6 +4772,7 @@ def _decode(data: bytes, formats: list[str] | tuple[str, ...] | None, lazy: bool
         count, loop_count, default_image, tiff_offsets = _index_sequence(data, formats, tiff_size_check)
         storage = LazyFrames(data, count, frame_cache_size, loop_count, default_image, tiff_offsets)
         first = storage.get(0, progress)
+        storage.retain(0, first)
         image = Image(first._native)
         image._info = first._info
         image.palette = first.palette

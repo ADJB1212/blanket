@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Event
 
 import pytest
 from helpers import assert_image_properties, assert_pixels_equal, assert_raises, encode_image, image_buffer, png_chunk
@@ -69,6 +71,55 @@ def test_lazy_composition_matches_eager_and_pillow(format, options):
     for i in (-1, 3):
         assert_raises(EOFError, lambda: lazy.seek(i))
         assert lazy.tell() == 0
+
+
+@pytest.mark.parametrize("action", ["close", "seek", "roundtrip"])
+def test_inflight_lazy_seek_cannot_replace_newer_state(action, monkeypatch):
+    from blanket import _lazy_frames
+
+    image = Image.decode(sequence_data(), lazy=True, frame_cache_size=2)
+    image.info["edit"] = "first"
+    decode = _lazy_frames._open_sequence
+    ready, resume = Event(), Event()
+
+    def paused(data, formats, frame, progress=None):
+        result = decode(data, formats, frame, progress)
+        if frame == 1:
+            ready.set()
+            assert resume.wait(10)
+        return result
+
+    monkeypatch.setattr(_lazy_frames, "_open_sequence", paused)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(image.seek, 1)
+        try:
+            assert ready.wait(10)
+            if action == "close":
+                image.close()
+            else:
+                image.seek(2)
+                image.info["edit"] = "last"
+                if action == "roundtrip":
+                    image.seek(0)
+        finally:
+            resume.set()
+        with pytest.raises(ValueError, match="closed" if action == "close" else "frame changed"):
+            pending.result(timeout=10)
+    if action == "close":
+        assert not image._lazy_frames.cache
+        assert image._lazy_frames._metadata is None
+        with pytest.raises(ValueError, match="closed"):
+            image.load()
+    elif action == "roundtrip":
+        assert list(image._lazy_frames.cache) == [2, 0]
+        assert image.tell() == 0 and image.info["edit"] == "first"
+        image.seek(2)
+        assert image.info["edit"] == "last"
+    else:
+        assert list(image._lazy_frames.cache) == [0, 2]
+        assert image.tell() == 2 and image.info["edit"] == "last"
+        image.seek(0)
+        assert image.info["edit"] == "first"
 
 
 def test_lazy_cache_lru_edits_and_close(monkeypatch):
