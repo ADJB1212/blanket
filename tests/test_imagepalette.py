@@ -27,6 +27,17 @@ def test_exhausted_reserved_palette_is_unchanged():
     assert palette.palette is entries
 
 
+@pytest.mark.parametrize("storage", [list, bytearray, lambda values: array("B", values)])
+def test_color_lookup_tracks_mutable_entries(storage):
+    entries = storage([1, 2, 3, 4, 5, 6])
+    palette = ImagePalette.ImagePalette(palette=entries)
+    assert palette.colors[(1, 2, 3)] == 0
+    entries[0] = 7
+    assert palette.getcolor((7, 2, 3)) == 0
+    assert (1, 2, 3) not in palette.colors
+    assert palette.getcolor((1, 2, 3)) == 2
+
+
 @pytest.mark.parametrize("factory", [ImagePalette.negative, ImagePalette.wedge])
 def test_grayscale_ramps_are_independent(factory):
     palette = factory("RGBA")

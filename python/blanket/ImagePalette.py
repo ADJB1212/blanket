@@ -93,6 +93,13 @@ class ImagePalette:
         """
         self._palette = palette
         self._colors: dict[tuple[int, ...], int] | None = None
+        self._color_source: Sequence[int] | None = None
+
+    def _color_snapshot(self) -> Sequence[int]:
+        palette = self.palette
+        if isinstance(palette, (bytes, tuple)):
+            return palette
+        return bytes(palette) if isinstance(palette, bytearray) else tuple(palette)
 
     @property
     def colors(self) -> dict[tuple[int, ...], int]:
@@ -111,8 +118,9 @@ class ImagePalette:
             A mapping from channel tuples to their first palette index.
 
         """
-        if self._colors is None:
-            palette = self.palette
+        source = self._color_snapshot()
+        if self._colors is None or self._color_source != source:
+            palette = source
             if self.rawmode and self.rawmode != self.mode:
                 palette = palette_decode(self.mode, self.rawmode, bytes(palette))
             channels = len(self.mode)
@@ -123,6 +131,7 @@ class ImagePalette:
                 self._colors = colors
             else:
                 self._colors = palette_colors(palette, channels)
+            self._color_source = source
         return self._colors
 
     @colors.setter
@@ -135,6 +144,7 @@ class ImagePalette:
 
         """
         self._colors = colors
+        self._color_source = self._color_snapshot()
 
     def copy(self) -> ImagePalette:
         """
@@ -272,9 +282,7 @@ class ImagePalette:
         if len(color) != len(self.mode):
             raise ValueError(f"expected {len(self.mode)} channels for {self.mode} palette")
         entry = bytes(color)
-        colors = self._colors
-        if colors is None:
-            colors = self.colors
+        colors = self.colors
         if type(colors) is dict:
             if (existing := colors.get(color)) is not None:
                 return existing
@@ -294,6 +302,7 @@ class ImagePalette:
             self._colors = None
         else:
             self._palette += bytes(offset - len(self._palette)) + entry
+            self._color_source = self._color_snapshot()
         self.colors[color] = slot
         self.dirty = 1
         return slot
