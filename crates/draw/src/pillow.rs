@@ -128,9 +128,9 @@ impl Clip {
         }
     }
 
-    fn spans(&self, mut left: i64, y: i64, mut right: i64) -> SmallVec<[(i64, i64); 2]> {
+    fn spans(&self, mut left: i64, y: i64, mut right: i64) -> SmallVec<(i64, i64), 2> {
         match self {
-            Self::Pass => SmallVec::from_slice(&[(left, right)]),
+            Self::Pass => SmallVec::inline([(left, right)]),
             Self::Plane(a, b, c) => {
                 let row = b * y as f64 + c;
                 if a.abs() < 1e-9 {
@@ -146,14 +146,14 @@ impl Clip {
                         right = (right as f64).min(x).round() as i64;
                     }
                 }
-                if left <= right { SmallVec::from_slice(&[(left, right)]) } else { SmallVec::new() }
+                if left <= right { SmallVec::inline([(left, right)]) } else { SmallVec::new() }
             }
             Self::And(a, b) => a.spans(left, y, right).into_iter().flat_map(|(l, r)| b.spans(l, y, r)).collect(),
             Self::Or(a, b) => {
                 let mut spans = a.spans(left, y, right);
                 spans.extend(b.spans(left, y, right));
                 spans.sort_unstable();
-                let mut result = SmallVec::<[(i64, i64); 2]>::new();
+                let mut result = SmallVec::<(i64, i64), 2>::new();
                 for (l, r) in spans {
                     if let Some(last) = result.last_mut().filter(|last| last.1 >= l) {
                         last.1 = last.1.max(r);
@@ -492,7 +492,7 @@ fn draw_polygon(
         return Ok(());
     }
     let (w, h) = (image.width() as usize, image.height());
-    let mut interior = if closed && !filled && width > 1 { Some(vec![SmallVec::<[_; 1]>::new(); h as usize]) } else { None };
+    let mut interior = if closed && !filled && width > 1 { Some(vec![SmallVec::<_, 1>::new(); h as usize]) } else { None };
     value.py().detach(|| {
         if !filled && width == 1 {
             let line = |image: &mut Image, a: (i64, i64), b: (i64, i64)| {

@@ -33,7 +33,7 @@ struct Link {
 
 struct Vertex {
     point: Point,
-    links: SmallVec<[Link; 2]>,
+    links: SmallVec<Link, 2>,
 }
 
 #[derive(Default)]

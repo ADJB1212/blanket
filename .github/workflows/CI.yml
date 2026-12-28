@@ -39,7 +39,7 @@ env:
   HOMEBREW_NO_DEPRECATED_WARNINGS: "1"
   UV_NO_SYNC: "1"
   RUSTUP_AUTO_INSTALL: "0"
-  RUSTUP_TOOLCHAIN: nightly-2026-12-24
+  RUSTUP_TOOLCHAIN: nightly-2026-12-28
 
 permissions:
   contents: read
@@ -67,9 +67,9 @@ jobs:
       CMAKE_CC_COMPILER: clang
       CMAKE_CXX_COMPILER: clang++
       BUILD_FEATURES: jxl-vendored,gpu-cuda
-      PKG_CONFIG_PATH: /opt/blanket-deps/dav1d/lib/pkgconfig:/opt/blanket-deps/aom/lib/pkgconfig:/opt/blanket-deps/x265/lib/pkgconfig:/opt/blanket-deps/libde265/lib/pkgconfig:/opt/blanket-deps/libheif/lib/pkgconfig:/opt/blanket-deps/libwebp/lib/pkgconfig:/opt/blanket-deps/lcms2/lib/pkgconfig
-      CMAKE_PREFIX_PATH: /opt/blanket-deps/dav1d:/opt/blanket-deps/aom:/opt/blanket-deps/x265:/opt/blanket-deps/libde265:/opt/blanket-deps/libheif:/opt/blanket-deps/libwebp:/opt/blanket-deps/lcms2
-      LD_LIBRARY_PATH: /opt/blanket-deps/wheel/lib:/opt/blanket-deps/lcms2/lib:/opt/blanket-deps/dav1d/lib:/opt/blanket-deps/aom/lib:/opt/blanket-deps/x265/lib:/opt/blanket-deps/libde265/lib:/opt/blanket-deps/libheif/lib:/opt/blanket-deps/libwebp/lib
+      PKG_CONFIG_PATH: /opt/blanket-deps/aom/lib/pkgconfig:/opt/blanket-deps/x265/lib/pkgconfig:/opt/blanket-deps/libde265/lib/pkgconfig:/opt/blanket-deps/libheif/lib/pkgconfig:/opt/blanket-deps/libwebp/lib/pkgconfig:/opt/blanket-deps/lcms2/lib/pkgconfig
+      CMAKE_PREFIX_PATH: /opt/blanket-deps/aom:/opt/blanket-deps/x265:/opt/blanket-deps/libde265:/opt/blanket-deps/libheif:/opt/blanket-deps/libwebp:/opt/blanket-deps/lcms2
+      LD_LIBRARY_PATH: /opt/blanket-deps/wheel/lib:/opt/blanket-deps/lcms2/lib:/opt/blanket-deps/aom/lib:/opt/blanket-deps/x265/lib:/opt/blanket-deps/libde265/lib:/opt/blanket-deps/libheif/lib:/opt/blanket-deps/libwebp/lib
       LCMS2_LIB_DIR: /opt/blanket-deps/lcms2/lib
       LCMS2_INCLUDE_DIR: /opt/blanket-deps/lcms2/include
       LDFLAGS: -fuse-ld=mold
@@ -112,7 +112,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$python_libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Verify native codec libraries
-        run: pkg-config --modversion dav1d aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2
+        run: pkg-config --modversion aom x265 libde265 libheif libwebp libwebpmux libwebpdemux lcms2
 
       - name: Install CUDA compiler
         run: bash scripts/setup_cuda.sh

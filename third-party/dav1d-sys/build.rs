@@ -8,7 +8,7 @@ mod build {
     use super::*;
 
     const REPO: &str = "https://code.videolan.org/videolan/dav1d.git";
-    const TAG: &str = "1.5.5";
+    const TAG: &str = "1.6.0";
 
     macro_rules! runner {
             ($cmd:expr, $($arg:expr),* $(,)?) => {{
@@ -27,7 +27,7 @@ mod build {
             }};
         }
 
-    pub fn build_from_src(lib: &str, version: &str) -> Result<pkg_config::Library, Box<dyn Error>> {
+    pub(crate) fn build_from_src(lib: &str, version: &str) -> Result<pkg_config::Library, Box<dyn Error>> {
         let source = PathBuf::from(env::var("OUT_DIR")?).join("dav1d");
         let build_path = source.join("build");
         let release_path = source.join("release");
@@ -49,6 +49,7 @@ mod build {
             "-Denable_docs=false",
             "--prefix",
             &release_path,
+            "--libdir=lib",
             &build_path,
             &source
         );
@@ -83,7 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR");
 
     const LIB: &str = "dav1d";
-    const MIN_VERSION: &str = "1.5.0";
+    const MIN_VERSION: &str = "1.6.0";
 
     if pkg_config::Config::new().atleast_version(MIN_VERSION).probe(LIB).is_err() {
         println!("cargo:warning=dav1d >= {MIN_VERSION} not found; building from source");
