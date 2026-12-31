@@ -278,7 +278,7 @@ class Exif(MutableMapping[int, object]):
         if tag in self._ifds:
             return self._ifds[tag]
         parent = self.get_ifd(34665) if tag == 40965 else self._data
-        value = parent.get(tag)
+        value = parent.get(tag, self._hidden.get(tag))
         result: dict[int, object]
         if isinstance(value, Mapping):
             result = dict(value)
@@ -364,6 +364,11 @@ class Exif(MutableMapping[int, object]):
                 value = stored_value
                 if tag in _POINTERS:
                     nested = self._ifds.get(tag)
+                    previous = previous_entries.get(tag)
+                    if nested is None and self._raw and previous is not None and isinstance(value, int) and value == previous[1]:
+                        # Keep an unread directory in place, even when it is malformed.
+                        pointers[tag] = value
+                        continue
                     if nested is None:
                         nested = value if isinstance(value, Mapping) else self.get_ifd(tag)
                     value = pointers[tag] = write(nested, tag)

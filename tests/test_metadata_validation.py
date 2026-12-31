@@ -83,6 +83,19 @@ def test_truncated_metadata_containers(data: bytes, format: str) -> None:
     assert read_metadata(data, format) == {}
 
 
+@pytest.mark.parametrize("tag", [34665, 34853])
+def test_unread_malformed_exif_pointer_survives_edits(tag: int) -> None:
+    image = Image.new("L", (2, 2))
+    image.info["exif"] = b"Exif\0\0II*\0" + struct.pack("<IHHHIIHHIII", 8, 2, 274, 3, 1, 6, tag, 4, 1, 60000, 0)
+    exif = image.getexif()
+    for result in (image.copy(), image.resize((1, 1)), image.convert("RGB"), Image.open(image_buffer(image, "PNG"))):
+        assert result.getexif()[274] == 6
+    exif[274] = 1
+    assert dict(image.copy().getexif()) == {274: 1, tag: 60000}
+    exif.hide_offsets()
+    assert tag not in exif
+
+
 def test_jxl_extended_and_final_metadata_boxes() -> None:
     signature = b"\0\0\0\x0cJXL \r\n\x87\n"
     extended = struct.pack(">I4sQ", 1, b"xml ", 19) + b"xmp"
