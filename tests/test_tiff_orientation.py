@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 from copy import copy, deepcopy
 from io import BytesIO
 
@@ -94,6 +95,26 @@ def test_header_metadata_retains_raw_tiff_orientation() -> None:
     exif.load(header.info["exif"])
     assert exif[274] == 6
     assert header.size == (5, 7)
+
+
+@pytest.mark.parametrize(
+    "mode,depth,size,packing,stored,expected",
+    [
+        ("RGBA", 8, (2, 2), "4B", (64, 32, 200, 128), (127, 63, 255, 128)),
+        ("RGBA", 8, (600, 600), "4B", (64, 32, 200, 128), (127, 63, 255, 128)),
+        ("RGBA", 16, (2, 2), "<4H", (16384, 8192, 0, 32768), (32767, 16383, 0, 32768)),
+        ("RGBA;F", 32, (2, 2), "<4f", (0.25, 0.125, 0.0, 0.5), (0.5, 0.25, 0.0, 0.5)),
+    ],
+)
+def test_tiff_associated_alpha_is_unpremultiplied(mode, depth, size, packing, stored, expected) -> None:
+    options = {} if mode == "RGBA;F" else {"bit_depth": depth}
+    image = Image.frombytes(mode, size, struct.pack(packing, *stored) * (size[0] * size[1]), **options)
+    data = image.encode("TIFF", big_tiff=False, tile_size=(16, 16))
+    straight, associated = (struct.pack("<HHIH", 338, 3, 1, value) for value in (2, 1))
+    assert data.count(straight) == 1
+    decoded = Image.open(BytesIO(data.replace(straight, associated)))
+    assert decoded.getpixel((1, 1)) == expected
+    assert decoded.format == "TIFF"
 
 
 def test_oriented_tiff_clears_xmp_orientation_without_changing_source_metadata() -> None:

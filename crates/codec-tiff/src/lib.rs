@@ -382,7 +382,7 @@ fn decode_jpeg_tiff(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Read 
         let end = usize::try_from(offset.checked_add(length).ok_or("invalid JPEG TIFF length")?).map_err(|_| "invalid JPEG TIFF length")?;
         let source = data.get(start..end).ok_or("truncated JPEG TIFF chunk")?;
         let combined;
-        let jpeg = if tables.is_empty() {
+        let jpeg = if tables.is_empty() && !stored_rgb {
             source
         } else {
             let marker = if stored_rgb { RGB_MARKER } else { &[] };
@@ -622,6 +622,11 @@ fn decode_current_page(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Re
     if image.pixel_mode() == PixelMode::L && image.bit_depth() == 16 {
         image.reinterpret_mode(PixelMode::I16).map_err(DecodeError::with_source)?;
     }
+    if matches!(image.pixel_mode(), PixelMode::La | PixelMode::Rgba | PixelMode::RgbaF)
+        && decoder.get_tag_u16_vec(tiff::tags::Tag::ExtraSamples).is_ok_and(|values| values.first() == Some(&1))
+    {
+        image = unpremultiply(&image)?;
+    }
     if !(2..=8).contains(&orientation) {
         return Ok(image);
     }
@@ -651,6 +656,40 @@ fn decode_current_page(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Re
         _ => return Err("unsupported TIFF pixel layout".into()),
     }
     let mut result = blanket_core::buffers::output(&image, size, pixels).map_err(DecodeError::with_source)?;
+    result.format = Some("TIFF".into());
+    Ok(result)
+}
+
+fn unpremultiply(image: &Image) -> Result<Image, DecodeError> {
+    let source = image.raw_data().map_err(DecodeError::with_source)?;
+    let mut pixels = blanket_core::raster::alloc_pixels(source.len()).map_err(DecodeError::with_source)?;
+    match (image.pixel_mode(), image.bit_depth()) {
+        (PixelMode::La, 8) => blanket_convert_kernels::alpha::convert::<2>(source, &mut pixels, false),
+        (PixelMode::Rgba, 8) => blanket_convert_kernels::alpha::convert::<4>(source, &mut pixels, false),
+        (PixelMode::RgbaF, _) => {
+            for (input, output) in source.as_chunks::<16>().0.iter().zip(pixels.as_chunks_mut::<16>().0) {
+                let mut values: [f32; 4] = std::array::from_fn(|i| f32::from_le_bytes(input.as_chunks::<4>().0[i]));
+                if values[3] != 0.0 {
+                    let alpha = values[3];
+                    values[..3].iter_mut().for_each(|value| *value /= alpha);
+                }
+                output.as_chunks_mut::<4>().0.iter_mut().zip(values).for_each(|(bytes, value)| *bytes = value.to_le_bytes());
+            }
+        }
+        (mode, _) => {
+            let channels = mode.channels();
+            for (input, output) in source.chunks_exact(channels * 2).zip(pixels.chunks_exact_mut(channels * 2)) {
+                output.copy_from_slice(input);
+                let (color, alpha) = output.as_chunks_mut::<2>().0.split_at_mut(channels - 1);
+                let alpha = u32::from(u16::from_le_bytes(alpha[0]));
+                for bytes in color {
+                    let value = u32::from(u16::from_le_bytes(*bytes));
+                    *bytes = ((value * 65535).checked_div(alpha).unwrap_or(value).min(65535) as u16).to_le_bytes();
+                }
+            }
+        }
+    }
+    let mut result = blanket_core::buffers::output(image, (image.width(), image.height()), pixels).map_err(DecodeError::with_source)?;
     result.format = Some("TIFF".into());
     Ok(result)
 }
