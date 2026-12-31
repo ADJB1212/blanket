@@ -63,15 +63,15 @@ impl H264Decoder {
 
     fn append(&mut self, nal: &[u8]) -> PyResult<()> {
         let Some(&header) = nal.first() else { return Err(corrupt("empty H.264 NAL unit")) };
-        if header & 31 == 7 {
-            if let Some(mut color) = crate::sps::parse(nal)? {
-                if color.matrix_coefficients == 2
-                    && let Some(container) = self.container_color
-                {
-                    color.matrix_coefficients = container.matrix_coefficients;
-                }
-                self.color = Some(color);
+        if header & 31 == 7
+            && let Some(mut color) = crate::sps::parse(nal)?
+        {
+            if color.matrix_coefficients == 2
+                && let Some(container) = self.container_color
+            {
+                color.matrix_coefficients = container.matrix_coefficients;
             }
+            self.color = Some(color);
         }
         self.packet.try_reserve(nal.len().saturating_add(4)).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate H.264 sample"))?;
         self.packet.extend_from_slice(&[0, 0, 0, 1]);

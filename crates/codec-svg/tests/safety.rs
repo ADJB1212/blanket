@@ -99,7 +99,7 @@ fn input_nodes_depth_and_attributes() {
     check(&xml, Limits { input_bytes: xml.len(), xml_nodes: 2, xml_depth: 1, ..Limits::default() }).unwrap();
     assert_eq!(error(&xml, Limits { input_bytes: xml.len() - 1, ..Limits::default() }), Error::Limit("input bytes"));
     assert_eq!(error(&xml, Limits { xml_nodes: 1, ..Limits::default() }), Error::Limit("XML nodes"));
-    let attributes: String = (0..257).map(|i| format!(" a{i}='1'")).collect();
+    let attributes = (0..257).map(|i| format!(" a{i}='1'")).collect::<Vec<_>>().concat();
     assert_eq!(error(&svg(&format!("<g{attributes}/>")), Limits::default()), Error::Limit("attributes"));
     assert_eq!(error(&svg("<g/>"), Limits { xml_depth: 1, ..Limits::default() }), Error::Limit("XML depth"));
     let xml = svg("<path d='M0 0H1V1H0Z'/>");
