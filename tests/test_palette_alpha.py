@@ -130,6 +130,15 @@ def test_indexed_transparency_expansion_matches_explicit_table(mode: str, palett
         assert_image_properties(wide, bit_depth=16, pixels=struct.pack(f"<{len(expected)}H", *(value * 257 for value in expected)))
 
 
+@pytest.mark.parametrize("key", [1, 255])
+def test_bilevel_white_transparency_key(key: int) -> None:
+    image = Image.new("1", (2, 1))
+    image.putpixel((1, 0), 255)
+    image.info["transparency"] = key
+    assert image.convert("LA").tobytes() == b"\x00\xff\xff\x00"
+    assert image.convert("RGBA").tobytes() == b"\x00\x00\x00\xff\xff\xff\xff\x00"
+
+
 def test_indexed_alpha_conversion_rejects_invalid_tables_and_closed_images() -> None:
     image = Image.new("P", (1, 1))
     image.info["transparency"] = bytes(257)

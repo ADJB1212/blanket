@@ -117,7 +117,7 @@ fn matrix_pixels<const C: usize>(source: &[u8], output: &mut [std::mem::MaybeUni
 #[pyfunction(name = "image_convert_transparent_alpha", signature = (source_image, mode, key, bit_depth=None))]
 pub fn convert_transparent_alpha(py: Python<'_>, source_image: &Image, mode: &str, key: Vec<u16>, bit_depth: Option<u8>) -> PyResult<Image> {
     let bilevel = source_image.pixel_mode() == PixelMode::One;
-    let maximum = if bilevel { 1 } else { (1_u32 << source_image.bit_depth().min(16)) - 1 };
+    let maximum = (1_u32 << source_image.bit_depth().min(16)) - 1;
     if !matches!(source_image.pixel_mode(), PixelMode::One | PixelMode::L | PixelMode::Rgb)
         || key.len() != source_image.pixel_mode().channels()
         || source_image.palette().is_some()
