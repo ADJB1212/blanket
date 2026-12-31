@@ -11,7 +11,7 @@ import pytest
 from helpers import assert_image_properties, assert_raises, compressed_pair, image_buffer
 from PIL import Image as PillowImage
 
-from blanket import Image
+from blanket import CodecError, Image
 from blanket.Compressor import LosslessImageCompressor
 
 if TYPE_CHECKING:
@@ -33,6 +33,13 @@ def test_webp_preserves_normal_save(mode: str, lossless: bool, effort: int) -> N
         assert decoded.convert("RGBA").tobytes() == expected
     assert source.tobytes() == raw
     assert image_buffer(source, "WEBP", lossless=lossless, compressor=compressor).getvalue() == output.getvalue()
+
+
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA"])
+@pytest.mark.parametrize("size", [(0, 5), (5, 0)])
+def test_empty_png_is_rejected(mode: str, size: tuple[int, int]) -> None:
+    with pytest.raises(CodecError, match="empty"):
+        Image.new(mode, size).save(io.BytesIO(), "PNG", compressor=LosslessImageCompressor())
 
 
 def test_webp_lossless_representation_reduces_flat_lossy_save() -> None:

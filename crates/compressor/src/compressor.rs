@@ -83,7 +83,10 @@ impl LosslessImageCompressor {
 
     pub(crate) fn encode_with_search(&self, image: &Image, format: ImageFormat, options: SaveOptions, search: &mut Search<'_>) -> PyResult<Vec<u8>> {
         match format {
-            ImageFormat::Png if image.bit_depth() == 8 => self.optimize_png(image, options.compress_level, search),
+            // Empty images fall through to the normal encoder's error.
+            ImageFormat::Png if image.bit_depth() == 8 && image.width() != 0 && image.height() != 0 => {
+                self.optimize_png(image, options.compress_level, search)
+            }
             ImageFormat::Jpeg => self.optimize_jpeg(image, options, search),
             ImageFormat::Webp => self.optimize_webp(image, options, search),
             ImageFormat::Jxl | ImageFormat::Heif => self.optimize_sample_codec(image, format, options, search),
