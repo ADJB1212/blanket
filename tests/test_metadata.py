@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import struct
 import tracemalloc
+from io import BytesIO
 
 import pytest
 
@@ -29,6 +31,18 @@ def test_getexif_reads_split_xmp_orientation():
     image.info["xmp"] = (b"prefix tiff:Orient", b'ation="6" suffix')
     assert image.getexif()[274] == 6
     assert ImageOps.exif_transpose(image).size == (1, 2)
+
+
+@pytest.mark.parametrize("tag", [700, 34675])
+@pytest.mark.parametrize("lazy", [False, True])
+def test_tiff_ignores_profiles_with_non_byte_samples(tag: int, lazy: bool) -> None:
+    pixels = b"\x05\x07" + struct.pack("<d", 1.5)
+    entries = [(256, 3, 1, 2), (257, 3, 1, 1), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (273, 4, 1, 8), (277, 3, 1, 1), (278, 3, 1, 1), (279, 4, 1, 2), (tag, 12, 1, 10)]
+    directory = struct.pack("<H", len(entries)) + b"".join(struct.pack("<HHII", *entry) for entry in entries) + bytes(4)
+    data = struct.pack("<2sHI", b"II", 42, 8 + len(pixels)) + pixels + directory
+    with Image.open(BytesIO(data), lazy=lazy) as image:
+        assert image.tobytes() == b"\x05\x07"
+        assert "xmp" not in image.info and "icc_profile" not in image.info
 
 
 def test_jpeg_photoshop_does_not_publish_truncated_resource():

@@ -337,8 +337,11 @@ def read_tiff_metadata(data: bytes, count: int, *, decoded: bool = False) -> Ite
                 exif.get_ifd(40965)
             for tag, key in ((700, "xmp"), (34675, "icc_profile")):
                 value = exif.get(tag)
-                if value is not None:
-                    info[key] = value if isinstance(value, bytes) else bytes(cast("BytesInput", value if isinstance(value, tuple) else (value,)))
+                samples = value if isinstance(value, tuple) else (value,)
+                if isinstance(value, bytes):
+                    info[key] = value
+                elif all(isinstance(sample, int) and 0 <= sample <= 255 for sample in samples):
+                    info[key] = bytes(cast("BytesInput", samples))
             xres, yres = exif.get(282), exif.get(283)
             if isinstance(xres, (int, float)) and isinstance(yres, (int, float)) and xres and yres:
                 unit = exif.get(296)
