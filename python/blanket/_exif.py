@@ -329,12 +329,19 @@ def read_tiff_metadata(data: bytes, count: int, *, decoded: bool = False) -> Ite
             exif._data, offset = exif._read_ifd(offset, 0)
             thumbnail_offset = exif.pop(330, None)
             if isinstance(thumbnail_offset, int):
-                exif._load_thumbnail(thumbnail_offset)
+                with contextlib.suppress(ValueError):
+                    exif._load_thumbnail(thumbnail_offset)
             for tag in (34665, 34853):
                 if tag in exif:
-                    exif.get_ifd(tag)
+                    try:
+                        exif.get_ifd(tag)
+                    except ValueError:
+                        del exif[tag]
             if 40965 in exif._ifds.get(34665, {}):
-                exif.get_ifd(40965)
+                try:
+                    exif.get_ifd(40965)
+                except ValueError:
+                    del exif._ifds[34665][40965]
             for tag, key in ((700, "xmp"), (34675, "icc_profile")):
                 value = exif.get(tag)
                 samples = value if isinstance(value, tuple) else (value,)

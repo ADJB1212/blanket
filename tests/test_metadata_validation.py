@@ -246,6 +246,19 @@ def test_exif_unknown_types_and_truncated_values(kind, length, field, expected) 
     assert dict(exif) == expected
 
 
+@pytest.mark.parametrize("tag", [330, 34665, 34853])
+def test_malformed_tiff_pointer_keeps_page_metadata(tag: int) -> None:
+    entries = [(282, 5, 1, 78), (283, 5, 1, 78), (296, 3, 1, 2), (700, 1, 4, int.from_bytes(b"<x/>", "little")), (tag, 4, 1, 60000)]
+    entries = sorted(entries)
+    data = b"II*\0" + struct.pack("<IH", 8, len(entries)) + b"".join(struct.pack("<HHII", *entry) for entry in entries) + bytes(4)
+    info = next(read_tiff_metadata(data.ljust(78, b"\0") + struct.pack("<II", 300, 1), 1))
+    assert info["dpi"] == (300, 300)
+    assert info["xmp"] == b"<x/>"
+    exif = Image.Exif()
+    exif.load(info["exif"])
+    assert exif[282] == 300 and tag not in exif
+
+
 def test_exif_rejects_cycles_and_excessive_tags() -> None:
     exif = Image.Exif()
     nested = {}
