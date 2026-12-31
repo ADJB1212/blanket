@@ -273,6 +273,16 @@ def test_h264_rejects_malformed_mp4(tmp_path: Path) -> None:
         next(Video.iter_frames(path))
 
 
+@pytest.mark.parametrize("color", [colr_box(b"nclc", bytes((0, 1, 0, 1, 0, 1))), colr_box(b"prof", bytes(132)) + colr_box(b"nclx", bytes((0, 1, 0, 1, 0, 1, 0)))])
+def test_decode_reads_every_container_color_box(tmp_path: Path, color: bytes) -> None:
+    path = tmp_path / "color.mp4"
+    source = bytes(Video.encode([Image.new("RGB", (64, 64), (200, 30, 40))], codec="h264"))
+    path.write_bytes(edit_h264_entry(source, matrix=1))
+    expected = Video.decode(path).frames[0]
+    path.write_bytes(edit_h264_entry(source, matrix=2, before=color))
+    assert Video.decode(path).frames[0] == expected
+
+
 def test_decode_rejects_unsupported_codec(tmp_path: Path) -> None:
     path = tmp_path / "vp9.mp4"
     data = bytes(Video.encode([Image.new("RGB", (64, 64), (10, 20, 30))], codec=Video.Codec.HEVC))

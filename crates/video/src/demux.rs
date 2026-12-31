@@ -264,16 +264,24 @@ fn parse_stsd(stbl: &[u8]) -> PyResult<TrackInfo> {
     let mut config = Vec::new();
     config.try_reserve_exact(payload.len()).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate MP4 configuration"))?;
     config.extend_from_slice(payload);
-    let color = find_child(children, *b"colr")?.and_then(parse_colr);
+    // An ICC colr box may precede the one with coding coefficients.
+    let mut color = None;
+    for (tag, payload) in BoxIter::new(children) {
+        if tag? == *b"colr" {
+            color = color.or_else(|| parse_colr(payload));
+        }
+    }
     Ok(TrackInfo { codec, width, height, config, color })
 }
 
 fn parse_colr(colr: &[u8]) -> Option<ColorInfo> {
-    if colr.get(..4)? != b"nclx" || colr.len() < 11 {
-        return None;
-    }
-    let matrix_coefficients = u16::from_be_bytes([colr[8], colr[9]]);
-    let full_range = (colr[10] & 0x80) != 0;
+    let full_range = match colr.get(..4)? {
+        b"nclx" => colr.get(10)? & 0x80 != 0,
+        // QuickTime omits the range flag.
+        b"nclc" => false,
+        _ => return None,
+    };
+    let matrix_coefficients = u16::from_be_bytes(*colr.get(8..10)?.first_chunk()?);
     Some(ColorInfo { matrix_coefficients, full_range })
 }
 
