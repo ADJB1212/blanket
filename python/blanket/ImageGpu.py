@@ -1199,6 +1199,9 @@ class GpuImage:
         _blanket._gpu_blur_parameters(_scalar(radius), True)
         if percent == 0 or radius == 0 or (not _MODES[self.mode][1] and threshold >= 255):
             return self._run(6)
+        if not _MODES[self.mode][1]:
+            # Any nonzero byte difference already saturates here, and larger values overflow int32 in the kernel.
+            percent = max(-25_600, min(percent, 25_600))
         return self._run(20, other=self.gaussian_blur(radius), k=percent & 0xFFFFFFFF, values=[threshold])
 
     def rank_filter(self, size: int, rank: int) -> GpuImage:

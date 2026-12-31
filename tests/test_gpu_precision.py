@@ -176,7 +176,7 @@ def test_rank_cpu_parity(runtime, mode, size, method, filter_class):
 
 
 @pytest.mark.parametrize("mode", MODES[:4])
-@pytest.mark.parametrize(("radius", "percent", "threshold"), [(0, 150, 3), (0.5, 150, 0), (2, 0, 3), (2, 150, 3), (1.5, -75, 3), (3, 500, 255)])
+@pytest.mark.parametrize(("radius", "percent", "threshold"), [(0, 150, 3), (0.5, 150, 0), (2, 0, 3), (2, 150, 3), (1.5, -75, 3), (3, 500, 255), (2, 50_000_000, 0), (2, -50_000_000, 0)])
 def test_unsharp_cpu_parity(runtime, mode, radius, percent, threshold):
     image = source(mode)
     actual = ImageGpu.from_image(image, runtime=runtime).unsharp_mask(radius, percent, threshold).to_image()
