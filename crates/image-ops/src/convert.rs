@@ -365,10 +365,11 @@ pub fn convert(py: Python<'_>, source_image: &Image, mode: &str, bit_depth: Opti
             });
             return Image::from_float_bytes(source_image.width(), source_image.height(), pixels);
         }
-        if destination == PixelMode::L && bit_depth == Some(16) {
+        if matches!(destination, PixelMode::L | PixelMode::Rgb | PixelMode::Rgba) && bit_depth.is_some_and(|depth| depth > 8) {
             let source = source_image.raw_data()?;
             let pixels = py.detach(|| simd::float_to_u16(source, false));
-            return Image::from_sample_bytes(source_image.width(), source_image.height(), PixelMode::L, pixels, 16, None);
+            let gray = Image::from_sample_bytes(source_image.width(), source_image.height(), PixelMode::L, pixels, 16, None)?;
+            return if destination == PixelMode::L && bit_depth == Some(16) { Ok(gray) } else { convert(py, &gray, mode, bit_depth) };
         }
         let data = source_image.raw_data()?;
         if destination == PixelMode::I {

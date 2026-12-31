@@ -16,6 +16,16 @@ from blanket import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps, Imag
 FORMATS = [(mode, depth) for mode in ("L", "RGB", "RGBA") for depth in (10, 12, 16)] + [(mode, 16) for mode in ("I;16", "I;16L", "I;16B")]
 
 
+@pytest.mark.parametrize("depth", [10, 12, 16])
+@pytest.mark.parametrize("mode", ["L", "RGB", "RGBA"])
+def test_float_and_integer_sources_share_high_depth_scaling(mode, depth):
+    values = [0, 300, 4095, 65535]
+    integer, floating = Image.new("I", (4, 1)), Image.new("F", (4, 1))
+    integer.putdata(values)
+    floating.putdata(values)
+    assert floating.convert(mode, bit_depth=depth) == integer.convert(mode, bit_depth=depth)
+
+
 def make_image(mode, depth, size=(7, 5), values=None):
     channels = {"RGB": 3, "RGBA": 4}.get(mode, 1)
     count = size[0] * size[1] * channels
