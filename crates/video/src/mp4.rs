@@ -88,8 +88,8 @@ impl Mp4Writer {
         let prefix = header.get(..header_len).ok_or_else(layout_error)?;
         let mut output = match path {
             Some(path) => {
-                let path = std::path::absolute(path)?;
-                Output::File { file: stage_file(&path)?, path }
+                let (file, path) = stage_file(&std::path::absolute(path)?)?;
+                Output::File { file, path }
             }
             None => Output::Memory(Cursor::default()),
         };

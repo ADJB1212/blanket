@@ -161,9 +161,32 @@ impl VideoSource {
     }
 }
 
-fn stage_file(path: &Path) -> std::io::Result<NamedTempFile> {
+/// Create a temporary file beside the final destination and return both.
+///
+/// Symlinks resolve to their target. The file takes the permissions of an
+/// existing destination, or the umask defaults for a new one.
+fn stage_file(path: &Path) -> std::io::Result<(NamedTempFile, PathBuf)> {
+    const MAX_LINKS: usize = 40;
+    let mut path = path.to_path_buf();
+    let mut links = 0;
+    while let Ok(target) = std::fs::read_link(&path) {
+        links += 1;
+        if links > MAX_LINKS {
+            return Err(io::Error::other("too many levels of symbolic links"));
+        }
+        path.pop();
+        path.push(target);
+    }
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    NamedTempFile::new_in(parent)
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let file = builder.tempfile_in(parent)?;
+    #[cfg(unix)]
+    if let Ok(existing) = std::fs::metadata(&path) {
+        file.as_file().set_permissions(existing.permissions())?;
+    }
+    Ok((file, path))
 }
 
 fn persist_file(file: NamedTempFile, path: &Path) -> std::io::Result<File> {
@@ -253,7 +276,7 @@ impl VideoSource {
         py.detach(|| {
             if matches!(source.as_ref(), VideoData::File { .. }) {
                 // The destination may be the file backing this video.
-                let mut file = stage_file(&path)?;
+                let (mut file, path) = stage_file(&path)?;
                 source.write_chunks(&progress, |chunk| file.write_all(chunk).map_err(PyErr::from))?;
                 persist_file(file, &path)?;
             } else {

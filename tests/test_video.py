@@ -123,6 +123,23 @@ def test_decode_video_uses_wide_rgb_for_high_depth_hevc(tmp_path: Path, depth: i
     assert frame.tobytes() == decoded.tobytes()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX permissions and symlinks")
+def test_write_keeps_links_and_permissions(tmp_path: Path) -> None:
+    plain, target, link = (tmp_path / name for name in ("plain", "target.mp4", "link.mp4"))
+    plain.touch()
+    frames = [Image.new("RGB", (64, 64))]
+    link.symlink_to(target.name)
+    video = Video.write(frames, link, codec="hevc")
+    assert link.is_symlink()
+    assert target.stat().st_mode == plain.stat().st_mode
+    target.chmod(0o640)
+    Video.write(frames, link, codec="hevc")
+    video.write(link)
+    assert link.is_symlink()
+    assert target.stat().st_mode & 0o777 == 0o640
+    assert target.read_bytes() == bytes(video)
+
+
 def test_video_iterator_is_lazy_and_keeps_yielded_frames(tmp_path: Path) -> None:
     path = tmp_path / "lazy.mp4"
     decoder = Video.iter_frames(path)
