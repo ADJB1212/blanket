@@ -104,6 +104,15 @@ def test_from_pillow_palette_without_pixel_copy(monkeypatch):
     assert result.convert("RGB").tobytes() == source.convert("RGB").tobytes()
 
 
+@pytest.mark.parametrize("copy", [False, True])
+def test_from_pillow_ignores_palette_of_direct_color_images(copy):
+    source = PillowImage.new("RGB", (2, 1), "red")
+    source.palette = PillowImage.new("P", (1, 1)).palette
+    result = Image.from_pillow(source, copy=copy)
+    assert result.mode == "RGB" and result.palette is None
+    assert result.tobytes() == source.tobytes()
+
+
 def test_from_pillow_current_frame():
     stream = image_buffer(PillowImage.new("RGB", (4, 2), "red"), "TIFF", save_all=True, append_images=[PillowImage.new("RGB", (3, 5), "blue")])
     with PillowImage.open(stream) as source:

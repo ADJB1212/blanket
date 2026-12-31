@@ -5166,7 +5166,7 @@ def from_pillow(image: object, *, copy: bool = False) -> Image:
             result = MappedImage(BufferMap(view, image.mode, image.size, image.width * pixel_bytes, 1, depth))
     if result is None:
         result = frombytes(image.mode, image.size, image.tobytes())
-    if image.palette is not None:
+    if image.palette is not None and image.mode in ("P", "PA"):
         palette_mode, palette_data = image.palette.getdata()
         if result.readonly:
             from .ImagePalette import ImagePalette
