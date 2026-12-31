@@ -1571,8 +1571,9 @@ fn ops_warp(
                 let cy = (q[5] - q[3] - q[7] + q[1]) / (w * h);
                 for y in top.max(0)..bottom.min(i64::from(size.1)) {
                     for x in left.max(0)..right.min(i64::from(size.0)) {
-                        let u = (x - left) as f64 + 0.5;
-                        let v = (y - top) as f64 + 0.5;
+                        // Pillow starts the mapping at the clipped box.
+                        let u = (x - left.max(0)) as f64 + 0.5;
+                        let v = (y - top.max(0)) as f64 + 0.5;
                         let (sx, sy) = if perspective {
                             let divisor = affine_coordinate(q[6], q[7], 1.0, u, v);
                             (affine_coordinate(q[0], q[1], q[2], u, v) / divisor, affine_coordinate(q[3], q[4], q[5], u, v) / divisor)
