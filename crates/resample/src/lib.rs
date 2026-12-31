@@ -575,6 +575,10 @@ fn resize(
     if b[2] > f64::from(image.width()) || b[3] > f64::from(image.height()) {
         return Err(PyValueError::new_err("box can't exceed original image size"));
     }
+    // Only reductions reject an empty box in Pillow, and an empty image never reduces.
+    if method != 0 && reducing_gap.is_some() && image.width() != 0 && image.height() != 0 && (b[2] == b[0] || b[3] == b[1]) {
+        return Err(PyValueError::new_err("box can't be empty"));
+    }
     if method != 0
         && image.bit_depth() == 8
         && !matches!(image.pixel_mode(), PixelMode::La | PixelMode::Rgba)
