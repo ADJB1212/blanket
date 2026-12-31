@@ -275,6 +275,25 @@ def test_sequence_control_types(options: dict) -> None:
     assert_raises((TypeError, ValueError), lambda: Image.new("RGB", (1, 1)).save(BytesIO(), "PNG", save_all=True, **options))
 
 
+def test_new_nested_exif_directories_are_saved() -> None:
+    image = Image.new("L", (1, 1))
+    exif = image.getexif()
+    exif.get_ifd(34853)[1] = "N"
+    exif.get_ifd(40965)[1] = "R98"
+    saved = image.copy().getexif()
+    assert saved.get_ifd(34853) == {1: "N"}
+    assert saved.get_ifd(40965) == {1: "R98"}
+    del saved.get_ifd(34665)[40965]
+    reloaded = Image.Exif()
+    reloaded.load(saved.tobytes())
+    assert reloaded.get_ifd(34665) == {}
+    del exif.get_ifd(34853)[1]
+    saved = image.copy().getexif()
+    del saved[34665]
+    assert saved.get_ifd(40965) == {}
+    assert dict(saved) == {}
+
+
 def test_sequence_rejects_unsupported_mode() -> None:
     assert_raises(OSError, lambda: Image.new("HSV", (1, 1)).save(BytesIO(), "PNG", save_all=True), match="cannot write mode HSV")
     assert_raises(ValueError, lambda: Image.frombytes("L", (1, 1), b"\x01\0", bit_depth=16).save(BytesIO(), "GIF", save_all=True), match="high-bit-depth")

@@ -116,12 +116,18 @@ class Exif(MutableMapping[int, object]):
         self._data[tag] = value
         self._hidden.pop(tag, None)
         if tag in _POINTERS:
-            self._ifds.pop(tag, None)
+            self._drop_ifd(tag)
 
     def __delitem__(self, tag: int) -> None:
         """Delete a visible tag and its cached IFD."""
         del self._data[tag]
+        self._drop_ifd(tag)
+
+    def _drop_ifd(self, tag: int) -> None:
+        """Forget a cached IFD and any directory nested in it."""
         self._ifds.pop(tag, None)
+        if tag == IFD.Exif:
+            self._ifds.pop(IFD.Interop, None)
 
     def __iter__(self) -> Iterator[int]:
         """Iterate over visible top-level tag identifiers."""
@@ -313,7 +319,6 @@ class Exif(MutableMapping[int, object]):
         """
         for tag in (34665, 34853):
             if tag in self:
-                self.get_ifd(tag)
                 self._hidden[tag] = self._data.pop(tag)
 
     def tobytes(self, offset: int = 8) -> bytes:
@@ -362,6 +367,14 @@ class Exif(MutableMapping[int, object]):
             records = []
             previous_entries = self._entries.get(key, {})
             types = self._types.get(key, {})
+            if key == 0:
+                added = [tag for tag in (IFD.Exif, IFD.GPSInfo) if tag not in values and (self._ifds.get(tag) or (tag == IFD.Exif and self._ifds.get(IFD.Interop)))]
+            else:
+                # A pointer missing from a parsed EXIF IFD was deleted by the caller.
+                added = [IFD.Interop] if key == IFD.Exif and IFD.Interop not in values and IFD.Interop not in previous_entries and self._ifds.get(IFD.Interop) else []
+            directory = id(values)
+            if added:
+                values = {**values, **{int(tag): self._ifds.get(tag, {}) for tag in added}}
             previous_offset = self._offsets.get(key)
             unchanged = bool(self._raw) and previous_offset is not None and len(values) == len(previous_entries)
             if unchanged and previous_offset is not None:
@@ -384,7 +397,7 @@ class Exif(MutableMapping[int, object]):
                     previous = previous_entries.get(tag)
                     unchanged = previous is not None and (value is previous[1] or value == previous[1])
             if unchanged and previous_offset is not None:
-                active.remove(id(values))
+                active.remove(directory)
                 return previous_offset
             for tag, stored_value in sorted(values.items()):
                 value = stored_value
@@ -402,7 +415,7 @@ class Exif(MutableMapping[int, object]):
                 raw, count = _pack_value(value, kind, endian)
                 field = raw.ljust(4, b"\0") if len(raw) <= 4 else struct.pack(endian + "I", append(raw))
                 records.append(struct.pack(endian + "HHI", tag, kind, count) + field)
-            active.remove(id(values))
+            active.remove(directory)
             if len(records) > 65535:
                 raise ValueError("too many EXIF tags")
             raw = struct.pack(endian + "H", len(records)) + b"".join(records) + struct.pack(endian + "I", following)

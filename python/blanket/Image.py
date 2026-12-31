@@ -1897,7 +1897,7 @@ class Image:
         if key == "exif":
             raw = exif_source(self.info)
             if self._exif is not None and raw == self._exif_source:
-                if self._exif or self._exif._hidden or self._exif.thumbnail is not None:
+                if self._exif or self._exif._hidden or self._exif.thumbnail is not None or any(self._exif._ifds.values()):
                     return self._exif.tobytes()
                 return raw if isinstance(raw, _PngText) else b""
             return raw
