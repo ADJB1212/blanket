@@ -237,6 +237,14 @@ def test_h264_rejects_invalid_parameters() -> None:
         Video.encode([Image.new("L", (65, 64))], codec="h264")
 
 
+@pytest.mark.parametrize("matrix", [8, 14])
+def test_decode_rejects_unsupported_matrix_coefficients(tmp_path: Path, matrix: int) -> None:
+    path = tmp_path / "matrix.mp4"
+    path.write_bytes(edit_h264_entry(bytes(Video.encode([Image.new("RGB", (64, 64))], codec="h264")), matrix=matrix))
+    with pytest.raises(UnsupportedCodecError, match=f"matrix coefficients: {matrix}"):
+        Video.decode(path)
+
+
 def test_h264_rejects_malformed_mp4(tmp_path: Path) -> None:
     path = tmp_path / "bad.mp4"
     data = bytearray(bytes(Video.encode([Image.new("L", (64, 64))], codec="h264")))

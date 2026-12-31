@@ -161,7 +161,7 @@ unsafe fn convert_aom_image(img: &ffi::aom_image_t, container_color: Option<Colo
         bit_depth,
         chroma,
         full_range,
-        matrix: ColorMatrix::from_cicp(mc, width, height),
+        matrix: ColorMatrix::from_cicp(mc, width, height)?,
         planes: [y_plane, u_plane, v_plane],
     })
 }

@@ -181,7 +181,7 @@ impl Decoder {
             bit_depth: 8,
             chroma: ChromaFormat::Yuv420,
             full_range: color.is_some_and(|info| info.full_range),
-            matrix: ColorMatrix::from_cicp(matrix, width, height),
+            matrix: ColorMatrix::from_cicp(matrix, width, height)?,
             planes: slices,
         })
         .map(Some)

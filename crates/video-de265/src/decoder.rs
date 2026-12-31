@@ -240,7 +240,7 @@ unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_i
         bit_depth,
         chroma,
         full_range,
-        matrix: ColorMatrix::from_cicp(mc, width, height),
+        matrix: ColorMatrix::from_cicp(mc, width, height)?,
         planes: [y_plane, u_plane, v_plane],
     })
 }

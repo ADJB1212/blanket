@@ -31,18 +31,23 @@ pub enum ColorMatrix {
 
 impl ColorMatrix {
     /// Resolve an ISO/IEC 23091-2 (CICP) matrix coefficient code.
-    #[must_use]
-    pub fn from_cicp(code: i32, width: u32, height: u32) -> Self {
-        match code {
+    ///
+    /// Unspecified and reserved codes select a matrix from the frame size.
+    /// Known codes without an implementation return an error.
+    pub fn from_cicp(code: i32, width: u32, height: u32) -> PyResult<Self> {
+        Ok(match code {
             0 => Self::Identity,
             1 => Self::Bt709,
             4 => Self::Fcc,
             5 | 6 => Self::Bt601,
             7 => Self::Smpte240,
             9 | 10 => Self::Bt2020,
+            8 | 11..=17 => {
+                return Err(CodecErrorKind::Unsupported.into_pyerr(format!("unsupported video matrix coefficients: {code}"), Some("MP4"), "decode"));
+            }
             _ if width >= 1280 || height >= 720 => Self::Bt709,
             _ => Self::Bt601,
-        }
+        })
     }
 
     const fn luma_weights(self) -> (f64, f64) {
