@@ -189,6 +189,10 @@ unsafe fn convert_de265_image(guard: &PictureGuard<'_>, img: *const ffi::de265_i
         ffi::de265_chroma_444 => ChromaFormat::Yuv444,
         _ => return Err(CodecErrorKind::Unsupported.into_pyerr("unsupported HEVC chroma format".to_owned(), Some("MP4"), "decode")),
     };
+    // SAFETY: `img` is live and chroma channel indices are valid when chroma is present.
+    if chroma != ChromaFormat::Mono && unsafe { ffi::de265_get_bits_per_pixel(img, 1) != bpp || ffi::de265_get_bits_per_pixel(img, 2) != bpp } {
+        return Err(CodecErrorKind::Unsupported.into_pyerr("unsupported HEVC chroma bit depth".to_owned(), Some("MP4"), "decode"));
+    }
     let mut y_stride: c_int = 0;
     let mut u_stride: c_int = 0;
     let mut v_stride: c_int = 0;

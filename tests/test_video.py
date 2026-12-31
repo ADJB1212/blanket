@@ -5,6 +5,8 @@ import json
 import shutil
 import subprocess
 import sys
+import zlib
+from base64 import b85decode
 from fractions import Fraction
 from io import BytesIO
 from random import Random
@@ -137,6 +139,15 @@ def test_decode_rejects_invalid_video(tmp_path: Path) -> None:
         next(Video.iter_frames(path))
     path.write_bytes(b"not a video")
     with pytest.raises(UnidentifiedImageError):
+        Video.decode(path)
+
+
+def test_decode_rejects_mixed_hevc_sample_depths(tmp_path: Path) -> None:
+    # A 64x64 gray stream whose SPS declares 8-bit luma and 10-bit chroma.
+    encoded = "c-muNV30{GsVvAW&d+6FU}6B#Kx~v-U}DI?z`&TBl32n30X9I)rNOwKBjIO#kWvDW$HT;UK`^|<utnhS`3)dh2F3>}``bhgJU0fK^*uK~zYHjvlUtUN!hj0ofS8$qkpYAdfDug<8sC8dFJJ<q=8~esY#=+PBpYleI~LQJF?14RuLF$1B%hm-nFwSk<fdTvSLhKiTQ?&mrwArdmYI@@tS}77&-X~oOUX$EsbM^oo0*peWQdgIf(=D>f=UWRP9~)&H4Vv$Jf%fB3J^A9S8+*F4v>AXxTH7*NzJ*8vSdRX-UNBbfx!bvd*D=o4kZ5n2a**)Q=J(ZL1|zD#NQtn{`~#%gMq=Hc>&NA2?s_V#{d683YbAEm_bNx>I}|>KuK*UMn*K51qzL<sZ(cp8tvR6AYiJ{01^Ze{49%r>e*cw4;F1v0tLQAaY;!rl3SUfv_>*eoDmVdj7Vz0`2T;fyG4MZQ;a4j0~AX}6N8zd0F<jj@;ykL4~PYzG|;@{d?dX(0Au-TcK"
+    path = tmp_path / "mixed.mp4"
+    path.write_bytes(zlib.decompress(b85decode(encoded)))
+    with pytest.raises(UnsupportedCodecError, match="chroma bit depth"):
         Video.decode(path)
 
 
