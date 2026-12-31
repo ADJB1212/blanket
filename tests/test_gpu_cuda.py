@@ -222,6 +222,15 @@ def test_dlpack_copy_and_export_lifetime(cuda):
     assert torch.all(copied.to_torch() == 0)
 
 
+@pytest.mark.parametrize("copy", [False, True])
+def test_dlpack_resolves_negative_views(cuda, copy):
+    import torch
+
+    negative = torch._neg_view(torch.arange(3 * 4 * 3, dtype=torch.float32, device="cuda").reshape(3, 4, 3))
+    image = ImageGpu.from_torch(negative, layout="HWC", mode="RGB;F", copy=copy)
+    assert image.to_image().tobytes() == negative.cpu().contiguous().numpy().tobytes()
+
+
 def test_explicit_device_and_cross_device_rejection(cuda):
     source = ImageGpu.from_image(Image.new("RGB", (3, 2), (1, 2, 3)), device=0)
     assert source.device == "cuda:0"

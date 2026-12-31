@@ -387,7 +387,8 @@ def from_torch(tensor: Tensor, *, copy: bool = False) -> CudaImage:
     require(device)
     cp = cupy()
     with cp.cuda.Device(device):
-        array = cp.from_dlpack(tensor)
+        # DLPack cannot carry PyTorch's lazy negative bit.
+        array = cp.from_dlpack(tensor.resolve_neg())
         if copy:
             array = array.copy()
         return CudaImage(array, owners=(tensor,))
