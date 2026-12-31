@@ -69,6 +69,15 @@ def test_proof_transform_matches_pillow(intent: int) -> None:
     assert actual.tobytes() == expected.tobytes()
 
 
+def test_transform_drops_the_source_color_key() -> None:
+    image = Image.new("RGB", (1, 1), (10, 20, 30))
+    image.info.update(transparency=(10, 20, 30), label="kept")
+    result = ImageCms.profileToProfile(image, ImageCms.createProfile("Display P3"), ImageCms.createProfile("sRGB"))
+    assert result is not None
+    assert result.info["label"] == "kept"
+    assert "transparency" not in result.info
+
+
 def test_in_place_and_embedded_output_profile() -> None:
     source, output = ImageCms.createProfile("Display P3"), ImageCms.createProfile("sRGB")
     image = Image.new("RGBA", (3, 1))

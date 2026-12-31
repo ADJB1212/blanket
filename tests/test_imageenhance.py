@@ -196,6 +196,15 @@ def test_auto_smooths_noise_without_softening_edges():
         assert max(field[2::4]) - min(field[2::4]) <= 8 and max(field[1::4]) - min(field[1::4]) <= 8
 
 
+@pytest.mark.parametrize("name", ["Color", "Contrast", "Brightness"])
+def test_adjusted_pixels_drop_the_color_key(name):
+    image = Image.new("RGB", (2, 1), (10, 20, 30))
+    image.info.update(transparency=(10, 20, 30), label="kept")
+    enhancer = getattr(ImageEnhance, name)(image)
+    assert enhancer.enhance(0.5).info == {"label": "kept"}
+    assert enhancer.enhance(1).info == image.info
+
+
 def test_auto_vibrance_strength_and_metadata():
     raw = bytes((20, 10, 0, 128, 128, 128, 185, 175, 165))
     image = Image.frombytes("RGB", (3, 1), raw)

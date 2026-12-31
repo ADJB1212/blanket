@@ -109,6 +109,9 @@ class _Enhance:
             result.info.update(self.image._metadata_info())
         else:
             result._info = self.image._metadata_info()
+        if factor != 1 and "transparency" not in self.degenerate.info:
+            # The color key no longer matches the adjusted pixels.
+            result.info.pop("transparency", None)
         return result
 
 
@@ -137,6 +140,7 @@ class Color(_Enhance):
         self.degenerate = image if image.mode == "L" else self._make_degenerate(enhance_color)
         if self.degenerate is not image:
             self.degenerate.info.update(image.info)
+            self.degenerate.info.pop("transparency", None)
 
 
 class Contrast(_Enhance):

@@ -608,6 +608,7 @@ class ImageCmsTransform:
             result._native = native
         else:
             result.info.update(image._metadata_info())
+            result.info.pop("transparency", None)
         result.info["icc_profile"] = self.output_profile.tobytes()
         return result
 
