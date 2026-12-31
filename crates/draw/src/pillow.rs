@@ -253,7 +253,14 @@ pub(crate) fn draw_curve(
     if a > 1_000_000 || b > 1_000_000 {
         return Err(PyValueError::new_err("ellipse bounds are too large"));
     }
-    if bounds.2 < 0 || bounds.3 < 0 || bounds.0 >= i64::from(image.width()) || bounds.1 >= i64::from(image.height()) {
+    // The center join of a pie outline can extend past the ellipse.
+    let pie_width = width.min(1_000_000);
+    let reach = if !filled && style == "pie" { pie_width } else { 0 };
+    if bounds.2.saturating_add(reach) < 0
+        || bounds.3.saturating_add(reach) < 0
+        || bounds.0.saturating_sub(reach) >= i64::from(image.width())
+        || bounds.1.saturating_sub(reach) >= i64::from(image.height())
+    {
         return Ok(());
     }
     let (a, b) = (a as i64, b as i64);
@@ -276,13 +283,13 @@ pub(crate) fn draw_curve(
             render(image, bounds, a + b + 1, &chord, &ink, blend)?;
         } else if !filled && style == "pie" {
             for (x, y) in [(xl, yl), (xr, yr)] {
-                let c = width as f64 * x.hypot(y);
+                let c = pie_width as f64 * x.hypot(y);
                 let side = Clip::Plane(-y, x, c).and(Clip::Plane(y, -x, c)).and(Clip::Plane(x, y, 0.0));
                 render(image, bounds, a + b + 1, &side, &ink, blend)?;
             }
-            let x = ((bounds.0 + bounds.2 - width) as f64 / 2.0).round() as i64;
-            let y = ((bounds.1 + bounds.3 - width) as f64 / 2.0).round() as i64;
-            ellipse(image, (x, y, x + width - 1, y + width - 1), 0, &ink, blend)?;
+            let x = ((bounds.0 + bounds.2 - pie_width) as f64 / 2.0).round() as i64;
+            let y = ((bounds.1 + bounds.3 - pie_width) as f64 / 2.0).round() as i64;
+            ellipse(image, (x, y, x + pie_width - 1, y + pie_width - 1), 0, &ink, blend)?;
         }
         render(image, bounds, if filled { a + b + 1 } else { width }, &clip, &ink, blend)
     })

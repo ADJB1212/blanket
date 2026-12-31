@@ -268,6 +268,15 @@ def test_pieslice(bbox: Coords, start: float, end: float) -> None:
     assert_draw_reference(PILLOW_IMAGE_PREFIX + "imagedraw_pieslice.png", "pieslice", bbox, start, end, fill="white", outline="blue", epsilon=1)
 
 
+@pytest.mark.parametrize("box", [(22, 20, 27, 24), (3, 30, 6, 32), (-9, 5, -2, 12)])
+def test_pieslice_outline_wider_than_the_ellipse(box: Coords) -> None:
+    actual, expected = Image.new("L", (40, 30)), PILImage.new("L", (40, 30))
+    ImageDraw.Draw(actual).pieslice(box, 88, 283, outline=1, width=15)
+    PILDraw.Draw(expected).pieslice(box, 88, 283, outline=1, width=15)
+    assert any(expected.tobytes())
+    assert actual.tobytes() == expected.tobytes()
+
+
 def test_pieslice_no_spikes() -> None:
     im = Image.new("RGB", (161, 161), "white")
     draw = ImageDraw.Draw(im)
