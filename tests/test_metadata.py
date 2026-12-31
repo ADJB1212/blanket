@@ -33,6 +33,13 @@ def test_getexif_reads_split_xmp_orientation():
     assert ImageOps.exif_transpose(image).size == (1, 2)
 
 
+def test_tiff_save_bounds_exif_with_shared_nested_ifds() -> None:
+    levels = [struct.pack("<H", 3) + struct.pack("<HHII", 34665, 4, 1, 8 + (level + 1) * 42) * 3 + bytes(4) for level in range(12)]
+    exif = b"Exif\0\0II*\0\x08\0\0\0" + b"".join(levels) + bytes(6)
+    with pytest.raises(OSError, match="shared values"):
+        Image.new("L", (1, 1)).save(BytesIO(), "TIFF", exif=exif)
+
+
 @pytest.mark.parametrize("tag", [700, 34675])
 @pytest.mark.parametrize("lazy", [False, True])
 def test_tiff_ignores_profiles_with_non_byte_samples(tag: int, lazy: bool) -> None:

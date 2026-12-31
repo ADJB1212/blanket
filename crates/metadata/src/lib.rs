@@ -515,13 +515,20 @@ fn swap_tiff_bytes<const N: usize>(data: &mut [u8]) {
     }
 }
 
-fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, layout: TiffLayout, depth: usize) -> PyResult<(Vec<TiffRecord>, usize)> {
+/// Copy an IFD tree, failing once `output` passes `limit` bytes.
+/// Entries may share values and nested IFDs, so the copy can outgrow its source exponentially.
+fn copy_ifd(
+    source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, layout: TiffLayout, depth: usize, limit: usize,
+) -> PyResult<(Vec<TiffRecord>, usize)> {
     if depth > 16 {
         return Err(codec_error("EXIF IFD nesting exceeds 16"));
     }
     let (entries, next) = source.entries(offset)?;
     let mut result = Vec::with_capacity(entries.len());
     for &(tag, kind, count, pos) in &entries {
+        if output.len() > limit {
+            return Err(codec_error("EXIF data repeats too many shared values"));
+        }
         if depth == 0
             && matches!(tag, 256..=266 | 273 | 277..=279 | 284 | 317 | 320 | 322..=325 | 338 | 339 | 347 | 512..=521 | 529..=532 | 700 | 34675)
         {
@@ -539,7 +546,7 @@ fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, layout: Tiff
         let end = start.checked_add(length).ok_or_else(|| codec_error("EXIF offset overflow"))?;
         let raw = source.data.get(start..end).ok_or_else(|| codec_error("truncated EXIF value"))?;
         if matches!(tag, 34665 | 34853 | 40965) && count == 1 {
-            let (nested, following) = copy_ifd(source, source.offset(pos)?, output, layout, depth + 1)?;
+            let (nested, following) = copy_ifd(source, source.offset(pos)?, output, layout, depth + 1, limit)?;
             let pointer = write_ifd(output, nested, following, layout)?;
             result.push(layout.pointer(tag, pointer));
             continue;
@@ -573,7 +580,7 @@ fn copy_ifd(source: &Tiff<'_>, offset: usize, output: &mut Vec<u8>, layout: Tiff
         result.push(layout.record(tag, kind, count, &field[..layout.offset_size()]));
     }
     let following = if next != 0 {
-        let (entries, following) = copy_ifd(source, next, output, layout, depth + 1)?;
+        let (entries, following) = copy_ifd(source, next, output, layout, depth + 1, limit)?;
         write_ifd(output, entries, following, layout)?
     } else {
         0
@@ -621,7 +628,9 @@ fn write_tiff(data: Cow<'_, [u8]>, exif: &[u8], xmp: &[u8], icc: &[u8]) -> PyRes
         if metadata.layout.big {
             return Err(codec_error("only classic TIFF EXIF payloads are supported"));
         }
-        copy_ifd(&metadata, metadata.root()?, &mut output, layout, 0)?
+        // BigTIFF records nearly double classic ones; the rest allows modest sharing and padding.
+        let limit = output.len().saturating_add(exif.len().saturating_mul(4)).saturating_add(64 << 10);
+        copy_ifd(&metadata, metadata.root()?, &mut output, layout, 0, limit)?
     };
     if following != 0 {
         entries.push(layout.pointer(330, following));
@@ -832,7 +841,7 @@ mod tests {
         let mut tiff = b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec();
         tiff[10..14].copy_from_slice(&8u32.to_le_bytes());
         let source = Tiff::new(&tiff).unwrap();
-        assert!(copy_ifd(&source, 8, &mut Vec::new(), source.layout, 0).is_err());
+        assert!(copy_ifd(&source, 8, &mut Vec::new(), source.layout, 0, usize::MAX).is_err());
         for length in 0..14 {
             assert!(write_tiff(Cow::Borrowed(&tiff[..length]), &[], &[], b"profile").is_err());
         }
