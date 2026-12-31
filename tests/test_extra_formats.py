@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import struct
-from base64 import b64decode
+import zlib
+from base64 import b64decode, b85decode
 from io import BytesIO
 from typing import TYPE_CHECKING
 
@@ -9,7 +10,7 @@ import pytest
 from helpers import assert_image_properties, assert_raises, image_buffer
 from PIL import Image as PillowImage
 
-from blanket import Image, UnidentifiedImageError
+from blanket import Image, ImageCms, UnidentifiedImageError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -47,6 +48,16 @@ def test_animated_jxl_opens_the_first_frame() -> None:
     data = b64decode("/wpBBAEIKC4JCAAqAAA4AEsYixWAXdZ/FClPTfwBCAAqBAA4AEsYixWAXdZ/jAFLTfwB")
     with Image.open(BytesIO(data)) as image:
         assert image.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
+
+
+def test_lossy_jxl_reports_the_decoded_color_profile() -> None:
+    # A 64x64 image encoded in XYB from a custom RGB profile, which libjxl decodes to linear sRGB.
+    encoded = "c-s5V<?q0CT_#|~fo+y|C7(E?=5x1ka|kmCvp;8N*PL*Y_q)?qzJ_;>lF8Ofn_g`bITBndXgW8LJ>uVK={K{dM*NG6%t#EsCi3*oc`okiDIZS+{Cayj^4sGUnclj&2iF__C}mrG@x}GWp@*1-S~?~y`p3_3V0Qqsas8Vu(n1W6p7qWaVt|2r6U3)@o@~63@bu6@1&@Y`7NL|$z9ARSC~&4%sJxiSv`WF;Vj{yw4%Ln?&s{gXICl1QA}3t)fphgoUPR7hX!yjdaUV$NJXe07+1X!Tr<dEzs{8nV{83YB%MJZsr!M}?%zy@XK|})^1A_^K|6nHjg})d7E-d|jXa2IS*Nh%_rf&SW>EkhN{U=k+`HD_F?Y;Nn$&$%_{<}(6ddIHXwPVMVM^R6sw3aT>nApLg>nnC(6I-)kcJiNFXL1;XJD3=DFl?RwK(*)Ww?hhw40;_sHpePH&N_CBfx*0f&4MDsc4rlb7GZ<yuTvNr4y9;$G5`R86|h?"
+    with Image.open(BytesIO(zlib.decompress(b85decode(encoded)))) as image:
+        source, target = ImageCms.ImageCmsProfile(BytesIO(image.info["icc_profile"])), ImageCms.createProfile("sRGB")
+        converted = ImageCms.profileToProfile(image, source, target)
+        assert converted is not None
+        assert converted.getpixel((9, 9)) == pytest.approx((231, 90, 71), abs=3)
 
 
 def test_lossy_webp() -> None:

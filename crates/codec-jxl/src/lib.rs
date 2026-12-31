@@ -420,14 +420,15 @@ pub fn read_metadata(data: &[u8]) -> PyResult<Vec<(String, Vec<u8>)>> {
                 match status {
                     JxlDecoderStatus::ColorEncoding => {
                         let mut size = 0;
-                        check(JxlDecoderGetICCProfileSize(dec, JxlColorProfileTarget::Original, &raw mut size))?;
+                        // XYB images may decode to a color space other than the original.
+                        check(JxlDecoderGetICCProfileSize(dec, JxlColorProfileTarget::Data, &raw mut size))?;
                         if size > LIMIT {
                             return Err(codec_error("JPEG XL ICC profile exceeds 16 MiB"));
                         }
                         let mut profile = Vec::with_capacity(size);
                         check(JxlDecoderGetColorAsICCProfile(
                             dec,
-                            JxlColorProfileTarget::Original,
+                            JxlColorProfileTarget::Data,
                             profile.spare_capacity_mut().as_mut_ptr().cast(),
                             size,
                         ))?;
