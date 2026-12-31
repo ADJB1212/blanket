@@ -228,6 +228,9 @@ Pixel partitions, compression candidates, and batch inputs run serially,
 regardless of `max_workers`. `image.effect_spread()`, `ImagePalette.random()`,
 and built-in batch augmentations use repeatable default seeds.
 
+Outside deterministic mode, CPU operations split work across threads once a
+buffer reaches 256 KiB. Tune this with `config.set_min_parallel_bytes()`.
+
 Serial execution can be slower. Compare results on the same build, platform,
 codecs, inputs, and options. GPU work, internal codec scheduling without
 thread controls, and user-defined randomness are outside this setting.

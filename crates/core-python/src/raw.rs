@@ -302,7 +302,7 @@ impl<'a> Rows<'a> {
             return;
         }
         let minimum =
-            if matches!(self.operation, RowOperation::Extended { .. }) { blanket_kernels::parallel::MIN_PARALLEL_BYTES } else { 4 * 1024 * 1024 };
+            if matches!(self.operation, RowOperation::Extended { .. }) { blanket_kernels::parallel::min_parallel_bytes() } else { 4 * 1024 * 1024 };
         blanket_kernels::parallel::chunks_mut_above(output, self.output_stride.saturating_mul(32), minimum, |band, rows| {
             for (i, target) in rows.chunks_exact_mut(self.output_stride).enumerate() {
                 let source = self.source_row(data, band * 32 + i);

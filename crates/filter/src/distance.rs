@@ -1,5 +1,5 @@
 use blanket_core::buffers::{buffer, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -59,7 +59,7 @@ fn filter_distance_field(py: Python<'_>, image: &Image, threshold: f64, max_dist
             }
             Ok::<_, PyErr>(())
         };
-        if should_parallel(rows.len(), chunk, MIN_PARALLEL_BYTES / 4) {
+        if should_parallel(rows.len(), chunk, min_parallel_bytes() / 4) {
             rows.par_chunks_mut(chunk).enumerate().try_for_each(process)?;
         } else {
             process((0, rows))?;

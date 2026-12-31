@@ -22,6 +22,7 @@ __all__ = [
     "get_frame_cache_size",
     "get_lazy_loading",
     "get_load_truncated_images",
+    "get_min_parallel_bytes",
     "is_deterministic",
     "reset",
     "set_decode_profile",
@@ -31,6 +32,7 @@ __all__ = [
     "set_max_decoded_bytes",
     "set_max_gpu_pixels",
     "set_max_image_pixels",
+    "set_min_parallel_bytes",
 ]
 
 _DEFAULT_IMAGE_PIXELS = _blanket._max_image_pixels()
@@ -38,6 +40,7 @@ _DEFAULT_WARNING = Image.MAX_IMAGE_PIXELS
 _DEFAULT_GPU_PIXELS = _blanket._max_gpu_pixels()
 _DEFAULT_BYTES = Video.MAX_DECODED_BYTES
 _DEFAULT_DETERMINISM = _blanket._deterministic_seed() is not None
+_DEFAULT_MIN_PARALLEL_BYTES = _blanket._min_parallel_bytes()
 _DEFAULT_PROFILE = "permissive"
 _DEFAULT_LAZY_LOADING = False
 _DEFAULT_FRAME_CACHE_SIZE = 1
@@ -248,6 +251,40 @@ def is_deterministic() -> bool:
     return _blanket._deterministic_seed() is not None
 
 
+def set_min_parallel_bytes(value: int | str) -> None:
+    """
+    Set the work size below which CPU operations run on one thread.
+
+    Operations compare their buffer size against this threshold before
+    splitting pixels across worker threads. Some scale it by their per-item
+    cost or apply their own larger cutoffs. Determinism still forces serial
+    execution. The default is 256 KiB.
+
+    Args:
+        value: Byte count from 1 through `sys.maxsize`. Whole-number strings
+            accept the same units as `set_max_decoded_bytes()`.
+
+    Raises:
+        TypeError: The value is a boolean or is neither an integer nor a string.
+        ValueError: The count is out of range or the string is invalid.
+
+    Examples:
+        ```python
+        from blanket import config
+
+        config.set_min_parallel_bytes("1MiB")
+        assert config.get_min_parallel_bytes() == 1024**2
+        ```
+
+    """
+    _blanket._set_min_parallel_bytes(_limit(value, sys.maxsize, byte_units=True))
+
+
+def get_min_parallel_bytes() -> int:
+    """Read the CPU parallelism threshold in bytes (initially 256 KiB)."""
+    return _blanket._min_parallel_bytes()
+
+
 def _limit(value: int | str, maximum: int, *, byte_units: bool = False) -> int:
     if isinstance(value, str):
         match = re.fullmatch(r"([0-9]+)\s*([A-Z]*)", value.strip().upper())
@@ -349,7 +386,8 @@ def reset() -> None:
     Restore all process-wide configuration settings to their import-time values.
 
     This restores the decode profile, lazy loading, frame cache size, truncated
-    JPEG policy, CPU determinism, pixel warning threshold, and resource limits.
+    JPEG policy, CPU determinism and parallelism threshold, pixel warning
+    threshold, and resource limits.
     Use `set_decode_profile("permissive")` to change only the profile.
 
     Examples:
@@ -367,6 +405,7 @@ def reset() -> None:
     set_frame_cache_size(_DEFAULT_FRAME_CACHE_SIZE)
     set_load_truncated_images(_DEFAULT_LOAD_TRUNCATED_IMAGES)
     _blanket._set_deterministic(_DEFAULT_DETERMINISM)
+    _blanket._set_min_parallel_bytes(_DEFAULT_MIN_PARALLEL_BYTES)
     _blanket._set_max_image_pixels(_DEFAULT_IMAGE_PIXELS)
     Image.MAX_IMAGE_PIXELS = _DEFAULT_WARNING
     _blanket._set_max_gpu_pixels(_DEFAULT_GPU_PIXELS)

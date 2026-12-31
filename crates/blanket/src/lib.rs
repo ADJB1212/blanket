@@ -35,6 +35,16 @@ fn _set_deterministic(enabled: bool) {
 }
 
 #[pyfunction]
+fn _min_parallel_bytes() -> usize {
+    blanket_core::parallel::min_parallel_bytes()
+}
+
+#[pyfunction]
+fn _set_min_parallel_bytes(bytes: usize) {
+    blanket_core::parallel::set_min_parallel_bytes(bytes);
+}
+
+#[pyfunction]
 fn _max_image_pixels() -> usize {
     blanket_codec_common::max_image_pixels()
 }
@@ -63,6 +73,8 @@ fn _blanket(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("UnidentifiedImageError", module.py().get_type::<UnidentifiedImageError>())?;
     module.add_class::<Image>()?;
     module.add_function(wrap_pyfunction!(_set_deterministic, module)?)?;
+    module.add_function(wrap_pyfunction!(_min_parallel_bytes, module)?)?;
+    module.add_function(wrap_pyfunction!(_set_min_parallel_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(_max_image_pixels, module)?)?;
     module.add_function(wrap_pyfunction!(_set_max_image_pixels, module)?)?;
     module.add_function(wrap_pyfunction!(_max_gpu_pixels, module)?)?;

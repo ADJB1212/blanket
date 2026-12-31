@@ -371,7 +371,7 @@ pub fn chops_binary(py: Python<'_>, first: &Image, second: &Image, operation: &s
     let threshold = match operation {
         Operation::AddModulo | Operation::SubtractModulo | Operation::Lighter | Operation::Darker | Operation::Difference => 16 * 1024 * 1024,
         Operation::Add | Operation::Subtract if scale == 1.0 && offset == 0 => 16 * 1024 * 1024,
-        _ => blanket_core::parallel::MIN_PARALLEL_BYTES,
+        _ => blanket_core::parallel::min_parallel_bytes(),
     };
     py.detach(|| {
         let output = &mut pixels.spare_capacity_mut()[..length];

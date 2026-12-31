@@ -3,7 +3,7 @@
 use std::simd::ToBytes;
 
 use blanket_core::buffers::{buffer, copy_rows, output, reserved_buffer};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut, deterministic_seed, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut, deterministic_seed, min_parallel_bytes, should_parallel};
 use blanket_core::raster::{Image, PixelMode, alloc_pixels};
 use blanket_histogram::validate_mask;
 pub use blanket_histogram::{ops_histogram, wide_histogram};
@@ -400,7 +400,7 @@ fn write_xbm_rows(pixels: &[u8], width: usize, blocks: &mut [[u8; 5]]) {
     };
     let row_bytes = width.div_ceil(8);
     let rows_per_chunk = (CHUNK_PIXELS / row_bytes).max(1);
-    blanket_core::parallel::chunks_mut_above(blocks, rows_per_chunk * row_bytes, MIN_PARALLEL_BYTES, |chunk, rows| {
+    blanket_core::parallel::chunks_mut_above(blocks, rows_per_chunk * row_bytes, min_parallel_bytes(), |chunk, rows| {
         let mut packed = [0; 256];
         for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let start = (chunk * rows_per_chunk + i) * width;
@@ -605,7 +605,7 @@ fn luminance_histogram(source: &[u8], mask: Option<&[u8]>) -> Vec<u64> {
         }
         bins
     };
-    let bins = if should_parallel(source.len(), CHUNK_PIXELS * 3, MIN_PARALLEL_BYTES) {
+    let bins = if should_parallel(source.len(), CHUNK_PIXELS * 3, min_parallel_bytes()) {
         source.par_chunks(CHUNK_PIXELS * 3).enumerate().map(|(i, source)| count(i * CHUNK_PIXELS, source)).reduce(
             || [0; 256],
             |mut total, bins| {

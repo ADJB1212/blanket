@@ -27,7 +27,7 @@ fn cell_count(columns: usize, rows: usize, panels: usize) -> PyResult<usize> {
 }
 
 fn accumulate(cells: usize, count: usize, alignment: usize, fill: impl Fn(std::ops::Range<usize>, &mut [u64]) + Sync) -> Vec<u64> {
-    use blanket_core::parallel::{MIN_PARALLEL_BYTES, should_parallel};
+    use blanket_core::parallel::{min_parallel_bytes, should_parallel};
 
     // Limit extra histograms to 8 MiB and amortize merging them over enough pixels.
     let minimum = cells.max(64 * 1024);
@@ -38,7 +38,7 @@ fn accumulate(cells: usize, count: usize, alignment: usize, fill: impl Fn(std::o
         fill(range, &mut output);
         output
     };
-    if !should_parallel(count, chunk, MIN_PARALLEL_BYTES) {
+    if !should_parallel(count, chunk, min_parallel_bytes()) {
         return run(0..count);
     }
     (0..count)

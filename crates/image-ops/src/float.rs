@@ -94,10 +94,10 @@ pub fn convert(image: &Image, mode: PixelMode, depth: Option<u8>) -> PyResult<Im
         let pixels = if source_channels == channels {
             source.to_vec()
         } else {
-            use blanket_kernels::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+            use blanket_kernels::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
             let mut pixels = blanket_core::buffers::reserved_buffer(image.size(), channels * 4)?;
             let len = source.len() / source_channels * channels;
-            chunks_mut_above(&mut pixels.spare_capacity_mut()[..len], CHUNK_PIXELS * channels * 4, MIN_PARALLEL_BYTES, |chunk, dst| {
+            chunks_mut_above(&mut pixels.spare_capacity_mut()[..len], CHUNK_PIXELS * channels * 4, min_parallel_bytes(), |chunk, dst| {
                 let source = &source[chunk * CHUNK_PIXELS * source_channels * 4..];
                 if channels == 4 {
                     for (src, dst) in source.as_chunks::<12>().0.iter().zip(dst.as_chunks_mut::<16>().0) {

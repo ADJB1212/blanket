@@ -47,11 +47,11 @@ fn combine<const N: usize>(mut left: [u64; N], right: [u64; N]) -> [u64; N] {
 }
 
 fn color_counts<const C: usize>(pixels: &[u8]) -> [u64; 64] {
-    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
     use rayon::prelude::*;
 
     let chunk = CHUNK_PIXELS * C;
-    if should_parallel(pixels.len(), chunk, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), chunk, min_parallel_bytes()) {
         return pixels.par_chunks(chunk).map(color_block::<C>).reduce(|| [0; 64], combine);
     }
     color_block::<C>(pixels)
@@ -68,11 +68,11 @@ fn color_block<const C: usize>(pixels: &[u8]) -> [u64; 64] {
 }
 
 fn texture_counts(pixels: &[u8], width: usize, height: usize) -> [u64; 256] {
-    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
     use rayon::prelude::*;
 
     let rows = CHUNK_PIXELS.div_ceil(width);
-    if should_parallel(pixels.len(), rows * width, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), rows * width, min_parallel_bytes()) {
         return (1..height - 1)
             .into_par_iter()
             .step_by(rows)

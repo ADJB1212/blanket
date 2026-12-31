@@ -4,7 +4,7 @@ use std::simd::Simd;
 use std::simd::num::SimdFloat;
 
 use blanket_core::buffers::reserved;
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel, with_rayon_worker_limit};
+use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel, with_rayon_worker_limit};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -162,7 +162,7 @@ fn image_error(py: Python<'_>, reference: &Image, distorted: &Image, algorithm: 
                     }
                     Ok::<_, PyErr>(())
                 };
-                if should_parallel(map.len(), CHUNK_BYTES, MIN_PARALLEL_BYTES) {
+                if should_parallel(map.len(), CHUNK_BYTES, min_parallel_bytes()) {
                     map.par_chunks_mut(CHUNK_BYTES).enumerate().try_for_each(write)?;
                 } else {
                     write((0, &mut map))?;
@@ -412,14 +412,14 @@ fn structural(mut a: [Vec<f64>; 3], mut b: [Vec<f64>; 3], mut width: usize, algo
             }
         };
         let bands = &mut scores[..=last_channel];
-        if bands.len() > 1 && should_parallel(a[0].len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<f64>()) {
+        if bands.len() > 1 && should_parallel(a[0].len(), CHUNK_PIXELS, min_parallel_bytes() / size_of::<f64>()) {
             bands.par_iter_mut().enumerate().for_each(update);
         } else {
             bands.iter_mut().enumerate().for_each(update);
         }
         if level + 1 < levels {
             let (left, right) = (&mut a[..=a_last], &mut b[..=b_last]);
-            if should_parallel(left[0].len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<f64>()) {
+            if should_parallel(left[0].len(), CHUNK_PIXELS, min_parallel_bytes() / size_of::<f64>()) {
                 left.par_iter_mut().chain(right).for_each(|plane| downsample(plane, width));
             } else {
                 for plane in left.iter_mut().chain(right) {

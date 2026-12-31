@@ -4,7 +4,7 @@ use std::simd::Select;
 use std::simd::cmp::SimdPartialEq;
 
 use blanket_core::buffers::{copy, output};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut, chunks_mut_above, min_parallel_bytes};
 use blanket_core::pixels::{Bytes, load};
 use blanket_core::raster::alloc_pixels;
 use blanket_core::{Image, PixelMode};
@@ -157,7 +157,7 @@ fn ops_extract_lsb<'py>(py: Python<'py>, image: &Image, channel: usize, length: 
         py.detach(|| {
             const CHUNK: usize = CHUNK_PIXELS / 8;
             let stride = sample.payload_stride();
-            chunks_mut_above(payload, CHUNK, MIN_PARALLEL_BYTES / 8, |i, chunk| {
+            chunks_mut_above(payload, CHUNK, min_parallel_bytes() / 8, |i, chunk| {
                 let src = &source[i * CHUNK * stride..];
                 match sample.stride {
                     1 => sample.extract::<1>(src, chunk),

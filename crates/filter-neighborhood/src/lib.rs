@@ -83,7 +83,7 @@ fn convolve<const C: usize, const K: usize>(source: &[u8], pixels: &mut [std::me
     let radius = K / 2;
     let stride = width * C;
     let height = source.len() / stride;
-    blanket_core::parallel::chunks_mut_above(pixels, stride * 16, blanket_core::parallel::MIN_PARALLEL_BYTES, |band, rows| {
+    blanket_core::parallel::chunks_mut_above(pixels, stride * 16, blanket_core::parallel::min_parallel_bytes(), |band, rows| {
         for (i, row) in rows.chunks_exact_mut(stride).enumerate() {
             let y = band * 16 + i;
             let original = &source[y * stride..(y + 1) * stride];

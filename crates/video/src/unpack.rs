@@ -5,7 +5,7 @@ use std::simd::{Simd, ToBytes, simd_swizzle};
 
 use blanket_codec_common::{CodecErrorKind, validate_dimensions};
 use blanket_core::{Image, PixelMode};
-use blanket_kernels::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_kernels::parallel::{chunks_mut_above, min_parallel_bytes};
 use blanket_kernels::pixels::interleave_rgb;
 use pyo3::prelude::*;
 
@@ -285,7 +285,7 @@ fn process_rows(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], sample_bytes:
         ChromaFormat::Yuv444 => width,
     };
     let row = |plane: usize, index: usize, samples: usize| &frame.planes[plane].row(index)[..samples * sample_bytes];
-    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
+    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), min_parallel_bytes(), |band, dst| {
         for (index, dst) in dst.chunks_exact_mut(row_bytes).enumerate() {
             let y = band * ROWS_PER_BAND + index;
             let c = if frame.chroma == ChromaFormat::Yuv420 { y / 2 } else { y };
@@ -306,7 +306,7 @@ fn process_420(frame: &YuvFrame<'_>, rgb: &mut [MaybeUninit<u8>], coeffs: Coeffs
     let width = frame.width as usize;
     let row_bytes = width * 3;
     let convert = if frame.full_range { convert_420_pair::<true> } else { convert_420_pair::<false> };
-    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), MIN_PARALLEL_BYTES, |band, dst| {
+    chunks_mut_above(rgb, row_bytes.saturating_mul(ROWS_PER_BAND), min_parallel_bytes(), |band, dst| {
         for (index, pair) in dst.chunks_mut(row_bytes * 2).enumerate() {
             let y = band * ROWS_PER_BAND + index * 2;
             let luma = |row: usize| &frame.planes[0].row(row)[..width];

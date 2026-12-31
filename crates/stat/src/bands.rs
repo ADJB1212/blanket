@@ -1,4 +1,4 @@
-use blanket_core::parallel::{MIN_PARALLEL_BYTES, should_parallel};
+use blanket_core::parallel::{min_parallel_bytes, should_parallel};
 use blanket_core::raster::integer_value;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -20,7 +20,7 @@ pub(crate) fn stat_bands(py: Python<'_>, images: Vec<PyRef<'_, Image>>, mask: Op
     py.detach(|| {
         let work = bands.first().map_or(0, |band| (band.width() as usize).saturating_mul(band.height() as usize));
         let compute = |&band: &&Image| statistics(band, mask);
-        if bands.len() > 1 && should_parallel(work.saturating_mul(bands.len()), work, MIN_PARALLEL_BYTES) {
+        if bands.len() > 1 && should_parallel(work.saturating_mul(bands.len()), work, min_parallel_bytes()) {
             bands.par_iter().map(compute).collect()
         } else {
             bands.iter().map(compute).collect()

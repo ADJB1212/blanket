@@ -3,7 +3,7 @@ use std::simd::num::SimdFloat;
 
 use blanket_core::Image;
 use blanket_core::buffers::{copy, output, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -42,7 +42,7 @@ where [f64; N]: Default {
     columns.extend((0..target.width).map(|x| taps(x, grid.width)));
     let rows = (CHUNK_PIXELS / target.width).max(1);
     let chunk_size = rows * target.width;
-    chunks_mut_above(&mut horizontal, chunk_size, MIN_PARALLEL_BYTES, |chunk, pixels| {
+    chunks_mut_above(&mut horizontal, chunk_size, min_parallel_bytes(), |chunk, pixels| {
         for (y, row) in pixels.chunks_exact_mut(target.width).enumerate() {
             let start = (chunk * rows + y) * grid.width;
             let input = &source[start..start + grid.width];
@@ -55,7 +55,7 @@ where [f64; N]: Default {
             }
         }
     });
-    chunks_mut_above(&mut result, chunk_size, MIN_PARALLEL_BYTES, |chunk, pixels| {
+    chunks_mut_above(&mut result, chunk_size, min_parallel_bytes(), |chunk, pixels| {
         for (y, row) in pixels.chunks_exact_mut(target.width).enumerate() {
             let (indices, weights) = taps(chunk * rows + y, grid.height);
             let output = row.as_flattened_mut();
@@ -144,7 +144,7 @@ impl Blend {
         let mut weights: Vec<[f64; 1]> = zeros(grid.len())?;
         let width = grid.width;
         let rows = (CHUNK_PIXELS / width).max(1);
-        chunks_mut_above(&mut weights, rows * width, MIN_PARALLEL_BYTES, |chunk, weights| {
+        chunks_mut_above(&mut weights, rows * width, min_parallel_bytes(), |chunk, weights| {
             for (y, output) in weights.chunks_exact_mut(width).enumerate() {
                 let y = chunk * rows + y;
                 let start = y * width;
@@ -222,7 +222,7 @@ impl Overlap {
             return Ok(pixels);
         }
         let mut result = zeros(self.grid.len())?;
-        chunks_mut_above(&mut result, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, colors| {
+        chunks_mut_above(&mut result, CHUNK_PIXELS, min_parallel_bytes(), |chunk, colors| {
             for (j, output) in colors.iter_mut().enumerate() {
                 let (x, y) = self.grid.xy(chunk * CHUNK_PIXELS + j);
                 *output = source.grid.bilinear((x + self.origin.0) as f64 - dx, (y + self.origin.1) as f64 - dy, |i| pixels[i]);
@@ -243,7 +243,7 @@ fn add_pyramid(levels: &mut [(Grid, Vec<Color>)], mut colors: Vec<Color>, mut we
         } else {
             (Vec::new(), Vec::new())
         };
-        chunks_mut_above(&mut levels[level].1, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, output| {
+        chunks_mut_above(&mut levels[level].1, CHUNK_PIXELS, min_parallel_bytes(), |chunk, output| {
             let start = chunk * CHUNK_PIXELS;
             let (blocks, tail) = output.as_chunks_mut::<LANES>();
             for (j, block) in blocks.iter_mut().enumerate() {

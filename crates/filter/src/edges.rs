@@ -5,7 +5,7 @@ use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd};
 
 use blanket_core::buffers::reserved;
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes, should_parallel};
 use blanket_core::pixels::load;
 use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
@@ -190,7 +190,7 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
     let mut temporary = zeros::<f32>(source.len())?;
     // Taps are applied in kernel order for every pixel, so sums match a per-pixel loop.
     let band = width * 16;
-    chunks_mut_above(&mut temporary, band, MIN_PARALLEL_BYTES, |index, rows| {
+    chunks_mut_above(&mut temporary, band, min_parallel_bytes(), |index, rows| {
         for (row, dst) in rows.chunks_exact_mut(width).enumerate() {
             let src = &source[(index * 16 + row) * width..][..width];
             for (k, &weight) in kernel.iter().enumerate() {
@@ -215,7 +215,7 @@ fn smooth(source: Vec<f32>, width: usize, height: usize, sigma: f32) -> PyResult
         }
     });
     let mut output = source;
-    chunks_mut_above(&mut output, band, MIN_PARALLEL_BYTES, |index, rows| {
+    chunks_mut_above(&mut output, band, min_parallel_bytes(), |index, rows| {
         rows.fill(0.0);
         for (row, dst) in rows.chunks_exact_mut(width).enumerate() {
             let y = (index * 16 + row) as isize;
@@ -357,7 +357,7 @@ fn suppress<const VECTOR: bool>(gx: &[f32], gy: &[f32], magnitude: &[f32], width
         return Ok(thinned);
     }
     let rows = (16384 / width).max(1);
-    chunks_mut_above(&mut thinned[width..(height - 1) * width], rows * width, MIN_PARALLEL_BYTES, |band, part| {
+    chunks_mut_above(&mut thinned[width..(height - 1) * width], rows * width, min_parallel_bytes(), |band, part| {
         for (row, dst) in part.chunks_exact_mut(width).enumerate() {
             let y = 1 + band * rows + row;
             let mut x = 1;

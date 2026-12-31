@@ -2,7 +2,7 @@ use std::simd::cmp::{SimdOrd, SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd};
 
-use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{chunks_mut_above, min_parallel_bytes};
 use blanket_core::pixels::{Bytes, blend, load, store};
 use blanket_core::raster::{Image, PixelMode, alloc_pixels};
 use pyo3::exceptions::{PyMemoryError, PyValueError};
@@ -205,7 +205,7 @@ fn image_paste(
         let row_bytes = width * c;
         let fill = fill && source.pixel_mode() == PixelMode::Rgba;
         let band = &mut pixels[top as usize * row_bytes..bottom as usize * row_bytes];
-        let threshold = if mask_pixels.is_some() { MIN_PARALLEL_BYTES } else { 4 << 20 };
+        let threshold = if mask_pixels.is_some() { min_parallel_bytes() } else { 4 << 20 };
         chunks_mut_above(band, row_bytes * 16, threshold, |chunk, rows| {
             for (index, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
                 let y = top + (chunk * 16 + index) as i64;
@@ -280,7 +280,7 @@ fn paste_integer(py: Python<'_>, image: &mut Image, source: &Image, position: (i
         let count = (right - left) as usize;
         let row_bytes = width as usize * stride;
         let band = &mut pixels[top as usize * row_bytes..bottom as usize * row_bytes];
-        chunks_mut_above(band, row_bytes * 16, MIN_PARALLEL_BYTES, |chunk, rows| {
+        chunks_mut_above(band, row_bytes * 16, min_parallel_bytes(), |chunk, rows| {
             for (index, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
                 let y = top + (chunk * 16 + index) as i64;
                 let source_pixel = (y - position.1) as usize * source.width() as usize + (left - position.0) as usize;
@@ -418,7 +418,7 @@ fn image_alpha_composite_inplace(py: Python<'_>, image: &mut Image, overlay: &Im
             composite_pixels(pixels, source, None);
         } else {
             const ROWS: usize = 16;
-            let threshold = MIN_PARALLEL_BYTES.div_ceil(row_bytes).saturating_mul(stride);
+            let threshold = min_parallel_bytes().div_ceil(row_bytes).saturating_mul(stride);
             chunks_mut_above(pixels, stride.saturating_mul(ROWS), threshold, |band, rows| {
                 let src = &source[band * ROWS * src_stride..];
                 for (dst, src) in rows.chunks_exact_mut(stride).zip(src.chunks_exact(src_stride)) {
@@ -580,7 +580,7 @@ fn constant_alpha<const S: usize, const D: usize>(source: &[u8], alpha: &[u8], b
     blanket_core::parallel::chunks_mut_above(
         &mut pixels.spare_capacity_mut()[..len],
         16 * 1024 * D,
-        blanket_core::parallel::MIN_PARALLEL_BYTES,
+        blanket_core::parallel::min_parallel_bytes(),
         |chunk, output| {
             let start = chunk * 16 * 1024 * S;
             for (src, dst) in source[start..].as_chunks::<S>().0.iter().zip(output.as_chunks_mut::<D>().0) {

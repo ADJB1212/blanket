@@ -18,7 +18,7 @@ use std::simd::Select;
 use std::simd::cmp::SimdPartialOrd;
 use std::simd::num::SimdFloat;
 
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
 use blanket_core::{Image, PixelMode, samples};
 use plane::{Floats, Size};
 use pyo3::exceptions::PyValueError;
@@ -297,7 +297,7 @@ fn enhance<T: Sample>(pixels: &mut [T], source: Frame<'_, T>, strength: f32, pac
         let old = f32::from(old.into());
         pack((old + strength * (new * max - old)).round().clamp(0.0, max) as u16)
     };
-    chunks_mut_above(pixels, CHUNK_PIXELS * channels, MIN_PARALLEL_BYTES, |chunk_index, chunk| {
+    chunks_mut_above(pixels, CHUNK_PIXELS * channels, min_parallel_bytes(), |chunk_index, chunk| {
         for (offset, pixel) in chunk.chunks_exact_mut(channels).enumerate() {
             let i = chunk_index * CHUNK_PIXELS + offset;
             if !known[i] {

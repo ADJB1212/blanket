@@ -2,7 +2,7 @@ use std::simd::cmp::SimdPartialEq;
 use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
-use blanket_core::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{chunks_mut_above, min_parallel_bytes};
 use blanket_core::pixels::{Samples, load_sample_bytes, load_samples, store_sample_bytes};
 use blanket_core::{Image, PixelMode, samples};
 use pyo3::exceptions::PyValueError;
@@ -86,7 +86,7 @@ pub(crate) fn paste(image: &mut Image, source: &Image, position: (i64, i64), mas
     let row_bytes = count * channels * 2;
     let image_row_bytes = width * channels * 2;
     let band = &mut pixels[top as usize * image_row_bytes..bottom as usize * image_row_bytes];
-    let threshold = if mask_values.is_some() { MIN_PARALLEL_BYTES } else { 4 << 20 };
+    let threshold = if mask_values.is_some() { min_parallel_bytes() } else { 4 << 20 };
     chunks_mut_above(band, image_row_bytes * 16, threshold, |chunk, rows| {
         for (index, row) in rows.chunks_exact_mut(image_row_bytes).enumerate() {
             let y = top + (chunk * 16 + index) as i64;

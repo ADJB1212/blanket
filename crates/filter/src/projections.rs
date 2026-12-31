@@ -4,7 +4,7 @@ use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 use std::simd::{Simd, StdFloat, ToBytes};
 
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
 use blanket_core::samples::SampleReader;
 use pyo3::exceptions::PyValueError;
@@ -142,7 +142,7 @@ fn filter_radon(py: Python<'_>, image: &Image, angles: Vec<f64>) -> PyResult<Ima
             }
         };
         let work = source.sample_count() * angles.len();
-        if should_parallel(work, group * source.sample_count(), MIN_PARALLEL_BYTES) {
+        if should_parallel(work, group * source.sample_count(), min_parallel_bytes()) {
             output.par_chunks_mut(group * bins * 4).enumerate().for_each_init(|| vec![0.; bins], project);
         } else {
             project(&mut vec![0.; bins], (0, &mut output));
@@ -287,7 +287,7 @@ fn filter_hough_lines(py: Python<'_>, image: &Image, angles: Option<Vec<f64>>, m
         const ANGLES_PER_GROUP: usize = 12;
         let work = edge_count * angles.len();
         // Limit the shared index list to 8 MiB even for dense masks.
-        if edge_count <= (1 << 20) && should_parallel(work, edge_count * ANGLES_PER_GROUP, MIN_PARALLEL_BYTES) {
+        if edge_count <= (1 << 20) && should_parallel(work, edge_count * ANGLES_PER_GROUP, min_parallel_bytes()) {
             let mut indices = blanket_core::buffers::reserved(edge_count)?;
             indices.extend(edges(&mask));
             votes.par_chunks_mut(ANGLES_PER_GROUP * bins).enumerate().for_each(|(i, group)| {
@@ -448,7 +448,7 @@ fn filter_hough_circles(py: Python<'_>, image: &Image, mut radii: Vec<i32>, min_
         };
         let mut peaks = Vec::new();
         let work = edge_count * steps;
-        if should_parallel(work, work / radii.len(), MIN_PARALLEL_BYTES) {
+        if should_parallel(work, work / radii.len(), min_parallel_bytes()) {
             // The accumulator limit bounds all radius planes together to 16 MiB.
             let mut votes = vec![0u32; cells];
             votes.par_chunks_mut(area).enumerate().for_each(vote);

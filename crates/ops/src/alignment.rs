@@ -6,7 +6,7 @@ use std::simd::num::{SimdFloat, SimdUint};
 use std::simd::{Select, Simd, StdFloat};
 
 use blanket_core::buffers::{copy, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes, should_parallel};
 use blanket_core::pixels::{load, load_sample_bytes};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -175,7 +175,7 @@ fn spectrum(values: &[f64], width: usize, window: Option<&(Vec<f64>, Vec<f64>)>,
 
 fn cross_power(reference: &[Complex<f64>], moving: &mut [Complex<f64>]) {
     let maximum = |a: &[Complex<f64>], b: &[Complex<f64>]| a.iter().zip(b).map(|(a, b)| a.norm() * b.norm()).fold(0.0, f64::max);
-    if !should_parallel(moving.len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES / size_of::<Complex<f64>>()) {
+    if !should_parallel(moving.len(), CHUNK_PIXELS, min_parallel_bytes() / size_of::<Complex<f64>>()) {
         let threshold = maximum(reference, moving) * 1e-12;
         return normalize_power(reference, moving, threshold);
     }
@@ -252,7 +252,7 @@ fn rotate(source: &[f64], width: usize, angle: f64, window: Option<&(Vec<f64>, V
         if x >= 0 && y >= 0 && x < width as isize && y < height as isize { source[y as usize * width + x as usize] } else { 0.0 }
     };
     let rows = CHUNK_PIXELS.div_ceil(width);
-    chunks_mut_above(result, rows * width, MIN_PARALLEL_BYTES, |group, chunk| {
+    chunks_mut_above(result, rows * width, min_parallel_bytes(), |group, chunk| {
         for (offset, row) in chunk.chunks_exact_mut(width).enumerate() {
             let j = group * rows + offset;
             let y = j as f64 - cy;

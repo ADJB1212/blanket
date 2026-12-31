@@ -63,7 +63,7 @@ pub(crate) fn degenerate(py: Python<'_>, image: &Image, operation: &str) -> PyRe
 }
 
 fn contrast_mean<const C: usize>(source: &[u8], big_endian: bool) -> u16 {
-    use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
     use rayon::prelude::*;
 
     if source.is_empty() {
@@ -92,7 +92,7 @@ fn contrast_mean<const C: usize>(source: &[u8], big_endian: bool) -> u16 {
         }
         total
     };
-    let total: u64 = if should_parallel(source.len(), chunk, MIN_PARALLEL_BYTES) { source.par_chunks(chunk).map(sum).sum() } else { sum(source) };
+    let total: u64 = if should_parallel(source.len(), chunk, min_parallel_bytes()) { source.par_chunks(chunk).map(sum).sum() } else { sum(source) };
     (total as f64 / (source.len() / (2 * C)) as f64 + 0.5) as u16
 }
 

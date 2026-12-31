@@ -2,7 +2,7 @@ use std::f64::consts::TAU;
 use std::simd::Simd;
 
 use blanket_core::buffers::reserved;
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
 use pyo3::PyResult;
 use rustfft::num_complex::Complex;
 use rustfft::{FftDirection, FftPlannerScalar};
@@ -47,7 +47,7 @@ impl Transform {
 fn transpose(input: &[Complex<f64>], output: &mut [Complex<f64>], width: usize, height: usize) {
     const TILE: usize = 16;
     let band = CHUNK_PIXELS.div_ceil(height).next_multiple_of(TILE);
-    chunks_mut_above(output, band * height, MIN_PARALLEL_BYTES, |group, rows| {
+    chunks_mut_above(output, band * height, min_parallel_bytes(), |group, rows| {
         for y in (0..height).step_by(TILE) {
             let bottom = (y + TILE).min(height);
             for (i, row) in rows.chunks_exact_mut(height).enumerate() {
@@ -89,7 +89,7 @@ fn radix_two(data: &mut [Complex<f64>], width: usize, direction: FftDirection) -
         }
     }
     let group = CHUNK_PIXELS.div_ceil(width) * width;
-    chunks_mut_above(data, group, MIN_PARALLEL_BYTES, |_, rows| {
+    chunks_mut_above(data, group, min_parallel_bytes(), |_, rows| {
         for row in rows.chunks_exact_mut(width) {
             for i in 0..width {
                 let other = i.reverse_bits() >> shift;

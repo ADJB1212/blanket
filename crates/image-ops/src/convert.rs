@@ -908,7 +908,7 @@ fn lookup_palette<const S: usize, const C: usize, const ALPHA: bool>(indices: &[
     blanket_kernels::parallel::chunks_mut_above(
         &mut output.spare_capacity_mut()[..indices.len()],
         blanket_kernels::parallel::CHUNK_PIXELS,
-        blanket_kernels::parallel::MIN_PARALLEL_BYTES,
+        blanket_kernels::parallel::min_parallel_bytes(),
         |chunk, dst| {
             let start = chunk * blanket_kernels::parallel::CHUNK_PIXELS;
             for (pixel, index) in dst.iter_mut().zip(&indices[start..]) {

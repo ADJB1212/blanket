@@ -2,7 +2,7 @@
 
 use std::simd::Simd;
 
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
 
 pub(super) const LANES: usize = 8;
 pub(super) type Floats = Simd<f32, LANES>;
@@ -50,7 +50,7 @@ pub(super) fn bands<T: Send>(output: &mut [T], stride: usize, band: usize, opera
 /// Run `operation` on every row, in parallel for large planes.
 pub(super) fn rows<T: Send>(output: &mut [T], stride: usize, operation: impl Fn(usize, &mut [T]) + Sync + Send) {
     let band = (CHUNK_PIXELS / stride).max(1);
-    chunks_mut_above(output, band * stride, MIN_PARALLEL_BYTES, |index, chunk| {
+    chunks_mut_above(output, band * stride, min_parallel_bytes(), |index, chunk| {
         for (offset, row) in chunk.chunks_mut(stride).enumerate() {
             operation(index * band + offset, row);
         }

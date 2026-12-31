@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use rayon::prelude::*;
 
 // Smaller buffers generally cost more to schedule than to process serially.
-pub const MIN_PARALLEL_BYTES: usize = 256 * 1024;
+pub const DEFAULT_MIN_PARALLEL_BYTES: usize = 256 * 1024;
 // Default pixel partitions balance scheduling overhead and available workers.
 pub const CHUNK_PIXELS: usize = 16 * 1024;
 // Independent encoders need enough work to amortize worker scheduling.
@@ -23,6 +23,17 @@ pub fn deterministic() -> bool {
 
 pub fn set_deterministic(enabled: bool) {
     DETERMINISTIC.store(enabled, Ordering::Relaxed);
+}
+
+static MIN_PARALLEL_BYTES: AtomicUsize = AtomicUsize::new(DEFAULT_MIN_PARALLEL_BYTES);
+
+/// Base work size, in bytes, below which partitions run serially.
+pub fn min_parallel_bytes() -> usize {
+    MIN_PARALLEL_BYTES.load(Ordering::Relaxed)
+}
+
+pub fn set_min_parallel_bytes(bytes: usize) {
+    MIN_PARALLEL_BYTES.store(bytes, Ordering::Relaxed);
 }
 
 /// Seed for stochastic operations in deterministic mode.
@@ -164,7 +175,7 @@ pub fn should_parallel(work: usize, chunk_size: usize, minimum_work: usize) -> b
 }
 
 pub fn chunks_mut(output: &mut [u8], chunk_size: usize, operation: impl Fn(usize, &mut [u8]) + Sync + Send) {
-    chunks_mut_above(output, chunk_size, MIN_PARALLEL_BYTES, operation);
+    chunks_mut_above(output, chunk_size, min_parallel_bytes(), operation);
 }
 
 /// Memory-only work needs more bytes to amortize scheduling than arithmetic.

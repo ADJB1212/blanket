@@ -3,7 +3,7 @@ use std::simd::num::{SimdInt, SimdUint};
 use std::simd::{Simd, simd_swizzle};
 
 use blanket_core::pixels::{load, load_sample_bytes};
-use blanket_kernels::parallel::{MIN_PARALLEL_BYTES, should_parallel};
+use blanket_kernels::parallel::{min_parallel_bytes, should_parallel};
 use rayon::prelude::*;
 
 const BAND_ROW_PAIRS: usize = 16;
@@ -68,7 +68,7 @@ pub(crate) fn pack_la8<T: Packed8>(pixels: &[u8], y: &mut [T], cb: &mut [T], cr:
             *d = T::from_byte(s[0]);
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| pack_chunk(s, d));
     } else {
@@ -99,7 +99,7 @@ pub(crate) fn pack_la8_to_wide(pixels: &[u8], depth: u8, y: &mut [u16], cb: &mut
             *d = ((u32::from(s[0]) * target_max + 127) / 255) as u16;
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
     } else {
@@ -171,7 +171,7 @@ pub(crate) fn pack_gray8_to_wide(pixels: &[u8], depth: u8, y: &mut [u16], cb: &m
             *d = ((u32::from(s) * target_max + 127) / 255) as u16;
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
     } else {
@@ -195,7 +195,7 @@ pub(crate) fn pack_gray16_to_wide(pixels: &[u8], source_depth: u8, depth: u8, y:
                 *d = u16::from_le_bytes(*s);
             }
         };
-        if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+        if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
             let chunk = 64 * 1024;
             pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| copy_slice(s, d));
         } else {
@@ -222,7 +222,7 @@ pub(crate) fn pack_integer16_to_8<T: Packed8>(pixels: &[u8], y: &mut [T], cb: &m
             *d = T::from_byte(u16::from_le_bytes(*s).min(255) as u8);
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
     } else {
@@ -246,7 +246,7 @@ pub(crate) fn pack_gray16_to_8<T: Packed8>(pixels: &[u8], source_depth: u8, y: &
                 *d = T::from_byte(((u32::from(u16::from_le_bytes(*s)) * 255 + SOURCE_MAX / 2) / SOURCE_MAX) as u8);
             }
         };
-        if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+        if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
             let chunk = 64 * 1024;
             pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
         } else {
@@ -278,7 +278,7 @@ pub(crate) fn pack_la16_to_wide(pixels: &[u8], source_depth: u8, depth: u8, y: &
             *d = rescale_scalar(sample, source_depth, depth);
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024 * 4, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024 * 4, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk * 4).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
     } else {
@@ -302,7 +302,7 @@ pub(crate) fn pack_la16_to_8<T: Packed8>(pixels: &[u8], source_depth: u8, y: &mu
             *d = T::from_byte(rescale_scalar(sample, source_depth, 8) as u8);
         }
     };
-    if should_parallel(pixels.len(), 64 * 1024 * 4, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), 64 * 1024 * 4, min_parallel_bytes()) {
         let chunk = 64 * 1024;
         pixels.par_chunks(chunk * 4).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
     } else {
@@ -325,7 +325,7 @@ fn dispatch_rescale_u16(pixels: &[u8], source_depth: u8, depth: u8, y: &mut [u16
                 *d = ((u32::from(u16::from_le_bytes(*s)) * TARGET_MAX + SOURCE_MAX / 2) / SOURCE_MAX) as u16;
             }
         };
-        if should_parallel(pixels.len(), 64 * 1024 * 2, MIN_PARALLEL_BYTES) {
+        if should_parallel(pixels.len(), 64 * 1024 * 2, min_parallel_bytes()) {
             let chunk = 64 * 1024;
             pixels.par_chunks(chunk * 2).zip(y.par_chunks_mut(chunk)).for_each(|(s, d)| convert_slice(s, d));
         } else {
@@ -454,7 +454,7 @@ fn for_each_band<T: Send>(
     process: impl Fn(&[u8], &mut [T], &mut [T], &mut [T]) + Sync,
 ) {
     let src_band = row_pair_bytes * BAND_ROW_PAIRS;
-    if should_parallel(pixels.len(), src_band, MIN_PARALLEL_BYTES) {
+    if should_parallel(pixels.len(), src_band, min_parallel_bytes()) {
         let y_band = width * 2 * BAND_ROW_PAIRS;
         let c_band = (width / 2) * BAND_ROW_PAIRS;
         pixels

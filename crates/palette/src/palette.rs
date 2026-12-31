@@ -122,7 +122,7 @@ fn pa_pixels(indices: &[u8], alpha: Option<(&[u8], usize)>, table: &[u8; 256], s
     blanket_core::parallel::chunks_mut_above(
         &mut output.spare_capacity_mut()[..length],
         blanket_core::parallel::CHUNK_PIXELS * 2,
-        blanket_core::parallel::MIN_PARALLEL_BYTES,
+        blanket_core::parallel::min_parallel_bytes(),
         |chunk, dst| {
             let start = chunk * blanket_core::parallel::CHUNK_PIXELS;
             for (i, pixel) in dst.as_chunks_mut::<2>().0.iter_mut().enumerate() {

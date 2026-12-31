@@ -4,7 +4,7 @@ use std::simd::Simd;
 use std::simd::num::SimdUint;
 
 use blanket_core::color::luminance_simd;
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes, should_parallel};
 use blanket_core::pixels::{Bytes, load};
 use blanket_core::raster::{Image, PixelMode, alloc_pixels};
 use pyo3::exceptions::PyValueError;
@@ -57,7 +57,7 @@ pub fn enhance_blend(py: Python<'_>, first: &Image, second: &Image, factor: f32)
     let len = first_pixels.len();
     let mut pixels = blanket_core::buffers::reserved(len)?;
     py.detach(|| {
-        chunks_mut_above(&mut pixels.spare_capacity_mut()[..len], CHUNK_PIXELS * first.pixel_mode().channels(), MIN_PARALLEL_BYTES, |i, dst| {
+        chunks_mut_above(&mut pixels.spare_capacity_mut()[..len], CHUNK_PIXELS * first.pixel_mode().channels(), min_parallel_bytes(), |i, dst| {
             let start = i * CHUNK_PIXELS * first.pixel_mode().channels();
             blend_bytes_uninit(&first_pixels[start..start + dst.len()], &second_pixels[start..start + dst.len()], dst, factor);
         });
@@ -154,7 +154,7 @@ pub fn enhance_color(py: Python<'_>, image: &Image) -> PyResult<Image> {
 }
 
 fn color_degenerate<const C: usize>(source: &[u8], output: &mut [std::mem::MaybeUninit<u8>]) {
-    chunks_mut_above(output, CHUNK_PIXELS * C, MIN_PARALLEL_BYTES, |i, dst| {
+    chunks_mut_above(output, CHUNK_PIXELS * C, min_parallel_bytes(), |i, dst| {
         let start = i * CHUNK_PIXELS * C;
         let source = &source[start..start + dst.len()];
         let end = dst.len() / (16 * C) * (16 * C);
@@ -267,7 +267,7 @@ fn luminance_sum<const C: usize>(source: &[u8]) -> u64 {
         }
         sum + source[done..].as_chunks::<C>().0.iter().map(|p| u64::from(blanket_convert_kernels::simd::pillow_luma(p[0], p[1], p[2]))).sum::<u64>()
     };
-    if should_parallel(source.len(), C, MIN_PARALLEL_BYTES) { source.par_chunks(CHUNK_PIXELS * C).map(sum).sum() } else { sum(source) }
+    if should_parallel(source.len(), C, min_parallel_bytes()) { source.par_chunks(CHUNK_PIXELS * C).map(sum).sum() } else { sum(source) }
 }
 
 #[pyfunction]
@@ -345,7 +345,7 @@ pub fn enhance_sharpness(py: Python<'_>, image: &Image) -> PyResult<Image> {
 fn smooth<const C: usize, const B: usize>(source: &[u8], output: &mut [std::mem::MaybeUninit<u8>], width: usize) {
     let row_bytes = width * C;
     let height = source.len() / row_bytes;
-    chunks_mut_above(output, row_bytes * 32, MIN_PARALLEL_BYTES, |band, rows| {
+    chunks_mut_above(output, row_bytes * 32, min_parallel_bytes(), |band, rows| {
         for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let y = band * 32 + i;
             let original_row = &source[y * row_bytes..(y + 1) * row_bytes];
@@ -621,7 +621,7 @@ mod tests {
                 check::<4>(count, offset);
             }
         }
-        for count in [CHUNK_PIXELS - 1, CHUNK_PIXELS, CHUNK_PIXELS + 1, MIN_PARALLEL_BYTES + 17] {
+        for count in [CHUNK_PIXELS - 1, CHUNK_PIXELS, CHUNK_PIXELS + 1, min_parallel_bytes() + 17] {
             check::<3>(count, 1);
             check::<4>(count, 1);
         }

@@ -180,7 +180,7 @@ pub(super) fn sample_extrema<const C: usize>(data: &[u8], maximum: u16) -> Vec<(
 pub(super) fn float_extrema<const C: usize>(data: &[u8]) -> [(f32, f32); C] {
     use rayon::prelude::*;
 
-    use crate::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use crate::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 
     fn include(range: &mut (f32, f32), (lo, hi): (f32, f32)) {
         if range.0.is_nan() {
@@ -206,7 +206,7 @@ pub(super) fn float_extrema<const C: usize>(data: &[u8]) -> [(f32, f32); C] {
         }
         ranges
     };
-    if !should_parallel(data.len(), CHUNK_PIXELS * C * 4, MIN_PARALLEL_BYTES) {
+    if !should_parallel(data.len(), CHUNK_PIXELS * C * 4, min_parallel_bytes()) {
         return scan(pixels);
     }
     // Merge in raster order to retain the first sign of zero and the last NaN
@@ -270,7 +270,7 @@ fn integer_extrema_block(data: &[u8], mode: super::PixelMode) -> (i64, i64) {
 pub(super) fn byte_counts(data: &[u8], maxcolors: usize) -> Option<[usize; 256]> {
     use rayon::prelude::*;
 
-    use crate::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+    use crate::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 
     let count = |bytes: &[u8]| {
         let mut bins = [0_usize; 256];
@@ -288,7 +288,7 @@ pub(super) fn byte_counts(data: &[u8], maxcolors: usize) -> Option<[usize; 256]>
     if maxcolors < 256 && data.len() > 4096 && exceeds(&count(&data[..1024])) {
         return None;
     }
-    let bins = if should_parallel(data.len(), CHUNK_PIXELS, MIN_PARALLEL_BYTES) {
+    let bins = if should_parallel(data.len(), CHUNK_PIXELS, min_parallel_bytes()) {
         data.par_chunks(CHUNK_PIXELS).map(count).reduce(
             || [0; 256],
             |mut total, chunk| {

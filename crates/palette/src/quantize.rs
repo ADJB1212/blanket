@@ -3,7 +3,7 @@
 #[cfg(test)]
 use std::cmp::Reverse;
 
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut, min_parallel_bytes, should_parallel};
 use blanket_core::raster::{Image, PixelMode};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -136,7 +136,7 @@ fn color_histogram<const C: usize>(source: &[u8]) -> Histogram {
         }
         counts
     };
-    let counts = if should_parallel(pixels.len(), CHUNK_PIXELS * 4, MIN_PARALLEL_BYTES) {
+    let counts = if should_parallel(pixels.len(), CHUNK_PIXELS * 4, min_parallel_bytes()) {
         pixels.par_chunks(CHUNK_PIXELS * 4).map(count).reduce(FxHashMap::default, |mut a, mut b| {
             if a.len() < b.len() {
                 std::mem::swap(&mut a, &mut b);
@@ -175,7 +175,7 @@ fn grayscale_histogram(source: &[u8]) -> Histogram {
         }
         counts
     };
-    let counts = if should_parallel(source.len(), CHUNK_PIXELS * 4, MIN_PARALLEL_BYTES) {
+    let counts = if should_parallel(source.len(), CHUNK_PIXELS * 4, min_parallel_bytes()) {
         source.par_chunks(CHUNK_PIXELS * 4).map(count).reduce(
             || Box::new([0; 256]),
             |mut a, b| {
@@ -229,7 +229,7 @@ fn fixed_palette(image: &Image, source: &[u8], reference: &Image, dither: i32) -
         return Err(PyValueError::new_err("only RGB or L mode images can be quantized to a palette"));
     } else if dither == 0 {
         // Each worker owns its cache and output. No atomics or per-pixel locks.
-        let chunk_pixels = if should_parallel(indices.len(), CHUNK_PIXELS * 8, MIN_PARALLEL_BYTES) {
+        let chunk_pixels = if should_parallel(indices.len(), CHUNK_PIXELS * 8, min_parallel_bytes()) {
             indices.len().div_ceil(rayon::current_num_threads()).max(CHUNK_PIXELS * 8)
         } else {
             indices.len().max(1)
@@ -622,7 +622,7 @@ fn octree<const C: usize>(source: &[u8], colors: usize, alpha: bool) -> (Vec<Col
         }
         cube
     };
-    let fine = if should_parallel(pixels.len(), CHUNK_PIXELS * 16, MIN_PARALLEL_BYTES) {
+    let fine = if should_parallel(pixels.len(), CHUNK_PIXELS * 16, min_parallel_bytes()) {
         pixels.par_chunks(CHUNK_PIXELS * 16).map(accumulate).reduce(
             || Cube::new(fine_bits),
             |mut a, b| {

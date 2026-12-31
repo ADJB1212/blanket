@@ -1,6 +1,6 @@
 use blanket_core::buffers::{buffer, copy_rows, output, reserved_buffer};
 use blanket_core::{Image, PixelMode};
-use blanket_kernels::parallel::{MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_kernels::parallel::{chunks_mut_above, min_parallel_bytes};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -110,7 +110,7 @@ pub fn transpose<const C: usize>(source: &[u8], output: &mut [u8], w: usize, h: 
     let width = if orientation >= 5 { h } else { w };
     // Bands and tiles keep 90-degree rotations local to cache and give every
     // worker exclusive ownership of complete destination rows.
-    let threshold = if orientation < 5 { 2 * 1024 * 1024 } else { MIN_PARALLEL_BYTES };
+    let threshold = if orientation < 5 { 2 * 1024 * 1024 } else { min_parallel_bytes() };
     chunks_mut_above(output, width * C * 32, threshold, |band, rows| {
         if orientation < 5 {
             for (i, row) in rows.chunks_exact_mut(w * C).enumerate() {

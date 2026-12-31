@@ -3,7 +3,7 @@
 use std::simd::num::SimdFloat;
 
 use blanket_core::buffers::{buffer, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 use blanket_core::samples::SampleReader;
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
@@ -77,7 +77,7 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
                     }
                 }
             };
-            if !matches!(image.pixel_mode(), PixelMode::I | PixelMode::F) && should_parallel(mask.len(), chunk, MIN_PARALLEL_BYTES) {
+            if !matches!(image.pixel_mode(), PixelMode::I | PixelMode::F) && should_parallel(mask.len(), chunk, min_parallel_bytes()) {
                 mask.par_chunks_mut(chunk).enumerate().try_for_each(process)?;
             } else {
                 process((0, &mut mask))?;

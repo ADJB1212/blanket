@@ -3,7 +3,7 @@ use std::simd::num::SimdFloat;
 
 use blanket_core::Image;
 use blanket_core::buffers::{copy, reserved};
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut_above};
+use blanket_core::parallel::{CHUNK_PIXELS, chunks_mut_above, min_parallel_bytes};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -150,7 +150,7 @@ fn filter_guided(py: Python<'_>, image: &Image, guide: &Image, radius: i64, epsi
                 block.copy_from_slice(&pixels([a, b, c, intercept])[..block.len()]);
             }
             box_mean(grid, &mut coefficients, &mut scratch, radius);
-            chunks_mut_above(&mut output, CHUNK_PIXELS, MIN_PARALLEL_BYTES, |chunk, colors| {
+            chunks_mut_above(&mut output, CHUNK_PIXELS, min_parallel_bytes(), |chunk, colors| {
                 for (j, color) in colors.iter_mut().enumerate() {
                     let i = chunk * CHUNK_PIXELS + j;
                     let [r, g, b, bias] = if grid == target {

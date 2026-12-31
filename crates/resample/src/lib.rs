@@ -9,7 +9,7 @@ use blanket_core::progress::Progress;
 use blanket_core::raster::{Image, PixelMode};
 use blanket_image_ops::geometry::ops_transpose;
 use blanket_kernels::cache::ByteLru;
-use blanket_kernels::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, chunks_mut, chunks_mut_above};
+use blanket_kernels::parallel::{CHUNK_PIXELS, chunks_mut, chunks_mut_above, min_parallel_bytes};
 use blanket_resample_kernels as ops_simd;
 use ops_simd::{RESAMPLE_BITS, RESAMPLE_ROUND, RESAMPLE_SCALE};
 use pyo3::exceptions::{PyMemoryError, PyValueError};
@@ -355,7 +355,7 @@ fn reduce_alpha_half<const C: usize>(source: &[u8], output: &mut [u8], width: u3
     let columns = (right - left) as usize;
     let row_bytes = columns.div_ceil(2) * C;
     let full = columns / 2 * C;
-    chunks_mut_above(output, row_bytes * 8, MIN_PARALLEL_BYTES / 4, |band, rows| {
+    chunks_mut_above(output, row_bytes * 8, min_parallel_bytes() / 4, |band, rows| {
         for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let y = top as usize + (band * 8 + i) * 2;
             let input = |y: usize| &source[y * stride + left as usize * C..][..columns * C];
@@ -389,7 +389,7 @@ fn premultiplied_crop(source: &[u8], width: u32, bounds: (u32, u32, u32, u32), c
     if row_bytes == 0 {
         return Ok(pixels);
     }
-    resize_tiles(&mut pixels, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(&mut pixels, row_bytes * 16, min_parallel_bytes(), progress, |band, rows| {
         for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let start = ((top as usize + band * 16 + i) * width as usize + left as usize) * channels;
             premultiply_into(&source[start..start + row_bytes], row, channels);
@@ -421,7 +421,7 @@ fn reduce_pixels<const C: usize>(
     let threshold = if cfg!(target_arch = "aarch64") && C == 1 && matches!((fx, fy), (3, 3) | (4, 4)) {
         128 << 10
     } else {
-        MIN_PARALLEL_BYTES / (fx as usize * fy as usize).max(1)
+        min_parallel_bytes() / (fx as usize * fy as usize).max(1)
     };
     resize_tiles(output, row_bytes * 8, threshold, progress, |band, rows| {
         let mut column_sums = if fx == 1 { vec![0_u64; row_bytes] } else { Vec::new() };
@@ -610,7 +610,7 @@ fn resize(
                 let resized = resize(py, &band, size, method, bounds, reducing_gap, progress)?;
                 let samples = resized.raw_data()?;
                 py.detach(|| {
-                    resize_tiles(&mut pixels, size.0 as usize * stride * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
+                    resize_tiles(&mut pixels, size.0 as usize * stride * 16, min_parallel_bytes(), progress, |band, rows| {
                         let first = band * 16 * size.0 as usize;
                         for (i, pixel) in rows.chunks_exact_mut(stride).enumerate() {
                             pixel[c * 4..c * 4 + 4].copy_from_slice(&samples[(first + i) * 4..(first + i + 1) * 4]);
@@ -889,7 +889,7 @@ fn resize_wide_channels<const C: usize>(image: &Image, size: (u32, u32), bounds:
     let mut temp = blanket_core::buffers::reserved(length)?;
     temp.resize(length, 0.0);
     let sample = |i: usize| f64::from(u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]));
-    resize_tiles(&mut temp, stride * 8, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(&mut temp, stride * 8, min_parallel_bytes(), progress, |band, rows| {
         let four = if C == 1 { rows.len() / (stride * 4) * 4 } else { 0 };
         for group in 0..four / 4 {
             let y = first + band * 8 + group * 4;
@@ -926,7 +926,7 @@ fn resize_wide_channels<const C: usize>(image: &Image, size: (u32, u32), bounds:
             }
         }
     })?;
-    resize_tiles(&mut pixels, stride * 2 * 8, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(&mut pixels, stride * 2 * 8, min_parallel_bytes(), progress, |band, rows| {
         let mut values = vec![0.0; stride];
         for (y, row) in rows.chunks_exact_mut(stride * 2).enumerate() {
             let (start, coefficients) = vertical.get(band * 8 + y);
@@ -970,7 +970,7 @@ fn resize_nearest<const C: usize>(source: &[u8], output: &mut [u8], width: u32, 
         .filter(crate::ops_simd::NearestL::is_shuffled);
     let source = source.as_chunks::<C>().0;
     // Per-pixel gathers cost more than copies; split them like arithmetic.
-    resize_tiles(output, row_bytes << 4, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(output, row_bytes << 4, min_parallel_bytes(), progress, |band, rows| {
         for i in 0..rows.len() / row_bytes {
             let sy = ys[band * 16 + i];
             if i > 0 && sy == ys[band * 16 + i - 1] {
@@ -1036,7 +1036,7 @@ fn resample<const C: usize>(
         let mut output = buffer(size, C)?;
         let stride = image.width() as usize * C;
         let row_bytes = size.0 as usize * C;
-        resize_tiles(&mut output, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
+        resize_tiles(&mut output, row_bytes * 16, min_parallel_bytes(), progress, |band, rows| {
             for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
                 let start = (band * 16 + i) * 2 * stride;
                 let upper = &source[start..start + stride];
@@ -1074,7 +1074,7 @@ fn resample<const C: usize>(
         Cow::Owned(temp)
     };
     let mut output = buffer(size, C)?;
-    resize_tiles(&mut output, row_bytes << 4, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(&mut output, row_bytes << 4, min_parallel_bytes(), progress, |band, rows| {
         for (i, dst) in rows.chunks_exact_mut(row_bytes).enumerate() {
             let (start, coefficients) = vertical.get(band * 16 + i);
             let src = &temp[(start - first_row) * row_bytes..];
@@ -1119,7 +1119,7 @@ fn resample_horizontal<const C: usize>(
             })
             .collect();
         if blocks.iter().any(Option::is_some) {
-            resize_tiles(output, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
+            resize_tiles(output, row_bytes * 16, min_parallel_bytes(), progress, |band, rows| {
                 let input = horizontal_input(source, input_stride, band, rows.len() / row_bytes, alpha_mode);
                 for (src, dst) in input.chunks_exact(input_stride).zip(rows.chunks_exact_mut(row_bytes)) {
                     for (block, out) in dst.chunks_mut(16 * C).enumerate() {
@@ -1149,7 +1149,7 @@ fn resample_horizontal<const C: usize>(
     if batch_rows && output.len() >= row_bytes * 4 {
         return resample_horizontal_batched::<C>(source, output, width, horizontal, alpha_mode, progress);
     }
-    resize_tiles(output, row_bytes << 4, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(output, row_bytes << 4, min_parallel_bytes(), progress, |band, rows| {
         let input = horizontal_input(source, input_stride, band, rows.len() / row_bytes, alpha_mode);
         for (src, dst) in input.chunks_exact(input_stride).zip(rows.chunks_exact_mut(row_bytes)) {
             let src = src.as_chunks::<C>().0;
@@ -1183,7 +1183,7 @@ fn resample_horizontal_batched<const C: usize>(
 ) -> PyResult<()> {
     let row_bytes = horizontal.bounds.len() * C;
     let input_stride = width * C;
-    resize_tiles(output, row_bytes * 16, MIN_PARALLEL_BYTES, progress, |band, rows| {
+    resize_tiles(output, row_bytes * 16, min_parallel_bytes(), progress, |band, rows| {
         let input = horizontal_input(source, input_stride, band, rows.len() / row_bytes, alpha_mode);
         let four = rows.len() / (row_bytes * 4) * 4;
         for group in 0..four / 4 {
@@ -1462,7 +1462,7 @@ pub fn ops_affine(
             columns.as_ref().filter(|_| channels == 1).and_then(|columns| crate::ops_simd::NearestL::new(columns, image.width() as usize));
         // Table gathers are memory work: small outputs cost less than a Rayon
         // dispatch. Other transforms still benefit from finer scheduling.
-        let threshold = if nearest_l.as_ref().is_some_and(|map| map.is_vectorized()) { MIN_PARALLEL_BYTES } else { 32 << 10 };
+        let threshold = if nearest_l.as_ref().is_some_and(|map| map.is_vectorized()) { min_parallel_bytes() } else { 32 << 10 };
         chunks_mut_above(&mut pixels, row_bytes * 16, threshold, |band, rows| {
             for (i, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
                 let y = (band * 16 + i) as f64;

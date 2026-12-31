@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from io import BytesIO
 from typing import TYPE_CHECKING
 
@@ -7,7 +8,7 @@ import pytest
 from helpers import encode_image, png_chunk
 from PIL import Image as PillowImage
 
-from blanket import CodecResourceLimitError, CorruptImageError, Image, ImageFile, ImageGpu, ImagePalette, UnsupportedCodecError, Video, _blanket, config
+from blanket import CodecResourceLimitError, CorruptImageError, Image, ImageFile, ImageFilter, ImageGpu, ImagePalette, UnsupportedCodecError, Video, _blanket, config
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -228,6 +229,21 @@ def test_toggle_determinism() -> None:
     assert not config.is_deterministic()
     config.reset()
     assert config.is_deterministic() == initial
+
+
+def test_min_parallel_bytes() -> None:
+    initial = config.get_min_parallel_bytes()
+    image = Image.linear_gradient("L").resize((512, 512))
+    expected = image.filter(ImageFilter.GaussianBlur(2)).tobytes()
+    for value, size in [(1, 1), ("4 MiB", 4 * 1024**2), (sys.maxsize, sys.maxsize)]:
+        config.set_min_parallel_bytes(value)
+        assert config.get_min_parallel_bytes() == size
+        assert image.filter(ImageFilter.GaussianBlur(2)).tobytes() == expected
+    for value, error in [(0, ValueError), (True, TypeError), ("1 XB", ValueError)]:
+        with pytest.raises(error):
+            config.set_min_parallel_bytes(value)
+    config.reset()
+    assert config.get_min_parallel_bytes() == initial
 
 
 def test_image_limit() -> None:

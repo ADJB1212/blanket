@@ -1,7 +1,7 @@
 //! Shared byte and wide-sample image histograms.
 #![feature(portable_simd)]
 
-use blanket_core::parallel::{CHUNK_PIXELS, MIN_PARALLEL_BYTES, should_parallel};
+use blanket_core::parallel::{CHUNK_PIXELS, min_parallel_bytes, should_parallel};
 use blanket_core::{Image, PixelMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -167,7 +167,7 @@ fn histogram<const C: usize>(source: &[u8], mask: Option<&[u8]>) -> Vec<u64> {
         }
         bins
     };
-    let bins = if should_parallel(source.len(), CHUNK_PIXELS * C, MIN_PARALLEL_BYTES) {
+    let bins = if should_parallel(source.len(), CHUNK_PIXELS * C, min_parallel_bytes()) {
         source.par_chunks(CHUNK_PIXELS * C).enumerate().map(|(i, bytes)| count(i * CHUNK_PIXELS, bytes)).reduce(
             || [[0; 256]; C],
             |mut total, bins| {
