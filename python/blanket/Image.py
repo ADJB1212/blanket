@@ -1601,7 +1601,10 @@ class Image:
         """Copy the Python palette to the native indexed raster when present."""
         palette = self.palette
         if palette is not None and self.mode in ("P", "PA"):
-            self._native.set_palette(palette.mode, palette.tobytes())
+            entries = palette.tobytes()
+            # Avoid a mutable borrow that would conflict with concurrent readers.
+            if self._native.palette_data() != (palette.mode, entries):
+                self._native.set_palette(palette.mode, entries)
 
     def copy(self) -> Image:
         """

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import struct
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from random import Random
 from threading import Event, Thread
@@ -47,6 +48,13 @@ def assert_python_progress[T](operation: Callable[[], T], *, timeout: float = 5.
         start.set()
         thread.join(5)
         assert not thread.is_alive()
+
+
+def test_concurrent_reads_of_one_indexed_image() -> None:
+    image = Image.new("RGB", (2048, 2048), "red").quantize(4)
+    expected = image.convert("RGB")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert all(pool.map(lambda _: image.convert("RGB") == expected and image.copy().mode == "P", range(100)))
 
 
 def test_copy_on_write_releases_gil() -> None:
