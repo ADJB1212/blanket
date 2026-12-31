@@ -71,6 +71,12 @@ impl Decoder {
         if !matches!(scale, 1 | 2 | 4 | 8) {
             return Err("invalid JPEG scale".into());
         }
+        // libjpeg-turbo ignores the scale for lossless streams and would write
+        // full-size rows into the reduced buffer, so reduce those afterward.
+        // SAFETY: the decoder is live and its header was read above.
+        if (scale != 1 || color == OutputColor::Grayscale) && unsafe { raw::tj3Get(self.0, raw::TJPARAM_TJPARAM_LOSSLESS as i32) } == 1 {
+            return reduce(&self.decode(&data)?, scale, color);
+        }
         // SAFETY: the decoder is live and the factor is supported by TurboJPEG.
         if unsafe { raw::tj3SetScalingFactor(self.0, raw::tjscalingfactor { num: 1, denom: scale as i32 }) } != 0 {
             return Err(self.error());
@@ -100,4 +106,35 @@ impl Decoder {
         }
         Image::from_pixels(width, height, mode, pixels, Some("JPEG".into())).map_err(|e| e.to_string())
     }
+}
+
+/// Average whole blocks to match the dimensions of a scaled lossy decode.
+fn reduce(image: &Image, scale: u32, color: OutputColor) -> Result<Image, String> {
+    let source = image.pixel_data().map_err(|e| e.to_string())?;
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    let channels = image.pixel_mode().channels();
+    let gray = color == OutputColor::Grayscale && image.pixel_mode() == PixelMode::Rgb;
+    let mode = if gray { PixelMode::L } else { image.pixel_mode() };
+    let scale = scale as usize;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(width.div_ceil(scale) * height.div_ceil(scale) * mode.channels()).map_err(|e| e.to_string())?;
+    for top in (0..height).step_by(scale) {
+        let bottom = (top + scale).min(height);
+        for left in (0..width).step_by(scale) {
+            let right = (left + scale).min(width);
+            let count = ((bottom - top) * (right - left)) as u32;
+            let mut mean = [0_u32; 4];
+            for (channel, mean) in mean[..channels].iter_mut().enumerate() {
+                let sum: u32 =
+                    (top..bottom).flat_map(|y| (left..right).map(move |x| (y * width + x) * channels + channel)).map(|i| u32::from(source[i])).sum();
+                *mean = (sum + count / 2) / count;
+            }
+            if gray {
+                pixels.push(((mean[0] * 19595 + mean[1] * 38470 + mean[2] * 7471 + 0x8000) >> 16) as u8);
+            } else {
+                pixels.extend(mean[..channels].iter().map(|&value| value as u8));
+            }
+        }
+    }
+    Image::from_pixels(width.div_ceil(scale) as u32, height.div_ceil(scale) as u32, mode, pixels, Some("JPEG".into())).map_err(|e| e.to_string())
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 from io import BytesIO
 
 import pytest
@@ -22,6 +23,29 @@ def test_jpeg_draft_matches_decoder(source_mode: str, mode: str | None, size: tu
         assert_pixels_equal(actual, expected)
         assert actual.draft(mode, size) is None
     assert Image.open(BytesIO(encoded)).tobytes() == PillowImage.open(BytesIO(encoded)).tobytes()
+
+
+@pytest.mark.parametrize("components", [1, 3])
+@pytest.mark.parametrize("mode", ["L", None])
+def test_lossless_jpeg_draft_is_bounded(components: int, mode: str | None) -> None:
+    def segment(marker: int, payload: bytes) -> bytes:
+        return bytes([255, marker]) + struct.pack(">H", len(payload) + 2) + payload
+
+    # Predictive coding with all-zero differences leaves every sample at 128.
+    size = 805
+    names = b"RGB" if components == 3 else b"\x01"
+    frame = struct.pack(">BHHB", 8, size, size, components) + b"".join(bytes([name, 0x11, 0]) for name in names)
+    scan = bytes([components]) + b"".join(bytes([name, 0]) for name in names) + bytes([1, 0, 0])
+    data = b"\xff\xd8" + segment(0xC3, frame) + segment(0xC4, bytes([0, 1] + [0] * 16)) + segment(0xDA, scan) + bytes((size * size * components + 7) // 8) + b"\xff\xd9"
+    image = Image.open(BytesIO(data))
+    source_mode = image.mode
+    image.draft(mode, (100, 100))
+    assert image.size == (101, 101)
+    assert image.mode == (mode or source_mode)
+    assert set(image.tobytes()) == {128}
+    thumbnail = Image.open(BytesIO(data))
+    thumbnail.thumbnail((20, 20))
+    assert thumbnail.size == (20, 20) and set(thumbnail.tobytes()) == {128}
 
 
 @pytest.mark.parametrize("format", ["JPEG", "WEBP"])
