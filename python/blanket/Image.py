@@ -1919,8 +1919,8 @@ class Image:
                     info[key] = deepcopy(value)
         else:
             info = {key: value.copy() if isinstance(value, list) else value for key, value in source.items()}
-        if self._exif is not None:
-            info["exif"] = self._metadata_value("exif")
+        if self._exif is not None and ((value := self._metadata_value("exif")) or exif_source(info) is not None):
+            info["exif"] = value
         return info
 
     def _lut_transparency(self) -> list[int] | None:

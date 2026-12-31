@@ -270,6 +270,14 @@ def test_exif_rejects_cycles_and_excessive_tags() -> None:
     assert_raises(ValueError, exif.tobytes, match="too many")
 
 
+def test_reading_absent_exif_does_not_add_metadata() -> None:
+    image = Image.new("L", (1, 1))
+    assert not image.getexif()
+    assert image.copy().info == {}
+    image.info["exif"] = b""
+    assert image.copy().info == {"exif": b""}
+
+
 @pytest.mark.parametrize("options", [{"append_images": 1}, {"default_image": 1}, {"default_image": True}, {"duration": "20"}])
 def test_sequence_control_types(options: dict) -> None:
     assert_raises((TypeError, ValueError), lambda: Image.new("RGB", (1, 1)).save(BytesIO(), "PNG", save_all=True, **options))
