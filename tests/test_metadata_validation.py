@@ -137,6 +137,16 @@ def test_split_xmp_orientation_is_removed_after_transpose():
     assert image.info["xmp"][0] == b"prefix tiff:Orient"
 
 
+def test_malformed_thumbnail_directory_keeps_primary_exif() -> None:
+    exif = Image.Exif()
+    exif.load(b"II*\0" + struct.pack("<IHHHIII", 8, 1, 274, 3, 1, 6, 60000))
+    assert dict(exif) == {274: 6}
+    assert exif.thumbnail is None
+    reloaded = Image.Exif()
+    reloaded.load(exif.tobytes())
+    assert dict(reloaded) == {274: 6}
+
+
 def test_raw_exif_profile_and_xmp_orientation() -> None:
     exif = Image.Exif()
     exif.load(b"")

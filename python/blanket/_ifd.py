@@ -171,7 +171,10 @@ class Exif(MutableMapping[int, object]):
         self._raw = view
         self._data, self._next = self._read_ifd(offset, 0)
         if self._next:
-            self._load_thumbnail(self._next)
+            try:
+                self._load_thumbnail(self._next)
+            except ValueError:
+                self._next = 0
 
     def _load_thumbnail(self, offset: int) -> None:
         """Read IFD1 and retain thumbnail bytes when their bounds are valid."""
