@@ -36,6 +36,17 @@ def test_threshold_clips_edges(dtype: str) -> None:
             assert mask.getpixel((x, y)) == 255 * (samples[y, x] > window.mean() - 0.25)
 
 
+@pytest.mark.parametrize("shape", [(1, 17), (17, 1), (40, 9), (23, 31)])
+@pytest.mark.parametrize("radius", [1, 2, 7, 30])
+def test_float_threshold_recovers_after_large_samples(shape: tuple[int, int], radius: int) -> None:
+    samples = np.random.default_rng(7).normal(size=shape).astype(np.float32)
+    samples.flat[samples.size // 3] = 1e30
+    mask = np.asarray(ImageOps.adaptive_threshold(Image.fromarray(samples), 2 * radius + 1, 0))
+    for y, x in np.ndindex(shape):
+        window = samples[max(0, y - radius) : y + radius + 1, max(0, x - radius) : x + radius + 1].astype(np.float64)
+        assert mask[y, x] == 255 * (samples[y, x] > window.mean())
+
+
 @pytest.mark.parametrize("dtype", ["u1", ">u2"])
 def test_threshold_matches_serial_columns_across_bands(dtype: str) -> None:
     pixels = np.random.default_rng(3).integers(0, 256, (531, 513), dtype=np.uint8).astype(dtype)

@@ -62,7 +62,7 @@ fn ops_adaptive_threshold(py: Python<'_>, image: &Image, size: u32, offset: f64)
                     PixelMode::L if image.bit_depth() == 8 => threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(bytes[index])),
                     PixelMode::F => {
                         let values = bytes.as_chunks::<4>().0;
-                        threshold_rows(output, (w, h), start, radius, offset, |index| f64::from(f32::from_le_bytes(values[index])))
+                        threshold_floats(output, (w, h), radius, offset, |index| f64::from(f32::from_le_bytes(values[index])))
                     }
                     PixelMode::I => {
                         let values = bytes.as_chunks::<4>().0;
@@ -118,6 +118,73 @@ fn threshold_rows(
                 total += columns[right];
                 right += 1;
             }
+            let mean = total / ((right - left) * (bottom - top)) as f64;
+            *dst = if sample(y * w + x) > mean - offset { 255 } else { 0 };
+        }
+    }
+    Ok(())
+}
+
+/// Threshold without subtracting samples, which would leave rounding errors behind large ones.
+///
+/// Rows and columns are split into window-sized blocks. Each window is the tail of
+/// one block plus the head of the next, or touches an end of a single block.
+fn threshold_floats(output: &mut [u8], (w, h): (usize, usize), radius: usize, offset: f64, sample: impl Fn(usize) -> f64) -> PyResult<()> {
+    let window = radius * 2 + 1;
+    let block_rows = window.min(h);
+    let mut tails = reserved(block_rows * w)?;
+    tails.resize(block_rows * w, 0.0);
+    let mut row_tails = reserved(w)?;
+    row_tails.resize(w, 0.0);
+    let mut heads = row_tails.clone();
+    let mut columns = row_tails.clone();
+    let mut loaded = None;
+    let mut next = 0;
+    for (y, row) in output.chunks_exact_mut(w).enumerate() {
+        let (top, bottom) = (y.saturating_sub(radius), h.min(y + radius + 1));
+        while next < bottom {
+            for (x, head) in heads.iter_mut().enumerate() {
+                *head = sample(next * w + x) + if next % window == 0 { 0.0 } else { *head };
+            }
+            next += 1;
+        }
+        let split = (bottom - 1) / window != top / window;
+        if top % window == 0 {
+            columns.copy_from_slice(&heads);
+        } else {
+            let first = top / window * window;
+            if loaded != Some(first) {
+                let last = h.min(first + window) - 1;
+                for line in (first..=last).rev() {
+                    let start = (line - first) * w;
+                    for x in 0..w {
+                        tails[start + x] = sample(line * w + x) + if line == last { 0.0 } else { tails[start + w + x] };
+                    }
+                }
+                loaded = Some(first);
+            }
+            for ((sum, &tail), &head) in columns.iter_mut().zip(&tails[(top - first) * w..]).zip(&heads) {
+                *sum = if split { tail + head } else { tail };
+            }
+        }
+        for x in (0..w).rev() {
+            row_tails[x] = columns[x] + if x + 1 == w || (x + 1) % window == 0 { 0.0 } else { row_tails[x + 1] };
+        }
+        // Turn the column sums into block heads in place.
+        for x in 1..w {
+            if x % window != 0 {
+                columns[x] += columns[x - 1];
+            }
+        }
+        for (x, dst) in row.iter_mut().enumerate() {
+            let (left, right) = (x.saturating_sub(radius), w.min(x + radius + 1));
+            let total = if left % window == 0 {
+                columns[right - 1]
+            } else if (right - 1) / window == left / window {
+                row_tails[left]
+            } else {
+                row_tails[left] + columns[right - 1]
+            };
             let mean = total / ((right - left) * (bottom - top)) as f64;
             *dst = if sample(y * w + x) > mean - offset { 255 } else { 0 };
         }
