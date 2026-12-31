@@ -52,7 +52,7 @@ def run(image: Image.Image, steps: tuple[Step, ...], seed: int | None, device: s
                 if records is not None:
                     records.append(record)
                 if isinstance(record, CropReplay):
-                    resident = resident.crop(record.box).resize(record.size, record.resample)
+                    resident = resident._resize_box(record.size, record.resample, record.box)
                 else:
                     for name, factor in record.adjustments:
                         if factor == 1 or name == "hue":

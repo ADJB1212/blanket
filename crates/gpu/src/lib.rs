@@ -133,13 +133,20 @@ pub fn lut_controls(size: [u32; 3], channels: u32, table: &[f32], floating: bool
 }
 
 pub fn resize_weights(input: u32, output: u32, method: u8, floating: bool) -> Result<(u32, Vec<f32>), GpuError> {
-    if input == 0 || output == 0 || method > resampling::HAMMING {
+    resize_weights_in(input, [0, input], output, method, floating)
+}
+
+/// Resample `bounds` of the axis, letting taps reach samples outside them.
+pub fn resize_weights_in(input: u32, bounds: [u32; 2], output: u32, method: u8, floating: bool) -> Result<(u32, Vec<f32>), GpuError> {
+    let [first, last] = bounds;
+    if first >= last || last > input || output == 0 || method > resampling::HAMMING {
         return Err(GpuError::invalid("invalid resize arguments"));
     }
     if input > MAX_EXACT_F32_INDEX {
         return Err(GpuError::invalid("resize axis exceeds GPU weight index precision"));
     }
-    let scale = f64::from(input) / f64::from(output);
+    let origin = f64::from(first);
+    let scale = f64::from(last - first) / f64::from(output);
     let support = match method {
         resampling::NEAREST => 0.0,
         resampling::LANCZOS => LANCZOS_RADIUS,
@@ -155,9 +162,9 @@ pub fn resize_weights(input: u32, output: u32, method: u8, floating: bool) -> Re
     result.resize(length, 0.0);
     if method == resampling::NEAREST {
         // Byte resize follows Pillow's accumulated coordinates; float resize uses direct coordinates.
-        let mut position = 0.5 * scale;
+        let mut position = origin + 0.5 * scale;
         for (i, row) in result.chunks_exact_mut(stride).enumerate() {
-            let center = if floating { (i as f64 + 0.5) * f64::from(input) / f64::from(output) } else { position };
+            let center = if floating { origin + (i as f64 + 0.5) * f64::from(last - first) / f64::from(output) } else { position };
             row[weights::START] = (center.floor() as u32).min(input - 1) as f32;
             row[weights::COUNT] = 1.0;
             row[weights::HEADER_LEN] = 1.0;
@@ -170,7 +177,7 @@ pub fn resize_weights(input: u32, output: u32, method: u8, floating: bool) -> Re
     raw.try_reserve_exact(stride - weights::HEADER_LEN)
         .map_err(|error| GpuError::with_source(GpuErrorKind::Allocation, "cannot allocate resize taps", &error))?;
     for (i, row) in result.chunks_exact_mut(stride).enumerate() {
-        let center = (i as f64 + 0.5) * scale;
+        let center = origin + (i as f64 + 0.5) * scale;
         let left = ((center - support + 0.5) as i64).clamp(0, i64::from(input)) as usize;
         let right = ((center + support + 0.5) as i64).clamp(0, i64::from(input)) as usize;
         row[weights::START] = left as f32;
@@ -263,6 +270,17 @@ mod tests {
             let (stride, rows) = resize_weights(1, 31, method, false).unwrap();
             assert_eq!(stride, 3);
             assert!(rows.as_chunks::<3>().0.iter().all(|row| *row == [0.0, 1.0, 1.0]));
+        }
+    }
+
+    #[test]
+    fn bounded_resize_rows_sample_neighbors() {
+        let (stride, rows) = resize_weights_in(6, [2, 4], 4, resampling::BILINEAR, true).unwrap();
+        assert!(valid_resize_weights(6, 4, stride as usize, &rows));
+        assert_eq!(&rows[..4], &[1.0, 2.0, 0.25, 0.75]);
+        assert_eq!(&rows[3 * stride as usize..][..4], &[3.0, 2.0, 0.75, 0.25]);
+        for bounds in [[2, 2], [4, 2], [2, 7]] {
+            assert!(resize_weights_in(6, bounds, 4, resampling::BILINEAR, true).is_err());
         }
     }
 

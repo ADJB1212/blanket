@@ -80,6 +80,24 @@ def test_seeded_gpu_batch_replay(device, tmp_path):
         assert list(actual.tobytes()) == pytest.approx(list(expected.tobytes()), abs=3)
 
 
+@pytest.mark.parametrize(("mode", "depth"), [("L", 8), ("RGBA", 8), ("RGB", 12), ("RGB;F", 32)])
+@pytest.mark.parametrize("resample", list(Image.Resampling)[:6])
+@pytest.mark.parametrize("size", [(16, 8), (61, 47), (5, 40)])
+def test_random_resized_crop_samples_neighbors(device, mode, depth, resample, size):
+    count = 47 * 39 * Image.getmodebands(mode)
+    code = {8: "B", 32: "f"}.get(depth, "H")
+    values = [(i * i * 31 + i * 7) % 251 for i in range(count)]
+    values = [v / 251 for v in values] if depth == 32 else [v * ((1 << depth) - 1) // 251 for v in values]
+    source = Image.frombytes(mode, (47, 39), struct.pack(f"{count}{code}", *values), bit_depth=depth)
+    step = ImageBatch.RandomResizedCrop(size, scale=(0.1, 0.5), resample=resample)
+    for seed in range(3):
+        expected = ImageBatch.Pipeline([step], seed=seed)(source)
+        actual = ImageBatch.Pipeline([step], seed=seed, device=device)(source)
+        samples = size[0] * size[1] * Image.getmodebands(mode)
+        tolerance = 2e-5 if depth == 32 else 1
+        assert struct.unpack(f"{samples}{code}", actual.tobytes()) == pytest.approx(struct.unpack(f"{samples}{code}", expected.tobytes()), abs=tolerance)
+
+
 def test_gpu_batch_residency_and_overlap(device, monkeypatch):
     barrier = Barrier(2, timeout=15)
     uploads, downloads = [], []

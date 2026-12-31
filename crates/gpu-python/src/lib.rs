@@ -85,9 +85,9 @@ fn _gpu_unsigned_image(py: Python<'_>, image: &blanket_core::Image, depth: u8, e
 }
 
 #[pyfunction]
-#[pyo3(signature = (input, output, method, floating=false))]
-fn _gpu_weights(py: Python<'_>, input: u32, output: u32, method: u8, floating: bool) -> PyResult<(u32, Vec<f32>)> {
-    py.detach(|| blanket_gpu::resize_weights(input, output, method, floating)).map_err(gpu_value_error)
+#[pyo3(signature = (input, output, method, floating=false, bounds=None))]
+fn _gpu_weights(py: Python<'_>, input: u32, output: u32, method: u8, floating: bool, bounds: Option<[u32; 2]>) -> PyResult<(u32, Vec<f32>)> {
+    py.detach(|| blanket_gpu::resize_weights_in(input, bounds.unwrap_or([0, input]), output, method, floating)).map_err(gpu_value_error)
 }
 
 #[pyfunction]
@@ -418,7 +418,8 @@ mod native {
             let image = self.context.paste(&self.image, &source.image, mask.map(|mask| &mask.image), position).map_err(gpu_value_error)?;
             Ok(Self { context: self.context, image })
         }
-        fn resize_axis(&self, py: Python<'_>, target: u32, method: u8, axis: u32) -> PyResult<Self> {
+        #[pyo3(signature = (target, method, axis, bounds=None))]
+        fn resize_axis(&self, py: Python<'_>, target: u32, method: u8, axis: u32, bounds: Option<[u32; 2]>) -> PyResult<Self> {
             let d = self.image.descriptor();
             if axis > VERTICAL {
                 return Err(PyValueError::new_err("invalid resize axis"));
@@ -427,7 +428,8 @@ mod native {
             output.byte_len().map_err(gpu_value_error)?;
             py.detach(|| {
                 let input = if axis == HORIZONTAL { d.width } else { d.height };
-                let (kernel, values) = blanket_gpu::resize_weights(input, target, method, d.float).map_err(gpu_value_error)?;
+                let (kernel, values) =
+                    blanket_gpu::resize_weights_in(input, bounds.unwrap_or([0, input]), target, method, d.float).map_err(gpu_value_error)?;
                 self.run(self, [d.width, d.height, d.channels, output.width, output.height, operation::RESIZE, kernel, axis], values)
             })
         }

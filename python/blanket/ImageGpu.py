@@ -1338,25 +1338,54 @@ class GpuImage:
             if transfer == "srgb":
                 result = result._run(23, k=1)
             return result.convert(self.mode)
-        if size == self.size and not _MODES[self.mode][1]:
+        return self._resample(size, resample, (0, 0, *self.size), self.size, premultiply_alpha)
+
+    def _resize_box(self, size: tuple[int, int], resample: int, box: tuple[int, int, int, int]) -> GpuImage:
+        """Resize an in-bounds rectangle, sampling its neighbors at the edges like the CPU's box argument."""
+        self._check()
+        _validate(size, self.mode)
+        area = list(box)
+        for axis in (0, 1):
+            extent = box[axis + 2] - box[axis]
+            if extent != size[axis]:
+                # Lanczos has the widest support, three source pixels before downsampling expansion.
+                # Nearest keeps the whole axis because its accumulated coordinates depend on the origin.
+                margin = 3 * max(1, -(-extent // size[axis])) + 1 if resample != 0 else self.size[axis]
+                area[axis] = max(0, box[axis] - margin)
+                area[axis + 2] = min(self.size[axis], box[axis + 2] + margin)
+        left, top, right, bottom = area
+        source = self if (left, top, right, bottom) == (0, 0, *self.size) else self.crop((left, top, right, bottom))
+        return source._resample(size, resample, (box[0] - left, box[1] - top, box[2] - left, box[3] - top), self.size, True)
+
+    def _resample(self, size: tuple[int, int], resample: int, box: tuple[int, int, int, int], original: tuple[int, int], premultiply_alpha: bool) -> GpuImage:
+        """
+        Filter each axis whose box extent differs from the target.
+
+        Other axes must span the image. The uncropped original size selects the
+        pass order, which affects byte rounding, exactly as on the CPU.
+
+        """
+        extent = (box[2] - box[0], box[3] - box[1])
+        if size == extent and not _MODES[self.mode][1]:
             return self._run(6)
         floating = _MODES[self.mode][1]
         has_alpha = _MODES[self.mode][0] in (2, 4)
         alpha = has_alpha and (resample != 0 or floating) and (premultiply_alpha or not floating)
         clamp_alpha = has_alpha and floating and not premultiply_alpha
         result = self._run(4) if alpha else (self._run(24) if clamp_alpha else self)
-        axes = (1, 0) if resample != 0 and self.size[1] - size[1] > 0 and self.size[1] - size[1] > (self.size[0] - size[0]) * 2 else (0, 1)
+        axes = (1, 0) if resample != 0 and original[1] - size[1] > 0 and original[1] - size[1] > (original[0] - size[0]) * 2 else (0, 1)
         if size[axes[0]] * self.size[axes[1]] > _blanket._max_gpu_pixels():
             axes = axes[::-1]
         for axis in axes:
             target = (size[0], result.size[1]) if axis == 0 else (result.size[0], size[1])
-            if result.size[axis] != target[axis]:
+            if extent[axis] != size[axis]:
+                bounds = (box[axis], box[axis + 2])
                 if result.runtime == "native":
                     result = result._float32()
-                    resource = cast("MetalImage", result._resource).resize_axis(target[axis], resample, axis)
+                    resource = cast("MetalImage", result._resource).resize_axis(target[axis], resample, axis, bounds)
                     result = GpuImage(resource, target, result.mode, result.runtime, result.info.copy(), unified_memory=result.unified_memory)
                 else:
-                    stride, weights = _blanket._gpu_weights(result.size[axis], target[axis], resample, floating)
+                    stride, weights = _blanket._gpu_weights(result.size[axis], target[axis], resample, floating, bounds)
                     result = result._run(0, size=target, k=stride, axis=axis, values=weights)
         if result is self:
             return self._run(6)

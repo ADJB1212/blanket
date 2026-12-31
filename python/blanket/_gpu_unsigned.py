@@ -253,6 +253,10 @@ class GpuUnsignedImage:
         """
         return self._result(self._image.resize(size, resample, linear_light=linear_light))
 
+    def _resize_box(self, size: tuple[int, int], resample: int, box: tuple[int, int, int, int]) -> GpuUnsignedImage:
+        """Resize an in-bounds rectangle, sampling its neighbors at the edges like the CPU's box argument."""
+        return self._result(self._image._resize_box(size, resample, box))
+
     def crop(self, box: tuple[int, int, int, int]) -> GpuUnsignedImage:
         """
         Copy a resident rectangle, filling outside-source samples with zero.
