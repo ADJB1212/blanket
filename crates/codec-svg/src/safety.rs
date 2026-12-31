@@ -178,6 +178,9 @@ pub(super) fn parse_options(input: &[u8], limits: Limits, options: RenderOptions
     parse_inner(input, &mut Budget { limits, input: 0, nodes: 0, images: 0, pixels: 0, working: 0, options, validate_samples }, 0)
 }
 
+// XML parsers compare every pair of an element's attribute names.
+const MAX_ATTRIBUTES: usize = 256;
+
 fn scan(text: &str, budget: &mut Budget) -> Result<(), Error> {
     let mut reader = Reader::from_str(text);
     let mut depth = 0usize;
@@ -192,7 +195,10 @@ fn scan(text: &str, budget: &mut Budget) -> Result<(), Error> {
                 if depth >= budget.limits.xml_depth {
                     return Err(Error::Limit("XML depth"));
                 }
-                for attribute in element.attributes() {
+                for (index, attribute) in element.attributes().enumerate() {
+                    if index >= MAX_ATTRIBUTES {
+                        return Err(Error::Limit("attributes"));
+                    }
                     let attribute = attribute.map_err(|_| Error::Corrupt("XML attribute"))?;
                     if attribute.value.len() > budget.limits.attribute_bytes {
                         return Err(Error::Limit("attribute bytes"));
