@@ -74,6 +74,19 @@ def test_external_jpeg2000_16bit(raw_codestream: bool) -> None:
     assert_image_properties(actual, bit_depth=16, pixels=raw)
 
 
+@pytest.mark.parametrize(("depth", "expected"), [(4, [0, 85, 170, 255]), (8, [0, 5, 10, 15]), (16, [0, 5, 10, 15])])
+def test_jpeg2000_palette_sets_the_sample_depth(depth: int, expected: list[int]) -> None:
+    data = image_buffer(Image.frombytes("L", (4, 1), bytes(range(4))), "JPEG2000").getvalue()
+    entries = b"".join(value.to_bytes(2 if depth > 8 else 1, "big") for value in (0, 5, 10, 15))
+    palette = struct.pack(">I4sHBB", 12 + len(entries), b"pclr", 4, 1, depth - 1) + entries + struct.pack(">I4sHBB", 12, b"cmap", 0, 1, 0)
+    start = data.index(b"jp2h") - 4
+    size = int.from_bytes(data[start : start + 4], "big")
+    header = (size + len(palette)).to_bytes(4, "big") + data[start + 4 : start + size] + palette
+    with Image.open(BytesIO(data[:start] + header + data[start + size :])) as image:
+        assert [image.getpixel((x, 0)) for x in range(4)] == expected
+        assert image.bit_depth == (16 if depth > 8 else 8)
+
+
 @pytest.mark.parametrize("mode", ["I;16", "I;16L", "I;16B"])
 @pytest.mark.parametrize("format", ["PPM", "PAM", "JPEG2000"])
 def test_extended_integer_save(mode: str, format: str) -> None:

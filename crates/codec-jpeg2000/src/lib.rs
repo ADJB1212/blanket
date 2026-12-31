@@ -248,6 +248,11 @@ pub fn decode_jpeg2000(data: &[u8]) -> Result<Image, DecodeError> {
         if components.iter().any(|c| c.data.is_null() || c.w != width || c.h != height) {
             return Err("invalid JPEG 2000 component data".into());
         }
+        // Palette expansion replaces the component precision.
+        let depth = components[0].prec;
+        if !(1..=16).contains(&depth) || components.iter().any(|c| c.prec != depth || c.sgnd != 0) {
+            return Err(DecodeError::from("unsupported JPEG 2000 palette precision").with_kind(CodecErrorKind::Unsupported));
+        }
         let count = width as usize * height as usize;
         let planes: Vec<_> = components.iter().map(|c| std::slice::from_raw_parts(c.data, count)).collect();
         let mode = match channels {
