@@ -18,6 +18,15 @@ def test_webp_ignores_metadata_outside_riff(extra):
     assert "xmp" not in read_metadata(data, "WEBP")
 
 
+def test_webp_stores_exif_without_the_jpeg_prefix() -> None:
+    exif = Image.Exif()
+    exif[271] = "camera"
+    data = Image.new("L", (1, 1)).encode("WEBP", exif=exif)
+    start = data.index(b"EXIF") + 8
+    assert data[start : start + 2] in (b"II", b"MM")
+    assert Image.open(BytesIO(data)).getexif()[271] == "camera"
+
+
 @pytest.mark.parametrize("unit,expected", [(2, (300, 200)), (3, (762, 508))])
 def test_jpeg_exif_preserves_asymmetric_resolution(unit, expected):
     exif = Image.Exif()

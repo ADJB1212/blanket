@@ -326,7 +326,7 @@ fn write_metadata_buffer(data: Cow<'_, [u8]>, format: &str, exif: &[u8], xmp: &[
                 pos = end;
             }
             if !exif.is_empty() {
-                chunk(&mut output, b"EXIF", exif, true)?;
+                chunk(&mut output, b"EXIF", tiff, true)?;
             }
             if !xmp.is_empty() {
                 chunk(&mut output, b"XMP ", xmp, true)?;
