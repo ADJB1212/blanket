@@ -280,6 +280,16 @@ def test_sequence_rejects_unsupported_mode() -> None:
     assert_raises(ValueError, lambda: Image.frombytes("L", (1, 1), b"\x01\0", bit_depth=16).save(BytesIO(), "GIF", save_all=True), match="high-bit-depth")
 
 
+@pytest.mark.parametrize("value", [b"after", b"after\0", "after"])
+def test_exif_ascii_tags_accept_bytes(value: bytes | str) -> None:
+    exif = Image.Exif()
+    exif[305] = "before"
+    exif.load(exif.tobytes())
+    exif[305] = value
+    exif.load(exif.tobytes())
+    assert exif[305] == "after"
+
+
 def test_single_frame_animation_controls() -> None:
     output = image_buffer(Image.new("RGB", (1, 1), "red"), "GIF", duration=40)
     image = Image.open(output)

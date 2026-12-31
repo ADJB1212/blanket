@@ -50,7 +50,8 @@ def _infer_type(value: object) -> int:
 def _pack_value(value: object, kind: int, endian: str) -> tuple[bytes, int]:
     """Encode one TIFF field and report its element count."""
     if kind == 2:
-        raw = str(value).encode("ascii", "replace") + b"\0"
+        text = bytes(value).rstrip(b"\0") if isinstance(value, (bytes, bytearray)) else str(value).encode("ascii", "replace")
+        raw = text + b"\0"
         return raw, len(raw)
     if kind == 7 or (kind == 1 and isinstance(value, bytes)):
         raw = bytes(cast("BytesInput", value))
