@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import struct
+
 import pytest
 from helpers import assert_image_properties, assert_raises, image_pair, patterned_pair
 from PIL import Image as PILImage, ImageTransform
@@ -86,6 +88,24 @@ def test_nearest_warp_fractional_clipped(mode: str, fillcolor: object, method: i
     image, reference = patterned_pair(mode, (13, 9), divisor=7)
     actual = image.transform((25, 18), method, data, Image.Resampling.NEAREST, fillcolor=fillcolor)
     expected = reference.transform((25, 18), method, data, PILImage.Resampling.NEAREST, fillcolor=fillcolor)
+    assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB", "RGBA", "F"])
+@pytest.mark.parametrize("resample", [0, 2, 3])
+@pytest.mark.parametrize("box", [(-4, 0, -1, 4), (9, 0, 12, 4), (0, -5, 4, -1), (-4, -2, 4, 5)])
+def test_mesh_boxes_outside_canvas(mode: str, resample: int, box: tuple[int, int, int, int]) -> None:
+    raw = b"".join(struct.pack("f", i * 3) for i in range(64)) if mode == "F" else bytes(range(64)) * len(mode)
+    image, reference = Image.frombytes(mode, (8, 8), raw), PILImage.frombytes(mode, (8, 8), raw)
+    data = [(box, (0, 0, 0, 8, 8, 8, 8, 0))]
+    assert image.transform((8, 8), Image.MESH, data, resample).tobytes() == reference.transform((8, 8), PILImage.Transform.MESH, data, resample).tobytes()
+
+
+@pytest.mark.parametrize("matrix", [(0.7, 0.2, -2, -0.1, 1.2, 1), (1 / 3, 0, 0, 0, 1 / 7, 0), (0.1, 0.3, 0.5, -0.3, 0.1, 6)])
+def test_float_nearest_affine_matches_pillow(matrix: tuple[float, ...]) -> None:
+    raw = struct.pack("169f", *range(169))
+    actual = Image.frombytes("F", (13, 13), raw).transform((39, 41), Image.AFFINE, matrix)
+    expected = PILImage.frombytes("F", (13, 13), raw).transform((39, 41), PILImage.Transform.AFFINE, matrix)
     assert actual.tobytes() == expected.tobytes()
 
 

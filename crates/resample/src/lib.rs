@@ -658,20 +658,7 @@ fn resize(
     let result = py.detach(|| -> PyResult<Vec<u8>> {
         if method == 0 {
             let mut result = buffer(size, c)?;
-            let dx = f64::from(b[2] as f32 - b[0] as f32) / f64::from(size.0);
-            let dy = f64::from(b[3] as f32 - b[1] as f32) / f64::from(size.1);
-            let positions = |start: f64, step: f64, count: u32, limit: u32| {
-                let mut pos = start + 0.5 * step;
-                (0..count)
-                    .map(|_| {
-                        let value = (pos as usize).min(limit as usize - 1);
-                        pos += step;
-                        value
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let xs = positions(b[0], dx, size.0, image.width());
-            let ys = positions(b[1], dy, size.1, image.height());
+            let (xs, ys) = nearest_positions(b, size, image.width(), image.height());
             match image.pixel_mode() {
                 PixelMode::One | PixelMode::L => resize_nearest::<1>(source, &mut result, image.width(), &xs, &ys, progress),
                 PixelMode::La | PixelMode::PremulLa | PixelMode::Pa => resize_nearest::<2>(source, &mut result, image.width(), &xs, &ys, progress),
@@ -762,13 +749,19 @@ fn resize_float_color<const C: usize>(
 }
 
 fn nearest_positions(bounds: [f64; 4], size: (u32, u32), src_width: u32, src_height: u32) -> (Vec<usize>, Vec<usize>) {
-    let xs = (0..size.0)
-        .map(|x| ((bounds[0] + (f64::from(x) + 0.5) * (bounds[2] - bounds[0]) / f64::from(size.0)) as usize).min(src_width as usize - 1))
-        .collect();
-    let ys = (0..size.1)
-        .map(|y| ((bounds[1] + (f64::from(y) + 0.5) * (bounds[3] - bounds[1]) / f64::from(size.1)) as usize).min(src_height as usize - 1))
-        .collect();
-    (xs, ys)
+    // Accumulated steps match Pillow at fractional boundaries, where direct multiplication can differ.
+    let positions = |start: f64, end: f64, count: u32, limit: u32| {
+        let step = f64::from(end as f32 - start as f32) / f64::from(count);
+        let mut position = start + 0.5 * step;
+        (0..count)
+            .map(|_| {
+                let value = (position as usize).min(limit as usize - 1);
+                position += step;
+                value
+            })
+            .collect()
+    };
+    (positions(bounds[0], bounds[2], size.0, src_width), positions(bounds[1], bounds[3], size.1, src_height))
 }
 
 fn resize_integer(image: &Image, size: (u32, u32), bounds: [f64; 4], method: u8, progress: &Progress) -> PyResult<Image> {
@@ -1353,6 +1346,18 @@ fn warp_nearest_row<const C: usize>(source: &[u8], row: &mut [u8], warp: &Neares
     }
 }
 
+/// Pillow uses 16.16 coordinates for nearest affine rotations when all
+/// corners fit, but leaves axis-aligned transforms in floating point.
+fn fixed_affine([a, b, c, d, e, f]: [f64; 6], size: (u32, u32)) -> Option<[i64; 6]> {
+    let (width, height) = (f64::from(size.0), f64::from(size.1));
+    let fits = |x: f64, y: f64| (a * x + b * y + c).abs() < 32768.0 && (d * x + e * y + f).abs() < 32768.0;
+    if (b == 0.0 && d == 0.0) || ![(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].iter().all(|&(x, y)| fits(x, y)) {
+        return None;
+    }
+    let fix = |v: f64| (v * 65536.0 + 0.5).floor() as i64;
+    Some([fix(a), fix(b), fix(c + a * 0.5 + b * 0.5), fix(d), fix(e), fix(f + d * 0.5 + e * 0.5)])
+}
+
 /// Reverse affine mapping, sharing the mesh interpolation and alpha kernels.
 #[pyfunction(signature = (image, size, matrix, method, fill, color_string=false))]
 pub fn ops_affine(
@@ -1361,18 +1366,29 @@ pub fn ops_affine(
     if matches!(image.pixel_mode(), PixelMode::RgbF | PixelMode::RgbaF) {
         return Err(PyValueError::new_err("affine transforms do not support float color images"));
     }
+    let [a, b, c, d, e, f] = matrix;
     if image.pixel_mode() == PixelMode::F {
         if ![0, 2, 3].contains(&method) || !matrix.iter().all(|v| v.is_finite()) || fill.len() != 4 {
             return Err(PyValueError::new_err("invalid affine transform"));
         }
         let source = image.raw_data()?;
         let mut pixels = buffer(size, 4)?;
-        let [a, b, c, d, e, f] = matrix;
+        let fixed = if method == 0 { fixed_affine(matrix, size) } else { None };
         py.detach(|| {
+            let mut origin = (c + b * 0.5 + a * 0.5, f + e * 0.5 + d * 0.5);
             for y in 0..size.1 as usize {
+                let mut position = origin;
+                origin = (origin.0 + b, origin.1 + e);
                 for x in 0..size.0 as usize {
-                    let sx = affine_coordinate(a, b, c, x as f64 + 0.5, y as f64 + 0.5);
-                    let sy = affine_coordinate(d, e, f, x as f64 + 0.5, y as f64 + 0.5);
+                    let (sx, sy) = if let Some([a, b, c, d, e, f]) = fixed {
+                        let (x, y) = (x as i64, y as i64);
+                        (((c + b * y + a * x) >> 16) as f64, ((f + e * y + d * x) >> 16) as f64)
+                    } else if method == 0 {
+                        position
+                    } else {
+                        (affine_coordinate(a, b, c, x as f64 + 0.5, y as f64 + 0.5), affine_coordinate(d, e, f, x as f64 + 0.5, y as f64 + 0.5))
+                    };
+                    position = (position.0 + a, position.1 + d);
                     let value = if sx >= 0.0 && sy >= 0.0 && sx < image.width() as f64 && sy < image.height() as f64 {
                         sample_float(source, image.width() as usize, image.height() as usize, sx, sy, method).to_le_bytes()
                     } else {
@@ -1392,16 +1408,9 @@ pub fn ops_affine(
     if method != 0 && color_string {
         premultiply_image(image.pixel_mode(), &mut fill);
     }
-    let [a, b, c, d, e, f] = matrix;
-    // Pillow uses 16.16 coordinates for nearest affine rotations when all
-    // corners fit, but leaves axis-aligned transforms in floating point.
-    let fixed = method == 0
-        && (b != 0.0 || d != 0.0)
-        && [(0.0, 0.0), (size.0 as f64, 0.0), (0.0, size.1 as f64), (size.0 as f64, size.1 as f64)]
-            .iter()
-            .all(|&(x, y)| (a * x + b * y + c).abs() < 32768.0 && (d * x + e * y + f).abs() < 32768.0);
-    let fix = |v: f64| (v * 65536.0 + 0.5).floor() as i64;
-    let coefficients = [fix(a), fix(b), fix(c + a * 0.5 + b * 0.5), fix(d), fix(e), fix(f + d * 0.5 + e * 0.5)];
+    let fixed = if method == 0 { fixed_affine(matrix, size) } else { None };
+    let coefficients = fixed.unwrap_or_default();
+    let fixed = fixed.is_some();
     let mut pixels = buffer(size, channels)?;
     if pixels.is_empty() {
         return output(image, size, pixels);

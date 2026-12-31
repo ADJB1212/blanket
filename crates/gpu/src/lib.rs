@@ -161,11 +161,10 @@ pub fn resize_weights_in(input: u32, bounds: [u32; 2], output: u32, method: u8, 
     result.try_reserve_exact(length).map_err(|error| GpuError::with_source(GpuErrorKind::Allocation, "cannot allocate resize weights", &error))?;
     result.resize(length, 0.0);
     if method == resampling::NEAREST {
-        // Byte resize follows Pillow's accumulated coordinates; float resize uses direct coordinates.
+        // Accumulate coordinates like Pillow and the CPU path.
         let mut position = origin + 0.5 * scale;
-        for (i, row) in result.chunks_exact_mut(stride).enumerate() {
-            let center = if floating { origin + (i as f64 + 0.5) * f64::from(last - first) / f64::from(output) } else { position };
-            row[weights::START] = (center.floor() as u32).min(input - 1) as f32;
+        for row in result.chunks_exact_mut(stride) {
+            row[weights::START] = (position.floor() as u32).min(input - 1) as f32;
             row[weights::COUNT] = 1.0;
             row[weights::HEADER_LEN] = 1.0;
             position += scale;
@@ -303,11 +302,11 @@ mod tests {
     }
 
     #[test]
-    fn nearest_positions_preserve_byte_and_float_evaluation_order() {
+    fn nearest_positions_accumulate_for_bytes_and_floats() {
         let (_, bytes) = resize_weights(24, 11, resampling::NEAREST, false).unwrap();
         let (_, floats) = resize_weights(24, 11, resampling::NEAREST, true).unwrap();
         assert_eq!(bytes.as_chunks::<3>().0.iter().map(|row| row[0] as u32).collect::<Vec<_>>(), [1, 3, 5, 7, 9, 11, 14, 16, 18, 20, 22]);
-        assert_eq!(floats[5 * 3], 12.0);
+        assert_eq!(floats, bytes);
     }
     #[test]
     fn blur_controls_match_fractional_box_weights() {

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import struct
+
 import pytest
 from helpers import assert_image_properties, assert_raises, image_pair
 from PIL import Image as PillowImage
@@ -105,6 +107,23 @@ def test_resize_closed_image() -> None:
     image = Image.frombytes("L", (3, 2), bytes(6))
     image.close()
     assert_raises(ValueError, lambda: image.resize((3, 2)))
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB", "LA", "RGBA", "F"])
+@pytest.mark.parametrize("box", [(5, 0, 5, 100), (0, 5, 100, 5)])
+def test_reduction_rejects_empty_box(mode: str, box: tuple[int, int, int, int]) -> None:
+    for image in image_pair(mode, (100, 100), bytes(40000 if mode == "F" else 10000 * len(mode))):
+        assert image.resize((1, 10), Image.Resampling.BILINEAR, box).size == (1, 10)
+        with pytest.raises(ValueError, match="empty"):
+            image.resize((1, 10), Image.Resampling.BILINEAR, box, 1.0)
+
+
+@pytest.mark.parametrize("mode", ["F", "I"])
+def test_scalar_nearest_accumulates_coordinates(mode: str) -> None:
+    for width in (2, 3, 24, 37):
+        actual, expected = image_pair(mode, (width, 1), b"".join(struct.pack("=f" if mode == "F" else "=i", i) for i in range(width)))
+        for target in range(1, 90):
+            assert actual.resize((target, 1), 0).tobytes() == expected.resize((target, 1), 0).tobytes()
 
 
 @pytest.mark.parametrize("mode", ["LA", "RGBA"])
