@@ -398,7 +398,8 @@ impl<'a> Iterator for BoxIter<'a> {
     type Item = (PyResult<[u8; 4]>, &'a [u8]);
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining.is_empty() {
+        // QuickTime may end a sample entry with a 32-bit zero.
+        if self.remaining.is_empty() || self.remaining == [0; 4] {
             return None;
         }
         if self.remaining.len() < 8 {

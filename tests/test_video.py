@@ -133,6 +133,13 @@ def test_video_iterator_is_lazy_and_keeps_yielded_frames(tmp_path: Path) -> None
     assert first.getpixel((0, 0)) == pytest.approx((200, 200, 200), abs=3)
 
 
+def test_decode_accepts_a_terminated_sample_entry(tmp_path: Path) -> None:
+    path = tmp_path / "terminated.mov"
+    source = Video.encode([Image.new("RGB", (64, 64), (200, 30, 40))], codec="h264")
+    path.write_bytes(edit_h264_entry(bytes(source), matrix=6, after=bytes(4)))
+    assert Video.decode(path).frames[0] == source.frames[0]
+
+
 def test_decode_rejects_invalid_video(tmp_path: Path) -> None:
     path = tmp_path / "invalid.mp4"
     with pytest.raises(FileNotFoundError):
