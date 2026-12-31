@@ -22,6 +22,10 @@ def test_pillow_signed_histogram_span_wraps() -> None:
     assert image.histogram() == [1] + [0] * 254 + [1]
 
 
+def test_integer_histogram_with_extrema_inside_one_level() -> None:
+    assert not any(Image.new("I", (3, 1)).histogram(extrema=(0.2, 0.7)))
+
+
 def test_histogram() -> None:
     def histogram(mode: str) -> tuple[int, int, int]:
         h = hopper(mode).histogram()
