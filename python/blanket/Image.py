@@ -1547,7 +1547,7 @@ class Image:
                 result.putpalette(self.palette)
             return result
         if mode == "P" and self.mode != "P":
-            source = self if self.mode in ("L", "RGB", "RGBA") else self.convert("RGB")
+            source = self if self.mode in ("L", "RGB", "RGBA") else self.convert(getmodebase(self.mode))
             if palette == Palette.ADAPTIVE or source.mode == "RGBA":
                 return source.quantize(colors=colors)
             reference = new("P", (1, 1))

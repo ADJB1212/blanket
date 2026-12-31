@@ -12,6 +12,13 @@ from PIL import Image as PillowImage
 from blanket import Image
 
 
+@pytest.mark.parametrize("mode", ["1", "LA", "I", "F"])
+def test_grayscale_sources_keep_every_level_as_indices(mode: str) -> None:
+    expected = PillowImage.frombytes("L", (16, 16), bytes(range(256))).convert(mode, dither=0)
+    image = Image.frombytes(mode, expected.size, expected.tobytes())
+    assert image.convert("P").convert("RGB").tobytes() == expected.convert("P").convert("RGB").tobytes()
+
+
 def test_fixed_grayscale_indices_are_independent() -> None:
     source = Image.frombytes("L", (256, 1), bytes(range(256)))
     palette = Image.new("P", (1, 1))
