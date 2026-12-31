@@ -119,6 +119,14 @@ def test_png_international_text_rejects_embedded_field_separators(lang, tkey, co
     assert metadata.chunks == []
 
 
+def test_exif_entries_sharing_storage_have_a_decoded_budget() -> None:
+    count, size = 200, 50000
+    entries = b"".join(struct.pack("<HHII", 0xC000 + i, 7, size, 10 + count * 12 + 4) for i in range(count))
+    exif = Image.Exif()
+    exif.load(b"II*\0" + struct.pack("<IH", 8, count) + entries + bytes(4 + size))
+    assert 1 <= sum(len(value) for value in exif.values() if isinstance(value, bytes)) // size <= 3
+
+
 def test_split_xmp_orientation_is_removed_after_transpose():
     image = Image.new("L", (2, 1))
     image.info["xmp"] = (b"prefix tiff:Orient", b'ation="6" suffix')

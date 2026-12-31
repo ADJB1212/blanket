@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 _FORMATS = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 11: "f", 12: "d", 13: "I"}
 _SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
+_SHARED_BYTES = 1 << 16
 _POINTERS = {IFD.Exif, IFD.GPSInfo, IFD.Interop}
 _WIDE_POINTERS = {*_POINTERS, 330, 513}
 _TYPES = {274: 3, 282: 5, 283: 5, 296: 3, 513: 4, 514: 4, 531: 3, 33434: 5, 33437: 5, 34850: 3, 34855: 3, 36864: 7, 37121: 7, 37377: 10, 37378: 5, 37380: 10, 37386: 5, 37500: 7, 37510: 7, 40960: 7, 40961: 3}
@@ -216,6 +217,8 @@ class Exif(MutableMapping[int, object]):
         types: dict[int, int] = {}
         entries: dict[int, tuple[int, object]] = {}
         entry_format = endian + ("HHQQ" if self.bigtiff else "HHII")
+        # Entries may share storage, so bound the total decoded size.
+        budget = len(data) + _SHARED_BYTES
         for entry_index, (tag, kind, length, field) in enumerate(struct.iter_unpack(entry_format, memoryview(data)[first_entry:end])):
             if tags is not None and tag not in tags:
                 continue
@@ -227,10 +230,11 @@ class Exif(MutableMapping[int, object]):
                     raise ValueError(f"invalid TIFF tag {tag} type or count")
                 continue
             start = pos + 4 + offset_size if size <= offset_size else field
-            if start > len(data) or size > len(data) - start:
+            if start > len(data) or size > min(len(data) - start, budget):
                 if tags is not None:
                     raise ValueError(f"truncated TIFF tag {tag}")
                 continue
+            budget -= size
             if tags is not None and tag in result:
                 raise ValueError(f"duplicate TIFF tag {tag}")
             if wide_pointer:
