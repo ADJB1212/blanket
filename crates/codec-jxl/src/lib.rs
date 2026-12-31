@@ -164,7 +164,11 @@ pub fn decode_jxl(data: &[u8]) -> Result<Image, DecodeError> {
                     let format = PixelFormat { num_channels: channels, endianness: JxlEndianness::Little, ..PixelFormat::default() };
                     session.alloc_image_buffer(format, data_type).map_err(DecodeError::with_source)?;
                 }
-                Event::FullImage(image) => pixels = image,
+                Event::FullImage(image) => {
+                    // Later animation frames would replace the first one.
+                    pixels = image;
+                    break;
+                }
                 Event::Success => break,
                 Event::NeedMoreInput => {
                     return Err(if info.is_none() { "incomplete JPEG XL header" } else { "incomplete JPEG XL image" }.into());

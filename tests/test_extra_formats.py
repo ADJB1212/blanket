@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import struct
+from base64 import b64decode
 from io import BytesIO
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,13 @@ def test_extension_inference(tmp_path: Path, extension: str) -> None:
     path = tmp_path / f"image.{extension}"
     Image.frombytes("RGB", (2, 2), bytes([50, 100, 150] * 4)).save(path)
     assert Image.open(path).format == ("WEBP" if extension == "webp" else "TIFF")
+
+
+def test_animated_jxl_opens_the_first_frame() -> None:
+    # 8x8 frames, red then blue.
+    data = b64decode("/wpBBAEIKC4JCAAqAAA4AEsYixWAXdZ/FClPTfwBCAAqBAA4AEsYixWAXdZ/jAFLTfwB")
+    with Image.open(BytesIO(data)) as image:
+        assert image.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
 
 
 def test_lossy_webp() -> None:
