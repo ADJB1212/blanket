@@ -40,6 +40,13 @@ def test_png_metadata_has_a_cumulative_budget(monkeypatch, kind: bytes, repeated
     assert all(b"C" not in value if isinstance(value, bytes) else "C" not in value for value in info.values())
 
 
+@pytest.mark.parametrize("key", ["", "k" * 80, "a\0b", "\u4e2d"])
+def test_png_save_skips_info_keys_that_are_not_keywords(key: str) -> None:
+    image = Image.new("L", (1, 1))
+    image.info.update({key: "value", "Title": "kept"})
+    assert Image.open(image_buffer(image, "PNG")).info == {"Title": "kept"}
+
+
 @pytest.mark.parametrize(("mode", "key"), [("L", 0), ("RGB", (0, 0, 0))])
 def test_png_full_text_budget_preserves_rendering_chunks(monkeypatch, mode, key):
     text = b"Title\0example"

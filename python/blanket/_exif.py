@@ -520,7 +520,8 @@ def save_metadata(image: Image, format: str, options: dict[str, object], *, stri
         text = PngInfo()
         for key, value in image.info.items():
             if isinstance(key, str) and isinstance(value, str) and key not in ("XML:com.adobe.xmp", "Raw profile type exif"):
-                text.add_text(key, value)
+                with contextlib.suppress(ValueError):
+                    text.add_text(key, value)
         chunks = text.chunks
     if format == "PNG":
         overridden = {keyword for keyword, key in ((b"Raw profile type exif", "exif"), (b"XML:com.adobe.xmp", "xmp")) if key in keys}
