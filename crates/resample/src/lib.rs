@@ -1639,7 +1639,7 @@ fn ops_warp(
             let last = bottom.clamp(0, i64::from(size.1)) as usize;
             let row_bytes = size.0 as usize * c;
             let start = left.max(0) as usize;
-            let end = right.min(i64::from(size.0)) as usize;
+            let end = right.clamp(0, i64::from(size.0)) as usize;
             if start >= end {
                 continue;
             }
