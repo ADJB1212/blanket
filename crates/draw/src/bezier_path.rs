@@ -33,11 +33,19 @@ impl BezierPath {
     }
 }
 
+// Larger values overflow the rasterizer's fixed-point edges and stall curve dashing.
+const MAX_COORDINATE: f32 = 1e8;
+
 fn check_coordinates(coordinates: &[f32]) -> PyResult<()> {
-    if coordinates.iter().any(|value| !value.is_finite() || value.abs() >= i64::MAX as f32) {
-        return Err(PyValueError::new_err("path coordinates must be finite and within the signed 64-bit range"));
+    if coordinates.iter().any(|value| !value.is_finite() || value.abs() > MAX_COORDINATE) {
+        return Err(PyValueError::new_err("path coordinates must be finite and between -1e8 and 1e8"));
     }
     Ok(())
+}
+
+fn check_bounds(path: &Path) -> PyResult<()> {
+    let bounds = path.bounds();
+    check_coordinates(&[bounds.left(), bounds.top(), bounds.right(), bounds.bottom()])
 }
 
 #[pymethods]
@@ -82,8 +90,8 @@ impl BezierPath {
 }
 
 fn stroke_style((width, join, cap, miter_limit): (f32, &str, &str, f32)) -> PyResult<Stroke> {
-    if !width.is_finite() || width < 0.0 || width >= i64::MAX as f32 {
-        return Err(PyValueError::new_err("path width must be finite, nonnegative, and within the signed 64-bit range"));
+    if !width.is_finite() || width < 0.0 || width > MAX_COORDINATE {
+        return Err(PyValueError::new_err("path width must be finite, nonnegative, and at most 1e8"));
     }
     if !miter_limit.is_finite() || miter_limit < 1.0 {
         return Err(PyValueError::new_err("miter_limit must be finite and at least one"));
@@ -178,12 +186,15 @@ fn draw_bezier_path(
         // Dash and stroke before clipping so the phase and joins survive tile boundaries.
         let dashed = if outline.is_some() && !lengths.is_empty() { dash_path(&path, &lengths, dash_offset)? } else { None };
         let centerline = if lengths.is_empty() { Some(&path) } else { dashed.as_ref() };
+        let stroke = outline.and_then(|outline| Some((centerline?.stroke(&stroke, 1.0)?, outline)));
+        // Joins and caps can pass the limit; fail before the fill changes any pixels.
+        if let Some((stroke, _)) = &stroke {
+            check_bounds(stroke)?;
+        }
         if let Some(fill) = fill {
             rasterize(image, &path, fill_rule, &fill, blend, antialias)?;
         }
-        if let Some((centerline, outline)) = centerline.zip(outline)
-            && let Some(stroke) = centerline.stroke(&stroke, 1.0)
-        {
+        if let Some((stroke, outline)) = stroke {
             rasterize(image, &stroke, FillRule::Winding, &outline, blend, antialias)?;
         }
         Ok(())
@@ -192,6 +203,7 @@ fn draw_bezier_path(
 
 pub(crate) fn rasterize(image: &mut Image, path: &Path, rule: FillRule, ink: &[u8], blend: bool, antialias: bool) -> PyResult<()> {
     const TILE: u32 = 512;
+    check_bounds(path)?;
     let bounds = path.bounds();
     // The rasterizer samples at half-integers. Blanket pixel centers are integers.
     let left = bounds.left().floor() as u32;

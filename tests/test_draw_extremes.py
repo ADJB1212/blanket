@@ -26,6 +26,29 @@ def test_ellipse_outside_canvas_with_extreme_origin_and_width(origin: int) -> No
     assert image.tobytes() == bytes(9)
 
 
+@pytest.mark.parametrize("antialias", [False, True])
+def test_path_limits_coordinates_to_the_rasterizer_range(antialias: bool) -> None:
+    def square(size: float) -> ImageDraw.BezierPath:
+        path = ImageDraw.BezierPath()
+        path.move_to(-size, -size)
+        for point in ((size, -size), (size, size), (-size, size)):
+            path.line_to(*point)
+        path.close()
+        return path
+
+    image = Image.new("L", (30, 20))
+    draw = ImageDraw.Draw(image, antialias=antialias)
+    with pytest.raises(ValueError, match="between -1e8 and 1e8"):
+        square(2e8)
+    with pytest.raises(ValueError, match="at most 1e8"):
+        draw.path(square(5), outline=255, width=2e8)
+    with pytest.raises(ValueError, match="between -1e8 and 1e8"):
+        draw.path(square(1e8), fill=255, outline=255, width=1000)
+    assert image.tobytes() == bytes(600)
+    draw.path(square(1e8), fill=255)
+    assert image.tobytes() == b"\xff" * 600
+
+
 def test_curve_rejects_unrepresentable_extents_without_panicking() -> None:
     image = Image.new("L", (3, 3))
     low, high = -(1 << 63), (1 << 63) - 1
