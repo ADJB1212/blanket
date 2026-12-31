@@ -2,7 +2,7 @@ import math
 import struct
 
 import pytest
-from gpu_helpers import CHANNELS, MODES, shader_runtime
+from gpu_helpers import CHANNELS, MODES, require_metal, shader_runtime
 from helpers import assert_image_properties, assert_raises, float_samples
 
 from blanket import Image, ImageFilter, ImageGpu
@@ -163,6 +163,13 @@ def test_sliding_blur_blocks_tails_and_edges(runtime, mode, size, radius):
     gpu = ImageGpu.from_image(image, runtime=runtime)
     for axes in ((radius, 0), (0, radius), (radius, radius)):
         assert gpu.box_blur(axes).to_image().tobytes() == image.filter(ImageFilter.BoxBlur(axes)).tobytes()
+
+
+def test_box_blur_narrow_rows_exceeding_scan_grid():
+    require_metal()
+    height = 2**27 + 1
+    result = ImageGpu.from_image(Image.new("L", (1, height), 77), runtime="native").box_blur((32, 0))
+    assert result.to_image().tobytes().count(77) == height
 
 
 @pytest.mark.parametrize("mode", MODES[:4])

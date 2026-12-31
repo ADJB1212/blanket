@@ -85,10 +85,14 @@ fn dispatch_samples(parameters: &[u32; 8], floating: bool, samples: usize, simd_
     if op == operation::AUTO {
         blanket_gpu::auto::threads(parameters)
     } else if op == operation::BOX_BLUR && !floating && radius >= SLIDING_BLUR_RADIUS {
-        if axis == 0 {
-            (width as usize).div_ceil(simd_width) * height as usize * simd_width
+        let (width, height) = (width as usize, height as usize);
+        let scan = width.div_ceil(simd_width) * height * simd_width;
+        if axis != 0 {
+            height.div_ceil(BLUR_OUTPUTS) * width
+        } else if scan <= u32::MAX as usize {
+            scan
         } else {
-            (height as usize).div_ceil(BLUR_OUTPUTS) * width as usize
+            width.div_ceil(BLUR_OUTPUTS) * height
         }
     } else if op == operation::LUMINANCE_REDUCE {
         samples / 4 * simd_width

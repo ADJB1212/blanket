@@ -32,14 +32,15 @@ template <> inline uint4 blur_prefix(uint4 value) {
 // Use coalesced column windows vertically and SIMD-group scans horizontally.
 template <typename T, typename S>
 void scan_box_blur(device const T *src, device T *dst, constant uint *p, device const float *v, uint i, uint lanes) {
-    if (p[7] != 0) {
-        sliding_box_blur<T, S>(src, dst, p, v, i, 1);
-        return;
-    }
     uint width = p[0], radius = p[6];
     uint lane_mask = lanes - 1;
     uint lane_shift = ctz(lanes);
-    uint blocks = (width + lane_mask) >> lane_shift;
+    uint blocks = ((width - 1) >> lane_shift) + 1;
+    // Padding narrow rows to whole SIMD groups can exceed the 32-bit grid; dispatch_samples applies the same rule.
+    if (p[7] != 0 || ulong(blocks) * lanes * p[1] > 0xFFFFFFFFul) {
+        sliding_box_blur<T, S>(src, dst, p, v, i, 1);
+        return;
+    }
     uint lane = i & lane_mask;
     uint group = i >> lane_shift;
     uint line = group / blocks;
