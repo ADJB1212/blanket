@@ -11,6 +11,17 @@ from PIL import Image as PillowImage, ImageOps as PillowOps
 from blanket import Image, ImageChops, ImageOps
 
 
+@pytest.mark.parametrize(("depth", "expected"), [(8, 255), (10, 1023), (12, 4095), (16, 65535)])
+@pytest.mark.parametrize("source", ["I", "I;16", "I;16B"])
+def test_integer_to_color_uses_the_requested_depth(source: str, depth: int, expected: int) -> None:
+    image = Image.new(source, (3, 1), 65535)
+    for mode, channels in (("RGB", 3), ("RGBA", 4)):
+        result = image.convert(mode, bit_depth=depth)
+        assert result.bit_depth == depth
+        assert result.getpixel((2, 0)) == (expected,) * channels
+        assert_raises(ValueError, lambda: image.convert(mode, bit_depth=7), match="bit_depth")
+
+
 @pytest.mark.parametrize(("mode", "fill", "raw", "pixel"), [("1", 1, b"\xff\x80", 255), ("LA", (47, 128), bytes([47, 128] * 9), (47, 128)), ("PA", (2, 128), bytes([2, 128] * 9), (2, 128))])
 def test_new_modes_pixel_access_and_bytes(mode: str, fill: int | tuple[int, int], raw: bytes, pixel: int | tuple[int, int]) -> None:
     image = Image.new(mode, (9, 1), fill)

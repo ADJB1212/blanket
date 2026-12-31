@@ -477,12 +477,12 @@ pub fn convert(py: Python<'_>, source_image: &Image, mode: &str, bit_depth: Opti
             return Image::from_integer_bytes(source_image.width(), source_image.height(), destination, output);
         }
         let data = source_image.raw_data()?;
-        if destination == PixelMode::L && bit_depth.is_some_and(|depth| depth > 8) {
+        if matches!(destination, PixelMode::L | PixelMode::Rgb | PixelMode::Rgba) && bit_depth.is_some_and(|depth| depth > 8) {
             let pixels = py.detach(|| simd::convert_integer(data, source_image.pixel_mode(), PixelMode::I16));
             let gray = Image::from_sample_bytes(source_image.width(), source_image.height(), PixelMode::L, pixels, 16, None)?;
             return convert(py, &gray, mode, bit_depth);
         }
-        if matches!(destination, PixelMode::Rgb | PixelMode::Rgba) {
+        if matches!(destination, PixelMode::Rgb | PixelMode::Rgba) && bit_depth.is_none_or(|depth| depth == 8) {
             let pixels = py.detach(|| simd::integer_to_color(data, source_image.pixel_mode(), destination.channels()));
             return Image::from_pixels(source_image.width(), source_image.height(), destination, pixels, None);
         }
