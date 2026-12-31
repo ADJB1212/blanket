@@ -235,7 +235,11 @@ impl Image {
         self.half
     }
 
+    /// Register a reader before it is committed, so it inherits this image's failure.
     fn track_read(&self, command: &Command) {
+        if let Some(completion) = &self.completion {
+            command.depend_on(completion);
+        }
         let mut uses = self.uses.lock().unwrap_or_else(|error| error.into_inner());
         while uses.front().is_some_and(finished) {
             uses.pop_front();

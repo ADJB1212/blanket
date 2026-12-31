@@ -109,14 +109,27 @@ impl Submission {
 }
 
 // Completion records remain independent when their Metal storage is recycled.
+// A command settles only after its own feedback and all of its inputs, so an
+// upstream failure reaches every image computed from the failed output.
 struct Completion {
     status: MTLCommandBufferStatus,
     error: Option<GpuError>,
+    done: bool,
+    unsettled_inputs: usize,
+    dependents: Vec<Command>,
+}
+
+impl Completion {
+    fn settled(&self) -> bool {
+        matches!(self.status, MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error)
+    }
 }
 
 #[derive(Default)]
 struct QueueState {
     pending: Mutex<Vec<Weak<CommandBuffer>>>,
+    // Finished commands may be dropped before wait_idle can inspect them.
+    failure: Mutex<Option<GpuError>>,
     storage: Mutex<Vec<Submission>>,
 }
 
@@ -167,22 +180,25 @@ impl Queue {
             device: self.device.clone(),
             queue: self.queue.clone(),
             submission: Mutex::new(Some(submission)),
-            completion: Mutex::new(Completion { status: MTLCommandBufferStatus::NotEnqueued, error: None }),
+            completion: Mutex::new(Completion {
+                status: MTLCommandBufferStatus::NotEnqueued,
+                error: None,
+                done: false,
+                unsettled_inputs: 0,
+                dependents: Vec::new(),
+            }),
             completed: Condvar::new(),
             state: Arc::clone(&self.state),
         }))
     }
 
+    /// Wait for submitted work and report the first execution failure since the last call.
     pub(super) fn wait_idle(&self) -> Result<(), GpuError> {
         let commands: Vec<_> = self.state.pending.lock().unwrap_or_else(|error| error.into_inner()).iter().filter_map(Weak::upgrade).collect();
-        let mut failure = None;
         for command in commands {
             command.wait_until_completed();
-            if let Some(error) = command.error() {
-                failure.get_or_insert(error);
-            }
         }
-        failure.map_or(Ok(()), Err)
+        self.state.failure.lock().unwrap_or_else(|error| error.into_inner()).take().map_or(Ok(()), Err)
     }
 }
 
@@ -207,6 +223,20 @@ impl CommandBuffer {
 
     pub(super) fn error(&self) -> Option<GpuError> {
         self.completion.lock().unwrap_or_else(|error| error.into_inner()).error.clone()
+    }
+
+    /// Inherit the failure of a submitted command whose output this one reads.
+    /// Call before `commit`; a source that already failed makes `commit` fail.
+    pub(super) fn depend_on(self: &Arc<Self>, source: &Command) {
+        self.completion.lock().unwrap_or_else(|error| error.into_inner()).unsettled_inputs += 1;
+        let mut upstream = source.completion.lock().unwrap_or_else(|error| error.into_inner());
+        if upstream.settled() {
+            let error = upstream.error.clone();
+            drop(upstream);
+            self.settle(error, false);
+        } else {
+            upstream.dependents.push(Arc::clone(self));
+        }
     }
 
     pub(super) fn commit(self: &Arc<Self>) -> Result<(), GpuError> {
@@ -234,10 +264,10 @@ impl CommandBuffer {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: Metal owns the feedback object for the duration of this callback.
                 let error = unsafe { feedback.as_ref() }.error().map(super::metal_error);
-                command.complete(error);
+                command.finish(error);
             }));
             if result.is_err() {
-                command.record_completion(Some(GpuError::execution("Metal completion callback panicked")));
+                command.settle(Some(GpuError::execution("Metal completion callback panicked")), true);
             }
         });
         let options = MTL4CommitOptions::new();
@@ -252,7 +282,14 @@ impl CommandBuffer {
         Ok(())
     }
 
-    fn complete(&self, error: Option<GpuError>) {
+    fn finish(self: &Arc<Self>, error: Option<GpuError>) {
+        if let Some(error) = &error {
+            self.state.failure.lock().unwrap_or_else(|error| error.into_inner()).get_or_insert_with(|| error.clone());
+        }
+        self.complete(error);
+    }
+
+    fn complete(self: &Arc<Self>, error: Option<GpuError>) {
         let storage = self.submission.lock().unwrap_or_else(|error| error.into_inner()).take();
         if let Some(mut storage) = storage {
             storage.recycle();
@@ -264,15 +301,31 @@ impl CommandBuffer {
                 drop(cache);
             }
         }
-        self.record_completion(error);
+        self.settle(error, true);
     }
 
-    fn record_completion(&self, error: Option<GpuError>) {
-        let mut completion = self.completion.lock().unwrap_or_else(|error| error.into_inner());
-        completion.status = if error.is_some() { MTLCommandBufferStatus::Error } else { MTLCommandBufferStatus::Completed };
-        completion.error = error;
-        drop(completion);
-        self.completed.notify_all();
+    /// Record this command's own result or one input's result, then notify dependents.
+    fn settle(self: &Arc<Self>, error: Option<GpuError>, own: bool) {
+        // Iterate because dependency chains can be arbitrarily long.
+        let mut work = vec![(Arc::clone(self), error, own)];
+        while let Some((command, error, own)) = work.pop() {
+            let mut completion = command.completion.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(error) = error {
+                completion.error.get_or_insert(error);
+            }
+            if own {
+                completion.done = true;
+            } else {
+                completion.unsettled_inputs -= 1;
+            }
+            if completion.done && completion.unsettled_inputs == 0 {
+                completion.status = if completion.error.is_some() { MTLCommandBufferStatus::Error } else { MTLCommandBufferStatus::Completed };
+                let dependents = std::mem::take(&mut completion.dependents);
+                work.extend(dependents.into_iter().map(|dependent| (dependent, completion.error.clone(), false)));
+                drop(completion);
+                command.completed.notify_all();
+            }
+        }
     }
 
     fn encoding_error(&self, error: GpuError) {
@@ -281,7 +334,7 @@ impl CommandBuffer {
 
     pub(super) fn wait_until_completed(&self) {
         let mut completion = self.completion.lock().unwrap_or_else(|error| error.into_inner());
-        while !matches!(completion.status, MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error) {
+        while !completion.settled() {
             completion = self.completed.wait(completion).unwrap_or_else(|error| error.into_inner());
         }
         drop(completion);
@@ -386,6 +439,35 @@ mod tests {
         assert_eq!(command.commit().unwrap_err().kind(), blanket_gpu::GpuErrorKind::Allocation);
         command.wait_until_completed();
         assert_eq!(command.status(), MTLCommandBufferStatus::Error);
+    }
+
+    #[test]
+    fn upstream_failures_reach_transitive_dependents_and_wait_idle() {
+        let Some(context) = super::super::test_context() else { return };
+        let new = || context.queue.command_buffer().unwrap();
+        // Leave the source unsubmitted so its feedback can be simulated after its readers finish.
+        let (source, middle, last, independent) = (new(), new(), new(), new());
+        middle.depend_on(&source);
+        middle.commit().unwrap();
+        last.depend_on(&middle);
+        last.depend_on(&source);
+        last.commit().unwrap();
+        independent.commit().unwrap();
+        independent.wait_until_completed();
+        assert_eq!(last.status(), MTLCommandBufferStatus::Committed);
+        source.finish(Some(GpuError::execution("device fault")));
+        for command in [&middle, &last] {
+            command.wait_until_completed();
+            assert_eq!(command.status(), MTLCommandBufferStatus::Error);
+            assert_eq!(command.error().unwrap().to_string(), "device fault");
+        }
+        assert_eq!(independent.status(), MTLCommandBufferStatus::Completed);
+        let late = new();
+        late.depend_on(&last);
+        assert_eq!(late.commit().unwrap_err().to_string(), "device fault");
+        drop((source, middle, last, late));
+        assert_eq!(context.queue.wait_idle().unwrap_err().to_string(), "device fault");
+        context.queue.wait_idle().unwrap();
     }
 
     #[test]
