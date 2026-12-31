@@ -27,7 +27,7 @@ fn box_pass(source: &[u16], output: &mut [u16], width: usize, height: usize, cha
     }
     let integer = radius as usize;
     let weight = (super::BOX_WEIGHT_SCALE as f32 / (radius * 2.0 + 1.0)) as u64;
-    let far_weight = u64::from(super::BOX_WEIGHT_SCALE.wrapping_sub((2 * integer as u32 + 1).wrapping_mul(weight as u32)) / 2);
+    let far_weight = u64::from(super::BOX_WEIGHT_SCALE.saturating_sub((2 * integer as u32 + 1).wrapping_mul(weight as u32)) / 2);
     let (length, lines, step) = if vertical { (height, width * channels, width * channels) } else { (width, height * channels, channels) };
     let end = lines / 16 * 16;
     for line in (0..end).step_by(16) {
@@ -68,7 +68,7 @@ fn box_pass(source: &[u16], output: &mut [u16], width: usize, height: usize, cha
 fn box_horizontal_small<const C: usize>(source: &[u16], output: &mut [u16], width: usize, radius: f32) {
     let integer = radius as usize;
     let weight = (super::BOX_WEIGHT_SCALE as f32 / (radius * 2.0 + 1.0)) as u32;
-    let far_weight = super::BOX_WEIGHT_SCALE.wrapping_sub((2 * integer as u32 + 1).wrapping_mul(weight)) / 2;
+    let far_weight = super::BOX_WEIGHT_SCALE.saturating_sub((2 * integer as u32 + 1).wrapping_mul(weight)) / 2;
     let stride = width * C;
     blanket_core::parallel::chunks_mut_above(output, stride * 16, 256 * 1024, |band, rows| {
         for (i, row) in rows.chunks_exact_mut(stride).enumerate() {
@@ -110,7 +110,7 @@ fn box_vertical(source: &[u16], output: &mut [u16], stride: usize, radius: f32) 
     let height = source.len() / stride;
     let integer = radius as usize;
     let weight = (super::BOX_WEIGHT_SCALE as f32 / (radius * 2.0 + 1.0)) as u32;
-    let far_weight = super::BOX_WEIGHT_SCALE.wrapping_sub((2 * integer as u32 + 1).wrapping_mul(weight)) / 2;
+    let far_weight = super::BOX_WEIGHT_SCALE.saturating_sub((2 * integer as u32 + 1).wrapping_mul(weight)) / 2;
     let scale = 1.0 / f64::from(super::BOX_WEIGHT_SCALE);
     if integer <= 2 {
         blanket_core::parallel::chunks_mut_above(output, stride * 16, 256 * 1024, |band, rows| {
@@ -259,11 +259,11 @@ mod tests {
                 let count = width * height * channels;
                 let backing: Vec<_> = (0..count + 1).map(|i| (i * 719 + 257) as u16).collect();
                 let source = &backing[1..];
-                for radius in [0.0_f32, 0.25, 1.0, 1.5, 2.75, 3.0, 17.25, 100.5, 8_500_000.0, 2_000_000_000.0] {
+                for radius in [0.0_f32, 0.25, 1.0, 1.5, 2.75, 3.0, 17.25, 100.5, 8_388_608.0, 8_500_000.0, 2_000_000_000.0] {
                     for vertical in [false, true] {
                         let integer = radius as usize;
                         let weight = (crate::BOX_WEIGHT_SCALE as f32 / (radius * 2.0 + 1.0)) as u64;
-                        let far = u64::from(crate::BOX_WEIGHT_SCALE.wrapping_sub((integer as u32 * 2 + 1).wrapping_mul(weight as u32)) / 2);
+                        let far = u64::from(crate::BOX_WEIGHT_SCALE.saturating_sub((integer as u32 * 2 + 1).wrapping_mul(weight as u32)) / 2);
                         let mut output = vec![173; count + 2];
                         box_pass(source, &mut output[1..count + 1], width, height, channels, radius, vertical);
                         for y in 0..height {
@@ -302,7 +302,7 @@ mod tests {
         for radius in [0.25, 1.5, 2.75] {
             let integer = radius as usize;
             let weight = (crate::BOX_WEIGHT_SCALE as f32 / (radius * 2.0 + 1.0)) as u64;
-            let far = u64::from(crate::BOX_WEIGHT_SCALE.wrapping_sub((2 * integer as u32 + 1) * weight as u32) / 2);
+            let far = u64::from(crate::BOX_WEIGHT_SCALE.saturating_sub((2 * integer as u32 + 1) * weight as u32) / 2);
             for vertical in [false, true] {
                 let mut output = vec![173; count + 2];
                 box_pass(source, &mut output[1..count + 1], width, height, channels, radius, vertical);

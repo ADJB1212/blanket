@@ -520,6 +520,12 @@ def test_mismatches_fail_before_mutating_destination():
         assert image.tobytes() == original
 
 
+def test_box_blur_weight_rounding_keeps_constant_images() -> None:
+    # The window size rounds in single precision at this radius.
+    image = Image.new("I;16", (5, 4), 1000)
+    assert image.filter(ImageFilter.BoxBlur(1 << 23)).tobytes() == image.tobytes()
+
+
 @pytest.mark.parametrize("name", ["BoxBlur", "GaussianBlur"])
 def test_high_depth_blur_agrees_with_pillow_integer_samples(name):
     image = make_image("L", 16)
