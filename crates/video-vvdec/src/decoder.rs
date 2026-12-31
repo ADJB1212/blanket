@@ -213,7 +213,7 @@ unsafe fn convert_vvdec_frame(frame: &ffi::vvdecFrame, container_color: Option<C
     let vui = unsafe { frame.picAttributes.as_ref().and_then(|attr| attr.vui.as_ref()) };
     let (mc, full_range) = match vui {
         Some(vui) => {
-            let mc = if vui.colourDescriptionPresentFlag {
+            let mc = if vui.colourDescriptionPresentFlag && vui.matrixCoefficients != 2 {
                 vui.matrixCoefficients
             } else {
                 container_color.map_or(2, |c| i32::from(c.matrix_coefficients))

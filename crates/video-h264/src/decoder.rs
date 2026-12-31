@@ -13,6 +13,7 @@ pub(super) struct H264Decoder {
     decoder: Decoder,
     length_size: u8,
     packet: Vec<u8>,
+    container_color: Option<ColorInfo>,
     color: Option<ColorInfo>,
     frame: Option<Image>,
     draining: bool,
@@ -29,7 +30,15 @@ impl H264Decoder {
         if length_size == 3 {
             return Err(invalid());
         }
-        let mut state = Self { decoder: Decoder::new()?, length_size, packet: Vec::new(), color: track.color, frame: None, draining: false };
+        let mut state = Self {
+            decoder: Decoder::new()?,
+            length_size,
+            packet: Vec::new(),
+            container_color: track.color,
+            color: track.color,
+            frame: None,
+            draining: false,
+        };
         // Prepend out-of-band SPS and PPS to the first access unit.
         for kind in [7, 8] {
             let n = if kind == 7 {
@@ -55,7 +64,14 @@ impl H264Decoder {
     fn append(&mut self, nal: &[u8]) -> PyResult<()> {
         let Some(&header) = nal.first() else { return Err(corrupt("empty H.264 NAL unit")) };
         if header & 31 == 7 {
-            self.color = crate::sps::parse(nal)?.or(self.color);
+            if let Some(mut color) = crate::sps::parse(nal)? {
+                if color.matrix_coefficients == 2
+                    && let Some(container) = self.container_color
+                {
+                    color.matrix_coefficients = container.matrix_coefficients;
+                }
+                self.color = Some(color);
+            }
         }
         self.packet.try_reserve(nal.len().saturating_add(4)).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("cannot allocate H.264 sample"))?;
         self.packet.extend_from_slice(&[0, 0, 0, 1]);

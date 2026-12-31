@@ -196,6 +196,36 @@ def test_decode_external_h264(tmp_path: Path, tag: str, profile: str) -> None:
         assert frame.getpixel((65, 49)) == pytest.approx((expected,) * 3, abs=3)
 
 
+def edit_h264_entry(data: bytes, *, matrix: int, before: bytes = b"", after: bytes = b"") -> bytes:
+    """Change the coded matrix and add boxes around the decoder configuration."""
+    # Primaries and transfer are 2 (unspecified), and the matrix is 6. These fields start one bit into a byte.
+    coded = bytes.fromhex("81010352")
+    assert data.count(coded) == 1
+    data = data.replace(coded, b"\x81\x01" + ((matrix << 7) | 0x52).to_bytes(2, "big"))
+    start = data.rindex(b"avcC") - 4
+    end = start + int.from_bytes(data[start : start + 4], "big")
+    edited = bytearray(data[:start] + before + data[start:end] + after + data[end:])
+    for tag in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd", b"avc1"):
+        size = data.rindex(tag) - 4
+        edited[size : size + 4] = (int.from_bytes(data[size : size + 4], "big") + len(before) + len(after)).to_bytes(4, "big")
+    return bytes(edited)
+
+
+def colr_box(kind: bytes, payload: bytes) -> bytes:
+    return (12 + len(payload)).to_bytes(4, "big") + b"colr" + kind + payload
+
+
+def test_h264_unspecified_matrix_uses_the_container(tmp_path: Path) -> None:
+    path = tmp_path / "color.mp4"
+    source = bytes(Video.encode([Image.new("RGB", (64, 64), (200, 30, 40))], codec="h264"))
+    path.write_bytes(edit_h264_entry(source, matrix=1))
+    expected = Video.decode(path).frames[0]
+    path.write_bytes(edit_h264_entry(source, matrix=2))
+    assert Video.decode(path).frames[0] != expected
+    path.write_bytes(edit_h264_entry(source, matrix=2, before=colr_box(b"nclx", bytes((0, 1, 0, 1, 0, 1, 0)))))
+    assert Video.decode(path).frames[0] == expected
+
+
 def test_h264_rejects_invalid_parameters() -> None:
     image = Image.new("RGB", (64, 64))
     for crf in (0, 52):
