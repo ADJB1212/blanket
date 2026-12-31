@@ -436,6 +436,9 @@ def test_encode_hevc_rejects_invalid_input() -> None:
         Video.encode([image, Image.new("RGB", (66, 64))])
     with pytest.raises(ValueError, match="fps"):
         Video.encode([image], fps=0)
+    for rate in (Fraction(10**9 + 1, 10**6), Fraction(2**32 - 1, 2**27)):
+        with pytest.raises(ValueError, match="fps terms are too large"):
+            Video.encode([image], fps=rate, codec="av1")
     with pytest.raises(ValueError, match="crf"):
         Video.encode([image], crf=52)
     with pytest.raises(ValueError, match="HEVC bit_depth must be 8, 10, or 12"):

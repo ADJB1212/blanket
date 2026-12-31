@@ -42,7 +42,10 @@ impl Encoder {
         let too_large = || PyValueError::new_err(format!("AV1 video dimensions are too large: {width}x{height}"));
         let width = u16::try_from(width).map_err(|_| too_large())?;
         let height = u16::try_from(height).map_err(|_| too_large())?;
-        let timebase_term = |term| i32::try_from(term).map_err(|_| PyValueError::new_err("fps terms are too large for AV1"));
+        // libaom limits both timebase terms to 1e9.
+        let timebase_term = |term| {
+            i32::try_from(term).ok().filter(|&term| term <= 1_000_000_000).ok_or_else(|| PyValueError::new_err("fps terms are too large for AV1"))
+        };
         let timebase = ffi::aom_rational { num: timebase_term(rate.denominator.get())?, den: timebase_term(rate.numerator.get())? };
         if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(PyValueError::new_err("4:2:0 frames require positive even dimensions"));
