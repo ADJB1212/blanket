@@ -51,7 +51,11 @@ fn rewrite(
         }
         _ => return Err(PyValueError::new_err(format!("metadata-only rewriting is not supported for {format}"))),
     };
-    encode_metadata(output, format, exif.unwrap_or_default(), xmp.unwrap_or_default(), icc.unwrap_or_default(), &chunks)
+    let mut output = encode_metadata(output, format, exif.unwrap_or_default(), xmp.unwrap_or_default(), icc.unwrap_or_default(), &chunks)?;
+    if format == "JPEG" {
+        super::mpf::relocate(data, &mut output)?;
+    }
+    Ok(output)
 }
 
 pub(super) fn jpeg(data: &[u8], exif: bool, xmp: bool, icc: bool, text: bool, dpi: Option<(f64, f64)>, remove_resolution: bool) -> PyResult<Vec<u8>> {

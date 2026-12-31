@@ -72,6 +72,29 @@ def test_jpeg_mpf_legacy_iso_gain_map() -> None:
     assert result.image.getpixel((0, 0)) == 100
 
 
+@pytest.mark.parametrize("endian", ["<", ">"])
+def test_metadata_rewrites_keep_jpeg_mpf_images(endian: str) -> None:
+    primary = encode_image(Image.new("RGB", (16, 16), "red"), "JPEG")
+    children = [encode_image(Image.new("RGB", (16, 16), color), "JPEG") for color in ("blue", "green")]
+    exif = _segment(0xE1, b"Exif\0\0MM\0*\0\0\0\x08\0\0\0\0\0\0" + bytes(200))
+    iptc = b"\x1c\x02\x78\0\3old"
+    record = _segment(0xED, b"Photoshop 3.0\x008BIM\x04\x04\0\0" + struct.pack(">I", len(iptc)) + iptc)
+    primary = primary[:2] + exif + record + primary[2:]
+    data = _attach_mpf(primary, [(0x020002, child) for child in children], endian)
+    expected = [Image.open(BytesIO(child)).tobytes() for child in children]
+
+    def check(encoded: bytes) -> None:
+        assert [item.image.tobytes() for item in ImageMetadata.get_auxiliary_images(BytesIO(encoded))] == expected
+
+    check(data)
+    check(ImageMetadata.rewrite(BytesIO(data), exif=None))
+    # New metadata precedes the index, so removing it again shifts the index too.
+    tagged = ImageMetadata.rewrite(BytesIO(data), xmp=b"<x/>")
+    check(tagged)
+    assert ImageMetadata.rewrite(BytesIO(tagged), xmp=None) == data
+    check(ImageMetadata.rewrite_iptc(BytesIO(data), [(2, 120, b"a longer caption")]))
+
+
 def test_jpeg_mpf_stereo_pair() -> None:
     left = encode_image(Image.new("L", (8, 8), 24), "JPEG")
     right = encode_image(Image.new("L", (8, 8), 96), "JPEG")

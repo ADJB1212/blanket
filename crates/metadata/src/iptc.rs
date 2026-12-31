@@ -255,6 +255,7 @@ fn record<'a>(data: &'a [u8], replacement: Option<&[u8]>) -> PyResult<(Vec<Datas
                 output.extend_from_slice(prefix);
                 output.extend_from_slice(&payload);
                 output.extend_from_slice(&data[segment.end..]);
+                super::mpf::relocate(data, &mut output)?;
                 edit = Some(output);
             }
         }

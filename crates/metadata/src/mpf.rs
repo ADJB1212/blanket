@@ -88,6 +88,46 @@ fn pictures(data: &[u8]) -> PyResult<Vec<(&'static str, u32, &[u8])>> {
     Ok(result)
 }
 
+/// Update the MPF index in `output`, a copy of `source` with edits confined to the primary image.
+/// Files without a readable index are left alone.
+pub(super) fn relocate(source: &[u8], output: &mut [u8]) -> PyResult<()> {
+    if source.len() == output.len() || memchr::memmem::find(source, b"MPF\0").is_none() {
+        return Ok(());
+    }
+    let (Some((_, old_base)), Some((entries, new_base))) = (entry_table(source), entry_table(output)) else { return Ok(()) };
+    let little = output[new_base] == b'I';
+    let word = |bytes: &[u8]| {
+        let bytes = bytes.try_into().expect("four bytes");
+        i64::from(if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
+    };
+    let growth = output.len() as i64 - source.len() as i64;
+    for (index, entry) in output[entries].as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        // Entry 0 stores the primary size; the rest store offsets from the index header.
+        let (field, change) = if index == 0 { (4..8, growth) } else { (8..12, growth + old_base as i64 - new_base as i64) };
+        let value = word(&entry[field.clone()]);
+        if value != 0 {
+            let value = u32::try_from(value + change).map_err(|_| invalid("JPEG MP offset overflow"))?;
+            entry[field].copy_from_slice(&if little { value.to_le_bytes() } else { value.to_be_bytes() });
+        }
+    }
+    Ok(())
+}
+
+/// Locate the MP entries and the index header their offsets are relative to.
+fn entry_table(data: &[u8]) -> Option<(std::ops::Range<usize>, usize)> {
+    let segments = jpeg_segments(data).ok()?;
+    let index = segments.iter().find(|segment| segment.marker == 0xe2 && data[segment.payload..segment.end].starts_with(b"MPF\0"))?;
+    let base = index.payload + 4;
+    let tiff = Tiff::new(&data[base..index.end]).ok()?;
+    let table = tiff.find(tiff.root, 0xb002).ok()??;
+    let length = tiff.value(table).ok()?.len();
+    if length < 16 {
+        return None;
+    }
+    let start = base + tiff.long(table + 8).ok()? as usize;
+    Some((start..start + length, base))
+}
+
 pub(super) fn gain_map(data: &[u8]) -> PyResult<(blanket_core::Image, blanket_core::Image, Vec<u8>)> {
     let mut maps = pictures(data)?.into_iter().filter(|entry| entry.0 == "gain_map");
     let (_, _, encoded) = maps.next().ok_or_else(|| invalid("missing JPEG MPF gain map"))?;
