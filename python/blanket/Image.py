@@ -1490,8 +1490,10 @@ class Image:
         dither = Dither.FLOYDSTEINBERG if dither is None else index(dither)
         if mode == "1" and self.mode == "LAB":
             return self.convert("RGB").convert(mode, dither=dither)
-        if mode == "1" and self.mode in ("L", "RGB") and self.bit_depth == 8 and dither:
-            result = Image(image_convert_dithered_bilevel(self._native))
+        if mode == "1" and self.mode not in ("1", "P", "PA") and dither:
+            base = getmodebase(self.mode)
+            source = self if self.mode == base and self.bit_depth == 8 else self.convert(base, bit_depth=8)
+            result = Image(image_convert_dithered_bilevel(source._native))
             result._info = self._metadata_info()
             return result
         transparency = self._control("transparency")

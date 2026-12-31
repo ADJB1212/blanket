@@ -402,6 +402,23 @@ def test_matrix_xyz(mode: str) -> None:
             assert converted_im.info["transparency"] == 105
 
 
+@pytest.mark.parametrize("mode", ["LA", "RGBA", "RGBa", "RGBX", "CMYK", "YCbCr", "HSV", "I", "F"])
+def test_bilevel_conversion_dithers_every_mode(mode: str) -> None:
+    gradient = PillowImage.linear_gradient("L").resize((33, 17))
+    expected = gradient.convert(mode) if mode in ("LA", "I", "F") else gradient.convert("RGB").convert("RGBA" if mode == "RGBa" else mode)
+    if mode == "RGBa":
+        expected = expected.convert(mode)
+    image = Image.frombytes(mode, expected.size, expected.tobytes())
+    assert image.convert("1").tobytes() == expected.convert("1").tobytes()
+    assert image.convert("1", dither=0).tobytes() == expected.convert("1", dither=0).tobytes()
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_high_depth_bilevel_conversion_dithers(mode: str) -> None:
+    image = Image.new(mode, (16, 16), 100 if mode == "L" else (100, 100, 100))
+    assert image.convert(mode, bit_depth=16).convert("1") == image.convert("1")
+
+
 def test_matrix_identity() -> None:
     im = hopper("RGB")
     identity_matrix = (

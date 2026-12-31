@@ -27,7 +27,7 @@ def test_raw_conversion_chunks(mode: str, count: int) -> None:
     raw = random.Random(73).randbytes(count * PIL.getmodebands(mode))
     actual, expected = image_pair(mode, (count, 1), raw)
     for target in ("RGB", "RGBA", "L", "LA", "HSV", "CMYK", "YCbCr", "F", "I", "1"):
-        assert actual.convert(target).tobytes() == expected.convert(target, dither=PIL.Dither.NONE).tobytes()
+        assert actual.convert(target, dither=Image.Dither.NONE).tobytes() == expected.convert(target, dither=PIL.Dither.NONE).tobytes()
 
 
 @pytest.mark.parametrize("mode", ["CMYK", "YCbCr", "LAB"])
