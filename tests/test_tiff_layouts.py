@@ -122,6 +122,19 @@ def test_tiff_layout_option_validation(options: dict[str, object], error: type[E
     assert stream.getvalue() == b""
 
 
+def test_jpeg_tiff_honors_the_photometric_tag() -> None:
+    stream = BytesIO()
+    Pillow.new("RGB", (16, 16), (200, 50, 100)).save(stream, "TIFF", compression="jpeg", tiffinfo={262: 2})
+    # Numbered component ids carry no hint that the samples are RGB.
+    data = stream.getvalue().replace(b"\3R\x11\0G\x11\0B\x11\0", b"\3\1\x11\0\2\x11\0\3\x11\0").replace(b"\3R\0G\0B\0", b"\3\1\0\2\0\3\0")
+    assert data != stream.getvalue()
+    assert Image.open(BytesIO(data)).getpixel((3, 3)) == pytest.approx((200, 50, 100), abs=2)
+    data = Image.new("L", (16, 16), 200).encode("TIFF", compression="jpeg")
+    inverted = data.replace(struct.pack("<HHIH", 262, 3, 1, 1), struct.pack("<HHIH", 262, 3, 1, 0))
+    assert inverted != data
+    assert Image.open(BytesIO(inverted)).getpixel((3, 3)) == pytest.approx(55, abs=1)
+
+
 def test_horizontal_tiff_predictor_rejects_float_samples() -> None:
     with pytest.raises(UnsupportedCodecError, match="requires integer samples"):
         Image.new("F", (4, 4)).encode("TIFF", compression="tiff_lzw", predictor=2)

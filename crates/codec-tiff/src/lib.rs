@@ -371,6 +371,10 @@ fn decode_jpeg_tiff(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Read 
     if !tables.is_empty() && (!tables.starts_with(b"\xff\xd8") || !tables.ends_with(b"\xff\xd9")) {
         return Err("invalid TIFF JPEG tables".into());
     }
+    let photometric = decoder.get_tag_u32(Tag::PhotometricInterpretation).ok();
+    // An Adobe marker with no transform keeps unmarked streams from being read as YCbCr.
+    const RGB_MARKER: &[u8] = b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\0";
+    let stored_rgb = mode == PixelMode::Rgb && photometric == Some(2);
     let channels = mode.channels();
     let mut pixels = vec![0; width as usize * height as usize * channels];
     for (index, (&offset, &length)) in offsets.iter().zip(&lengths).enumerate() {
@@ -381,7 +385,9 @@ fn decode_jpeg_tiff(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Read 
         let jpeg = if tables.is_empty() {
             source
         } else {
-            combined = [tables[..tables.len() - 2].as_ref(), source.strip_prefix(b"\xff\xd8").unwrap_or(source)].concat();
+            let marker = if stored_rgb { RGB_MARKER } else { &[] };
+            let tables = if tables.is_empty() { &[] } else { &tables[2..tables.len() - 2] };
+            combined = [b"\xff\xd8", marker, tables, source.strip_prefix(b"\xff\xd8").unwrap_or(source)].concat();
             &combined
         };
         let decoded = blanket_codec_jpeg::decode_jpeg(jpeg)?;
@@ -404,6 +410,9 @@ fn decode_jpeg_tiff(data: &[u8], decoder: &mut tiff::decoder::Decoder<impl Read 
             pixels[dst..dst + columns as usize * channels].copy_from_slice(&raw[src..src + columns as usize * channels]);
         }
         decode_checkpoint(progress)?;
+    }
+    if mode == PixelMode::L && photometric == Some(0) {
+        pixels.iter_mut().for_each(|value| *value = !*value);
     }
     Image::from_pixels(width, height, mode, pixels, Some("TIFF".into())).map_err(|e| e.to_string().into())
 }
