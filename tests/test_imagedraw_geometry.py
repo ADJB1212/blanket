@@ -437,6 +437,14 @@ def test_floodfill_matches_pillow(border: int | None, threshold: int) -> None:
     assert actual.tobytes() == expected.tobytes()
 
 
+def test_floodfill_starts_from_a_border_seed() -> None:
+    raw = bytes([0, 0, 7, 0, 7, 0])
+    actual, expected = Image.frombytes("L", (6, 1), raw), PILImage.frombytes("L", (6, 1), raw)
+    ImageDraw.floodfill(actual, (2, 0), 9, border=7)
+    PILDraw.floodfill(expected, (2, 0), 9, border=7)
+    assert actual.tobytes() == expected.tobytes() == bytes([9, 9, 9, 9, 7, 0])
+
+
 @pytest.mark.parametrize(("mode", "fill"), [("L", 100), ("RGB", (10, 20, 30)), ("RGBA", (10, 20, 30, 40))])
 @pytest.mark.parametrize("border", [False, True])
 def test_floodfill_connected_region_and_holes(mode: str, fill: object, border: bool) -> None:

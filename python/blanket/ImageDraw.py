@@ -1567,7 +1567,8 @@ def floodfill(image: Image.Image, xy: tuple[float, float], value: Color, border:
     The fill is applied in place. Seeds outside the image are ignored.
     Without a border, pixels are compared to the seed using the sum of
     absolute channel differences, or the absolute scalar sample difference.
-    With a border, filling stops at pixels equal to the border or fill ink.
+    With a border, filling stops at pixels equal to the border or fill ink,
+    but a seed on the border is still painted and filled outward.
 
     Args:
         image: Image to fill.

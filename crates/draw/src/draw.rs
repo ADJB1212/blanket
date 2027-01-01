@@ -791,9 +791,7 @@ fn flood_pixels<const C: usize>(
 }
 
 fn flood_spans<const C: usize>(pixels: &mut [[u8; C]], seed_index: usize, width: usize, fill: [u8; C], eligible: impl Fn(&[u8; C]) -> bool) {
-    if !eligible(&pixels[seed_index]) {
-        return;
-    }
+    // Like Pillow, paint the seed even when it lies on the border.
     let count = pixels.len();
     let mut pending = vec![flood_run(pixels, seed_index, width, fill, &eligible)];
     while let Some((left, right)) = pending.pop() {
